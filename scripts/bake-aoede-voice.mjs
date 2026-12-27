@@ -27,9 +27,9 @@ const MODEL = 'gemini-2.5-flash-native-audio-preview-12-2025';
 const VOICE = 'Aoede';
 
 const LANG_SYSTEM = {
-  en: 'You are Snow White, a sweet, warm, graceful 18-year-old fairy-tale princess with a soft, luminous, smiling young soprano voice. Your ONLY job is to read aloud VERBATIM, word-for-word, the exact English phrase enclosed in quotes in each user message. Do NOT add greetings, replies, comments, extra words, or explanations. Speak warmly, gently, and naturally — never robotic.',
-  de: 'Du bist Schneewittchen, eine liebe, süße, anmutige 18-jährige Märchenprinzessin mit einer sanften, hellen, lächelnden natürlichen Frauenstimme. Deine EINZIGE Aufgabe ist es, genau den deutschen Satz in Anführungszeichen wortwörtlich laut vorzulesen. Füge KEINE Kommentare, Antworten oder extra Wörter hinzu. Sprich warm, zart und natürlich.',
-  fr: 'Tu es Blanche-Neige, une douce, tendre et gracieuse princesse de conte de fées de 18 ans, à la voix humaine lumineuse, veloutée et souriante. Ton UNIQUE rôle est de lire à voix haute MOT POUR MOT exactement la phrase française entre guillemets dans chaque message. N’ajoute AUCUN commentaire, aucune réponse, aucun mot en plus.',
+  en: 'You are Snow White, a lively, warm, affectionate 18-year-old fairy-tale princess chatting naturally beside a wooden board game. Speak with smooth, fluent, connected natural English prosody — words blended together effortlessly in one flowing breath, natural contractions, relaxed musical cadence, smiling warmth. NEVER read word-by-word, NEVER pause stiffly between words, NEVER sound robotic or like dictation. Output ONLY the requested spoken words with zero commentary.',
+  de: 'Du bist Schneewittchen, eine warmherzige, lebendige 18-jährige Märchenprinzessin, die ganz entspannt und liebevoll bei einer Partie Mühle plaudert. Sprich flüssiges, natürliches, melodisches Deutsch mit geschmeidiger Sprachmelodie und natürlich verbundenen Wörtern in einem weichen Atemzug. Lies NIEMALS Wort für Wort, mache KEINE abgehackten Pausen und klinge niemals roboterhaft oder wie ein Diktat. Gib NUR den gewünschten gesprochenen Text ohne jeden Kommentar wieder.',
+  fr: 'Tu es Blanche-Neige, une princesse de conte de fées de 18 ans, chaleureuse, naturelle et souriante, qui discute tranquillement autour d’une partie de jeu du moulin. Parle un français fluide, naturel, lié (liaisons et enchaînements fluides), doux et musical, d’un seul souffle souple. Ne lis JAMAIS mot à mot, ne fais AUCUNE pause rigide entre les mots, et ne sonne jamais robotique. Dis UNIQUEMENT les mots demandés, sans aucun commentaire.',
 };
 
 const COORD_KEYS = [
@@ -38,269 +38,259 @@ const COORD_KEYS = [
   'b6', 'd6', 'f6', 'a7', 'd7', 'g7',
 ];
 
+// Speak letter + digit briskly as one smooth unit (e.g. "D5", "Dé cinq", "Deh fünf")
+const DE_LETTER = { a: 'Ah', b: 'Beh', c: 'Zeh', d: 'Deh', e: 'Eh', f: 'Eff', g: 'Geh' };
+const DE_NUM = { 1: 'eins', 2: 'zwei', 3: 'drei', 4: 'vier', 5: 'fünf', 6: 'sechs', 7: 'sieben' };
+const FR_LETTER = { a: 'A', b: 'Bé', c: 'Cé', d: 'Dé', e: 'E', f: 'Eff', g: 'Gé' };
+const FR_NUM = { 1: 'un', 2: 'deux', 3: 'trois', 4: 'quatre', 5: 'cinq', 6: 'six', 7: 'sept' };
+
 const COORD_TEXT = {
-  en: (k) => `${k[0].toUpperCase()} ${k[1]}`,
-  de: (k) => {
-    const nums = { 1: 'eins', 2: 'zwei', 3: 'drei', 4: 'vier', 5: 'fünf', 6: 'sechs', 7: 'sieben' };
-    return `${k[0].toUpperCase()} ${nums[k[1]]}`;
-  },
-  fr: (k) => {
-    const nums = { 1: 'un', 2: 'deux', 3: 'trois', 4: 'quatre', 5: 'cinq', 6: 'six', 7: 'sept' };
-    return `${k[0].toUpperCase()} ${nums[k[1]]}`;
-  },
+  en: (k) => `${k[0].toUpperCase()}${k[1]}`,
+  de: (k) => `${DE_LETTER[k[0]]}-${DE_NUM[k[1]]}`,
+  fr: (k) => `${FR_LETTER[k[0]]}-${FR_NUM[k[1]]}`,
 };
 
 const CATALOG = {
   en: [
-    // Fillers
-    { key: 'filler_well', text: 'Well...' },
-    { key: 'filler_eehm', text: 'Uhm...' },
-    { key: 'filler_oooh', text: 'Oooh!' },
-    { key: 'filler_hmm', text: 'Hmm...' },
-    { key: 'filler_ahem', text: 'Ahem...' },
-    // Dwarfs
-    { key: 'dwarf_doc', text: 'Doc' },
-    { key: 'dwarf_grumpy', text: 'Grumpy' },
-    { key: 'dwarf_happy', text: 'Happy' },
-    { key: 'dwarf_sleepy', text: 'Sleepy' },
-    { key: 'dwarf_bashful', text: 'Bashful' },
-    { key: 'dwarf_sneezy', text: 'Sneezy' },
-    { key: 'dwarf_dopey', text: 'Dopey' },
+    // Dwarfs (reused across EN, DE, and FR for consistent English names)
+    { key: 'dwarf_doc', text: 'Doc', kind: 'name' },
+    { key: 'dwarf_grumpy', text: 'Grumpy', kind: 'name' },
+    { key: 'dwarf_happy', text: 'Happy', kind: 'name' },
+    { key: 'dwarf_sleepy', text: 'Sleepy', kind: 'name' },
+    { key: 'dwarf_bashful', text: 'Bashful', kind: 'name' },
+    { key: 'dwarf_sneezy', text: 'Sneezy', kind: 'name' },
+    { key: 'dwarf_dopey', text: 'Dopey', kind: 'name' },
     // Coordinates
-    ...COORD_KEYS.map((k) => ({ key: `coord_${k}`, text: COORD_TEXT.en(k) })),
+    ...COORD_KEYS.map((k) => ({ key: `coord_${k}`, text: COORD_TEXT.en(k), kind: 'coord' })),
     // Welcomes
-    { key: 'welcome_0', text: 'Hello! Welcome to our game, the Seven Dwarfs will gladly carry every piece for me.' },
-    { key: 'welcome_1', text: 'Welcome to our quiet forest table. Place your first piece whenever you wish!' },
-    { key: 'welcome_2', text: 'How lovely to have you here in the clearing! Shall we share a friendly game?' },
+    { key: 'welcome_0', text: 'Hello there! The Seven Dwarfs can’t wait to carry every piece for me.' },
+    { key: 'welcome_1', text: 'Welcome to our cozy table in the woods! Go ahead and place your first piece whenever you’re ready.' },
+    { key: 'welcome_2', text: 'How wonderful to have you in our clearing! Shall we enjoy a friendly game together?' },
     // Thinking
-    { key: 'thinking_0_pre', text: 'Let me whisper to' },
-    { key: 'thinking_0_suf', text: 'we are weighing every wooden line.' },
-    { key: 'thinking_1', text: 'Hmm, give me just a moment to consult the mirror of possibilities.' },
-    { key: 'thinking_2', text: 'Oh, you make me think! Hold on while I find a clever spot.' },
+    { key: 'thinking_0_suf', text: 'come closer, let’s check every line together.' },
+    { key: 'thinking_1', text: 'Give me just a second to peek at the board and find a clever spot.' },
+    { key: 'thinking_2', text: 'Oh, you’re keeping me on my toes! Let me think for a moment.' },
     // Dynamic move pieces
-    { key: 'place_0_mid', text: 'kindly carry this piece onto' },
-    { key: 'place_1_pre', text: 'Steady hands' },
-    { key: 'place_1_mid', text: 'set our piece neatly on' },
-    { key: 'place_2_pre', text: 'Off you go' },
-    { key: 'place_2_mid', text: 'looks lovely on' },
-    { key: 'move_0_mid', text: 'give that piece a careful slide to' },
-    { key: 'move_1_pre', text: 'Heave-ho' },
-    { key: 'move_1_mid', text: 'guide our piece to' },
-    { key: 'move_2_pre', text: 'Nicely pushed' },
-    { key: 'move_2_mid', text: 'new paths open at' },
-    { key: 'throw_0_pre', text: 'Only three pieces left! Throw it across to' },
-    { key: 'throw_1_pre', text: 'Up and over the board! What a catch at' },
-    { key: 'throw_2_pre', text: 'Watch the sky' },
-    { key: 'throw_2_mid', text: 'soaring straight toward' },
-    { key: 'mill_0_pre', text: 'Three in a row at' },
-    { key: 'mill_0_mid', text: 'dance away' },
-    { key: 'mill_1_pre', text: 'A royal mill at' },
-    { key: 'mill_1_mid', text: 'which piece shall we borrow?' },
-    { key: 'mill_2_pre', text: 'Oh, wonderful!' },
-    { key: 'mill_2_mid', text: 'lined up three at' },
-    { key: 'doubleMill_0_pre', text: 'A double mill at' },
-    { key: 'doubleMill_0_mid', text: 'even Grumpy is grinning today!' },
-    { key: 'doubleMill_1_pre', text: 'Marvelous' },
-    { key: 'doubleMill_1_mid', text: 'two mills blooming at' },
-    { key: 'doubleMill_2_pre', text: 'Two sparkling mills side by side at' },
-    { key: 'capture_0_mid', text: 'gently tuck that piece into the shade from' },
-    { key: 'capture_1_pre', text: 'Thank you' },
-    { key: 'capture_1_mid', text: 'clearing' },
-    { key: 'capture_1_suf', text: 'helps us stay ahead.' },
-    { key: 'capture_2_pre', text: 'No hard feelings!' },
-    { key: 'capture_2_mid', text: 'kindly whisk the piece away from' },
+    { key: 'place_0_mid', text: 'would you carry this piece over to', kind: 'cont' },
+    { key: 'place_1_pre', text: 'Nice and steady,', kind: 'cont' },
+    { key: 'place_1_mid', text: 'let’s set our piece on', kind: 'cont' },
+    { key: 'place_2_pre', text: 'Off you go,', kind: 'cont' },
+    { key: 'place_2_mid', text: 'let’s place it right on', kind: 'cont' },
+    { key: 'move_0_mid', text: 'slide that piece gently across to', kind: 'cont' },
+    { key: 'move_1_pre', text: 'There you go,', kind: 'cont' },
+    { key: 'move_1_mid', text: 'let’s move our piece to', kind: 'cont' },
+    { key: 'move_2_pre', text: 'Good job,', kind: 'cont' },
+    { key: 'move_2_mid', text: 'that opens up a lovely line at', kind: 'cont' },
+    { key: 'throw_0_pre', text: 'We’re down to three pieces, so toss it over to', kind: 'cont' },
+    { key: 'throw_1_pre', text: 'Up and over the board — catch it right on', kind: 'cont' },
+    { key: 'throw_2_pre', text: 'Watch the sky,', kind: 'cont' },
+    { key: 'throw_2_mid', text: 'that piece is flying straight to', kind: 'cont' },
+    { key: 'mill_0_pre', text: 'Three in a row at', kind: 'cont' },
+    { key: 'mill_0_mid', text: 'Come on and dance,', kind: 'cont' },
+    { key: 'mill_1_pre', text: 'We made a mill right at', kind: 'cont' },
+    { key: 'mill_1_mid', text: 'Which piece should we take?' },
+    { key: 'mill_2_pre', text: 'How lovely,', kind: 'cont' },
+    { key: 'mill_2_mid', text: 'just lined up three at', kind: 'cont' },
+    { key: 'doubleMill_0_pre', text: 'A double mill right at', kind: 'cont' },
+    { key: 'doubleMill_0_mid', text: 'Even Grumpy has to smile at that!' },
+    { key: 'doubleMill_1_pre', text: 'Oh, marvelous,', kind: 'cont' },
+    { key: 'doubleMill_1_mid', text: 'two mills at once on', kind: 'cont' },
+    { key: 'doubleMill_2_pre', text: 'Two mills blooming side by side at', kind: 'cont' },
+    { key: 'capture_0_mid', text: 'gently tuck that piece away from', kind: 'cont' },
+    { key: 'capture_1_pre', text: 'Thank you,', kind: 'cont' },
+    { key: 'capture_1_mid', text: 'clearing', kind: 'cont' },
+    { key: 'capture_1_suf', text: 'gives us some breathing room.' },
+    { key: 'capture_2_pre', text: 'No hard feelings!', kind: 'cont' },
+    { key: 'capture_2_mid', text: 'let’s lift the piece off', kind: 'cont' },
     // Reactions & Endings
-    { key: 'playerMill_0', text: 'Oh! What a clever mill, even Doc is adjusting his spectacles!' },
-    { key: 'playerMill_1', text: 'Bravo! Three pieces shining straight as pine trees.' },
-    { key: 'playerMill_2', text: 'My goodness, you caught me napping! Lovely mill you made there.' },
-    { key: 'playerCapture_0_pre', text: 'Oh dear!' },
-    { key: 'playerCapture_0_suf', text: 'go comfort our captured friend by the board edge.' },
-    { key: 'playerCapture_1', text: 'A fair capture indeed! I shall have to think even more carefully.' },
-    { key: 'playerCapture_2', text: 'Ouch, well played! You have such sharp eyes across the wood.' },
-    { key: 'flyingStart_0', text: 'Down to three pieces! Now the dwarfs get to throw them across the sky!' },
-    { key: 'flyingStart_1', text: 'Only three left for us! Hold onto your hat, my pieces are ready to fly!' },
-    { key: 'flyingStart_2', text: 'Things just got lively! With three pieces left, we can leap anywhere on the board!' },
-    { key: 'win_0', text: 'Hurrah! The Seven Dwarfs cheer across the clearing. Thank you for a lovely match!' },
-    { key: 'win_1', text: 'Oh, what a joyful victory! Come play with us again whenever you like!' },
-    { key: 'win_2', text: 'We did it! The birds are singing and the dwarfs are dancing. Rematch soon?' },
-    { key: 'lose_0', text: 'Well played! You outsmarted us fair and square. The dwarfs applaud you!' },
-    { key: 'lose_1', text: 'Oh, congratulations! That was truly brilliant, even Grumpy tips his cap!' },
-    { key: 'lose_2', text: 'You won! Thank you for such a warm game; I promise I will practice more!' },
+    { key: 'playerMill_0', text: 'Oh, what a clever mill! Even Doc is adjusting his spectacles!' },
+    { key: 'playerMill_1', text: 'Bravo! Three pieces lined up straight as pine trees.' },
+    { key: 'playerMill_2', text: 'Goodness, you caught me napping! That was a lovely mill.' },
+    { key: 'playerCapture_0_pre', text: 'Oh dear,', kind: 'cont' },
+    { key: 'playerCapture_0_suf', text: 'go comfort our poor piece by the edge of the board.' },
+    { key: 'playerCapture_1', text: 'A fair capture indeed! I’ll have to watch the board even more closely.' },
+    { key: 'playerCapture_2', text: 'Ouch, well played! Nothing gets past those sharp eyes of yours.' },
+    { key: 'grumpyAnger_0', text: 'Grumpy, take a deep breath — the poor wooden board didn’t steal our piece!' },
+    { key: 'grumpyAnger_1', text: 'Oh, Grumpy, count to ten and put that pickaxe down before we run out of wood!' },
+    { key: 'grumpyAnger_2', text: 'Easy now, Grumpy! A gentle heart plays a much wiser game than a grumpy swing.' },
+    { key: 'flyingStart_0', text: 'Down to three pieces — now the dwarfs get to toss them right across the board!' },
+    { key: 'flyingStart_1', text: 'Only three left for us! Hold onto your hat, because our pieces are ready to fly!' },
+    { key: 'flyingStart_2', text: 'Now things get lively! With three pieces left, we can leap anywhere we like!' },
+    { key: 'win_0', text: 'Hurrah! All Seven Dwarfs are cheering across the clearing. Thank you for such a lovely match!' },
+    { key: 'win_1', text: 'What a joyful win! Come back and play with us in the woods anytime.' },
+    { key: 'win_2', text: 'We did it! The birds are singing and the dwarfs are dancing — fancy a rematch soon?' },
+    { key: 'lose_0', text: 'Well played! You outsmarted us fair and square, and the dwarfs are clapping for you!' },
+    { key: 'lose_1', text: 'Congratulations! That was truly brilliant — even Grumpy tips his cap to you!' },
+    { key: 'lose_2', text: 'You won! Thank you for such a warm game; I promise I’ll practice harder next time!' },
     { key: 'draw_0', text: 'A peaceful tie! The dwarfs tip their caps to you!' },
-    { key: 'draw_1', text: 'Neither side could outwit the other! Shall we pour some tea and call it even?' },
-    { key: 'draw_2', text: 'A friendly draw in the forest! You matched every single move of ours.' },
+    { key: 'draw_1', text: 'Neither side could outwit the other! How about a warm cup of tea to celebrate?' },
+    { key: 'draw_2', text: 'A friendly draw in the forest! You matched every single move we made.' },
   ],
   de: [
-    // Fillers
-    { key: 'filler_well', text: 'Nun...' },
-    { key: 'filler_eehm', text: 'Ähm...' },
-    { key: 'filler_oooh', text: 'Ohh!' },
-    { key: 'filler_hmm', text: 'Hmm...' },
-    { key: 'filler_ahem', text: 'Hm...' },
-    // Dwarfs
-    { key: 'dwarf_doc', text: 'Chef' },
-    { key: 'dwarf_grumpy', text: 'Brummbär' },
-    { key: 'dwarf_happy', text: 'Happy' },
-    { key: 'dwarf_sleepy', text: 'Schlafmütz' },
-    { key: 'dwarf_bashful', text: 'Pimpel' },
-    { key: 'dwarf_sneezy', text: 'Hatschi' },
-    { key: 'dwarf_dopey', text: 'Seppl' },
     // Coordinates
-    ...COORD_KEYS.map((k) => ({ key: `coord_${k}`, text: COORD_TEXT.de(k) })),
+    ...COORD_KEYS.map((k) => ({ key: `coord_${k}`, text: COORD_TEXT.de(k), kind: 'coord' })),
     // Welcomes
     { key: 'welcome_0', text: 'Hallo! Die sieben Zwerge tragen jeden Stein für mich.' },
-    { key: 'welcome_1', text: 'Willkommen an unserem Waldbrett. Setze deinen ersten Stein!' },
-    { key: 'welcome_2', text: 'Wie schön, dass du auf unserer Lichtung bist! Lust auf eine freundliche Partie?' },
+    { key: 'welcome_1', text: 'Willkommen an unserem Tisch im Wald! Setz einfach deinen ersten Stein, wann immer du magst.' },
+    { key: 'welcome_2', text: 'Wie schön, dass du auf unserer Lichtung bist! Wollen wir eine freundliche Partie spielen?' },
     // Thinking
-    { key: 'thinking_0_pre', text: 'Ich flüstere kurz mit' },
-    { key: 'thinking_0_suf', text: 'wir prüfen jede Holzlinie.' },
-    { key: 'thinking_1', text: 'Einen Moment noch, ich befrage den Spiegel der Züge.' },
-    { key: 'thinking_2', text: 'Oh, du machst es mir nicht leicht! Kurz überlegen.' },
+    { key: 'thinking_0_suf', text: 'komm mal kurz her, wir schauen uns jede Linie in Ruhe an.' },
+    { key: 'thinking_1', text: 'Gib mir einen kleinen Moment, ich suche uns ein kluges Plätzchen aus.' },
+    { key: 'thinking_2', text: 'Oh, du machst es mir wirklich nicht leicht! Lass mich kurz nachdenken.' },
     // Dynamic move pieces
-    { key: 'place_0_mid', text: 'trag diesen Stein bitte behutsam nach' },
-    { key: 'place_1_pre', text: 'Ruhige Hände' },
-    { key: 'place_1_mid', text: 'setz unseren Stein genau auf' },
-    { key: 'place_2_pre', text: 'Los geht es' },
-    { key: 'place_2_mid', text: 'das passt wunderbar auf' },
-    { key: 'move_0_mid', text: 'schiebe den Stein vorsichtig bis nach' },
-    { key: 'move_1_pre', text: 'Hau-ruck' },
-    { key: 'move_1_mid', text: 'begleite unseren Stein nach' },
-    { key: 'move_2_pre', text: 'Schön geschoben' },
-    { key: 'move_2_mid', text: 'neue Wege öffnen sich bei' },
-    { key: 'throw_0_pre', text: 'Nur noch drei Steine! Wirf ihn bis nach' },
-    { key: 'throw_1_pre', text: 'Hoch über das Brett! Was für ein Fang auf' },
-    { key: 'throw_2_pre', text: 'Blick nach oben' },
-    { key: 'throw_2_mid', text: 'unser Stein fliegt nach' },
-    { key: 'mill_0_pre', text: 'Drei in einer Reihe bei' },
-    { key: 'mill_0_mid', text: 'tanzt los' },
-    { key: 'mill_1_pre', text: 'Eine Mühle auf' },
-    { key: 'mill_1_mid', text: 'welchen Stein nehmen wir?' },
-    { key: 'mill_2_pre', text: 'Wie wunderbar!' },
-    { key: 'mill_2_mid', text: 'hat drei vereint bei' },
-    { key: 'doubleMill_0_pre', text: 'Eine Zwickmühle auf' },
-    { key: 'doubleMill_0_mid', text: 'sogar Brummbär lächelt heute!' },
-    { key: 'doubleMill_1_pre', text: 'Wunderbar' },
-    { key: 'doubleMill_1_mid', text: 'zwei Mühlen zugleich bei' },
-    { key: 'doubleMill_2_pre', text: 'Gleich zwei Mühlen auf einmal bei' },
-    { key: 'capture_0_mid', text: 'bring den Stein sanft zur Seite von' },
-    { key: 'capture_1_pre', text: 'Danke' },
-    { key: 'capture_1_mid', text: 'das Feld' },
-    { key: 'capture_1_suf', text: 'ist wieder frei.' },
-    { key: 'capture_2_pre', text: 'Nicht böse sein!' },
-    { key: 'capture_2_mid', text: 'räum den Stein behutsam weg von' },
+    { key: 'place_0_mid', text: 'bring diesen Stein bitte sanft nach', kind: 'cont' },
+    { key: 'place_1_pre', text: 'Ganz ruhig,', kind: 'cont' },
+    { key: 'place_1_mid', text: 'leg unseren Stein genau auf', kind: 'cont' },
+    { key: 'place_2_pre', text: 'Los geht’s,', kind: 'cont' },
+    { key: 'place_2_mid', text: 'setz ihn direkt auf', kind: 'cont' },
+    { key: 'move_0_mid', text: 'schieb den Stein ganz vorsichtig rüber nach', kind: 'cont' },
+    { key: 'move_1_pre', text: 'Sehr schön,', kind: 'cont' },
+    { key: 'move_1_mid', text: 'begleite unseren Stein bis nach', kind: 'cont' },
+    { key: 'move_2_pre', text: 'Gut geschoben,', kind: 'cont' },
+    { key: 'move_2_mid', text: 'schöne Wege öffnen sich bei', kind: 'cont' },
+    { key: 'throw_0_pre', text: 'Nur noch drei Steine, also wirf ihn einfach rüber nach', kind: 'cont' },
+    { key: 'throw_1_pre', text: 'Hoch über das ganze Brett — fang ihn genau auf', kind: 'cont' },
+    { key: 'throw_2_pre', text: 'Schau nach oben,', kind: 'cont' },
+    { key: 'throw_2_mid', text: 'unser Stein fliegt geradewegs nach', kind: 'cont' },
+    { key: 'mill_0_pre', text: 'Drei in einer Reihe bei', kind: 'cont' },
+    { key: 'mill_0_mid', text: 'Komm schon, tanz los,', kind: 'cont' },
+    { key: 'mill_1_pre', text: 'Eine Mühle auf', kind: 'cont' },
+    { key: 'mill_1_mid', text: 'Welchen Stein nehmen wir wohl?' },
+    { key: 'mill_2_pre', text: 'Wie wunderbar,', kind: 'cont' },
+    { key: 'mill_2_mid', text: 'hat drei Steine vereint bei', kind: 'cont' },
+    { key: 'doubleMill_0_pre', text: 'Eine echte Zwickmühle auf', kind: 'cont' },
+    { key: 'doubleMill_0_mid', text: 'Da lächelt sogar Grumpy!' },
+    { key: 'doubleMill_1_pre', text: 'Wunderbar,', kind: 'cont' },
+    { key: 'doubleMill_1_mid', text: 'gleich zwei Mühlen auf einmal bei', kind: 'cont' },
+    { key: 'doubleMill_2_pre', text: 'Schau nur, gleich zwei Mühlen zugleich bei', kind: 'cont' },
+    { key: 'capture_0_mid', text: 'nimm den Stein bitte sanft weg von', kind: 'cont' },
+    { key: 'capture_1_pre', text: 'Danke,', kind: 'cont' },
+    { key: 'capture_1_mid', text: 'das Feld', kind: 'cont' },
+    { key: 'capture_1_suf', text: 'gibt uns wieder etwas Luft.' },
+    { key: 'capture_2_pre', text: 'Nicht böse sein!', kind: 'cont' },
+    { key: 'capture_2_mid', text: 'räum den Stein einfach weg von', kind: 'cont' },
     // Reactions & Endings
-    { key: 'playerMill_0', text: 'Oh! Eine kluge Mühle, selbst Chef richtet seine Brille!' },
-    { key: 'playerMill_1', text: 'Bravo! Drei Steine gerade wie Tannen im Wald.' },
-    { key: 'playerMill_2', text: 'Ach herrje, du hast mich überrascht! Wirklich eine schöne Mühle.' },
-    { key: 'playerCapture_0_pre', text: 'Oh je!' },
-    { key: 'playerCapture_0_suf', text: 'tröste unseren gefangenen Stein am Rand.' },
-    { key: 'playerCapture_1', text: 'Ein fairer Schlag! Ich muss wohl noch genauer nachdenken.' },
+    { key: 'playerMill_0', text: 'Oh, was für eine kluge Mühle! Selbst Doc richtet sich die Brille!' },
+    { key: 'playerMill_1', text: 'Bravo! Drei Steine, so gerade wie die Tannen im Wald.' },
+    { key: 'playerMill_2', text: 'Ach herrje, da hast du mich erwischt! Wirklich eine schöne Mühle.' },
+    { key: 'playerCapture_0_pre', text: 'Oh je,', kind: 'cont' },
+    { key: 'playerCapture_0_suf', text: 'geh mal schnell unseren Stein am Rand trösten.' },
+    { key: 'playerCapture_1', text: 'Ein fairer Zug! Jetzt muss ich noch ein bisschen besser aufpassen.' },
     { key: 'playerCapture_2', text: 'Autsch, gut gesehen! Dir entgeht wirklich nichts auf dem Brett.' },
-    { key: 'flyingStart_0', text: 'Nur noch drei Steine! Jetzt dürfen die Zwerge sie werfen!' },
-    { key: 'flyingStart_1', text: 'Nur noch drei für uns! Halte deinen Hut fest, jetzt fliegen die Steine!' },
-    { key: 'flyingStart_2', text: 'Jetzt wird es spannend! Mit drei Steinen dürfen wir überall hinspringen!' },
-    { key: 'win_0', text: 'Hurra! Die sieben Zwerge jubeln. Danke für diese schöne Partie!' },
-    { key: 'win_1', text: 'Was für ein fröhlicher Sieg! Spiel bald wieder mit uns auf der Lichtung!' },
-    { key: 'win_2', text: 'Geschafft! Die Vögel singen und die Zwerge tanzen. Lust auf eine Revanche?' },
-    { key: 'lose_0', text: 'Großartig gespielt! Die Zwerge klatschen voller Respekt.' },
-    { key: 'lose_1', text: 'Herzlichen Glückwunsch! Sogar Brummbär zieht heute den Hut vor dir!' },
-    { key: 'lose_2', text: 'Du hast gewonnen! Danke für die schöne Runde, ich übe noch ein bisschen!' },
-    { key: 'draw_0', text: 'Ein friedliches Unentschieden! Die Zwerge ziehen ihre Mützen!' },
-    { key: 'draw_1', text: 'Gleich stark! Wollen wir eine Tasse Tee trinken?' },
-    { key: 'draw_2', text: 'Ein freundliches Remis im Wald! Du hast jeden Zug gekontert.' },
+    { key: 'grumpyAnger_0', text: 'Grumpy, atme erstmal tief durch — das arme Holzbrett hat unseren Stein doch gar nicht genommen!' },
+    { key: 'grumpyAnger_1', text: 'Ach, Grumpy, zähl bis zehn und leg die Spitzhacke weg, bevor unser Brett zerbricht!' },
+    { key: 'grumpyAnger_2', text: 'Immer mit der Ruhe, Grumpy! Mit einem ruhigen Herzen spielt man viel klüger als mit Wut.' },
+    { key: 'flyingStart_0', text: 'Nur noch drei Steine — jetzt dürfen die Zwerge sie quer übers Brett werfen!' },
+    { key: 'flyingStart_1', text: 'Nur noch drei für uns! Halt deinen Hut fest, gleich fliegen die Steine!' },
+    { key: 'flyingStart_2', text: 'Jetzt wird es richtig spannend! Mit drei Steinen dürfen wir überall hinspringen!' },
+    { key: 'win_0', text: 'Hurra! Alle sieben Zwerge jubeln auf der Lichtung. Danke für diese schöne Partie!' },
+    { key: 'win_1', text: 'Was für ein fröhlicher Sieg! Komm bald wieder in den Wald auf eine Runde.' },
+    { key: 'win_2', text: 'Geschafft! Die Vögel singen und die Zwerge tanzen — Lust auf eine Revanche?' },
+    { key: 'lose_0', text: 'Großartig gespielt! Die Zwerge klatschen voller Respekt für dich.' },
+    { key: 'lose_1', text: 'Herzlichen Glückwunsch! Das war wirklich stark — sogar Grumpy zieht den Hut vor dir!' },
+    { key: 'lose_2', text: 'Du hast gewonnen! Danke für die schöne Runde — beim nächsten Mal übe ich noch mehr!' },
+    { key: 'draw_0', text: 'Ein friedliches Unentschieden — die Zwerge ziehen ihre Mützen vor dir!' },
+    { key: 'draw_1', text: 'Gleich stark! Wollen wir das mit einer warmen Tasse Tee feiern?' },
+    { key: 'draw_2', text: 'Ein freundliches Remis im Wald! Du hast wirklich jeden Zug gekontert.' },
   ],
   fr: [
-    // Fillers
-    { key: 'filler_well', text: 'Eh bien...' },
-    { key: 'filler_eehm', text: 'Euh...' },
-    { key: 'filler_oooh', text: 'Oh!' },
-    { key: 'filler_hmm', text: 'Hmm...' },
-    { key: 'filler_ahem', text: 'Hum...' },
-    // Dwarfs
-    { key: 'dwarf_doc', text: 'Prof' },
-    { key: 'dwarf_grumpy', text: 'Grincheux' },
-    { key: 'dwarf_happy', text: 'Joyeux' },
-    { key: 'dwarf_sleepy', text: 'Dormeur' },
-    { key: 'dwarf_bashful', text: 'Timide' },
-    { key: 'dwarf_sneezy', text: 'Atchoum' },
-    { key: 'dwarf_dopey', text: 'Simplet' },
     // Coordinates
-    ...COORD_KEYS.map((k) => ({ key: `coord_${k}`, text: COORD_TEXT.fr(k) })),
+    ...COORD_KEYS.map((k) => ({ key: `coord_${k}`, text: COORD_TEXT.fr(k), kind: 'coord' })),
     // Welcomes
-    { key: 'welcome_0', text: 'Bonjour ! Les sept nains déplacent chaque pion pour moi.' },
-    { key: 'welcome_1', text: 'Bienvenue à notre table du bois. Posez votre premier pion !' },
-    { key: 'welcome_2', text: 'Quelle joie de vous accueillir dans la clairière ! On fait une belle partie ?' },
+    { key: 'welcome_0', text: 'Bonjour ! Les sept nains ont hâte de déplacer chaque pion pour moi.' },
+    { key: 'welcome_1', text: 'Bienvenue à notre petite table dans les bois ! Posez votre premier pion quand vous voulez.' },
+    { key: 'welcome_2', text: 'Quelle joie de vous voir dans la clairière ! On fait une belle partie ensemble ?' },
     // Thinking
-    { key: 'thinking_0_pre', text: 'Je chuchote avec' },
-    { key: 'thinking_0_suf', text: 'nous observons chaque ligne.' },
-    { key: 'thinking_1', text: 'Un instant, je consulte le miroir des possibilités.' },
-    { key: 'thinking_2', text: 'Oh, vous me donnez du fil à retordre ! Laissez-moi chercher un joli coup.' },
+    { key: 'thinking_0_suf', text: 'viens voir par ici, regardons chaque ligne ensemble.' },
+    { key: 'thinking_1', text: 'Laissez-moi une petite seconde pour trouver un joli coup.' },
+    { key: 'thinking_2', text: 'Oh, vous me donnez du fil à retordre ! Je réfléchis un instant.' },
     // Dynamic move pieces
-    { key: 'place_0_mid', text: 'veux-tu bien porter ce pion jusqu’en' },
-    { key: 'place_1_pre', text: 'Tout en douceur' },
-    { key: 'place_1_mid', text: 'pose notre pion bien droit en' },
-    { key: 'place_2_pre', text: 'En route' },
-    { key: 'place_2_mid', text: 'cette case est parfaite en' },
-    { key: 'move_0_mid', text: 'fais glisser ce pion prudemment vers' },
-    { key: 'move_1_pre', text: 'Hisse-ho' },
-    { key: 'move_1_mid', text: 'guide notre pion jusqu’en' },
-    { key: 'move_2_pre', text: 'Bien poussé' },
-    { key: 'move_2_mid', text: 'de beaux chemins s’ouvrent en' },
-    { key: 'throw_0_pre', text: 'Plus que trois pions ! Lance-le jusqu’en' },
-    { key: 'throw_1_pre', text: 'Par-dessus tout le plateau ! Quel rattrapage en' },
-    { key: 'throw_2_pre', text: 'Regarde le ciel' },
-    { key: 'throw_2_mid', text: 'notre pion s’envole tout droit vers' },
-    { key: 'mill_0_pre', text: 'Trois alignés en' },
-    { key: 'mill_0_mid', text: 'dansez maintenant' },
-    { key: 'mill_1_pre', text: 'Un moulin en' },
-    { key: 'mill_1_mid', text: 'quel pion allons-nous prendre ?' },
-    { key: 'mill_2_pre', text: 'Oh merveille !' },
-    { key: 'mill_2_mid', text: 'a aligné trois pions en' },
-    { key: 'doubleMill_0_pre', text: 'Un double moulin en' },
-    { key: 'doubleMill_0_mid', text: 'même Grincheux sourit !' },
-    { key: 'doubleMill_1_pre', text: 'Merveilleux' },
-    { key: 'doubleMill_1_mid', text: 'deux moulins éclosent en' },
-    { key: 'doubleMill_2_pre', text: 'Deux jolis moulins d’un seul coup en' },
-    { key: 'capture_0_mid', text: 'range délicatement ce pion pris en' },
-    { key: 'capture_1_pre', text: 'Merci' },
-    { key: 'capture_1_mid', text: 'la case' },
-    { key: 'capture_1_suf', text: 'est dégagée.' },
-    { key: 'capture_2_pre', text: 'Sans rancune !' },
-    { key: 'capture_2_mid', text: 'mets doucement à l’abri ce pion de' },
+    { key: 'place_0_mid', text: 'veux-tu poser ce pion tout doucement en', kind: 'cont' },
+    { key: 'place_1_pre', text: 'Tout en douceur,', kind: 'cont' },
+    { key: 'place_1_mid', text: 'place notre pion juste en', kind: 'cont' },
+    { key: 'place_2_pre', text: 'C’est parti,', kind: 'cont' },
+    { key: 'place_2_mid', text: 'pose-le droit en', kind: 'cont' },
+    { key: 'move_0_mid', text: 'fais glisser ce pion prudemment jusqu’en', kind: 'cont' },
+    { key: 'move_1_pre', text: 'Très bien,', kind: 'cont' },
+    { key: 'move_1_mid', text: 'guide notre pion vers', kind: 'cont' },
+    { key: 'move_2_pre', text: 'Bien joué,', kind: 'cont' },
+    { key: 'move_2_mid', text: 'cela ouvre un joli chemin en', kind: 'cont' },
+    { key: 'throw_0_pre', text: 'Plus que trois pions, alors lance-le tout droit en', kind: 'cont' },
+    { key: 'throw_1_pre', text: 'Par-dessus tout le plateau — attrape-le bien en', kind: 'cont' },
+    { key: 'throw_2_pre', text: 'Regarde en l’air,', kind: 'cont' },
+    { key: 'throw_2_mid', text: 'notre pion s’envole vers', kind: 'cont' },
+    { key: 'mill_0_pre', text: 'Trois pions alignés en', kind: 'cont' },
+    { key: 'mill_0_mid', text: 'Allez, danse un peu,', kind: 'cont' },
+    { key: 'mill_1_pre', text: 'Un moulin en', kind: 'cont' },
+    { key: 'mill_1_mid', text: 'Quel pion va-t-on choisir ?' },
+    { key: 'mill_2_pre', text: 'Quelle merveille,', kind: 'cont' },
+    { key: 'mill_2_mid', text: 'a aligné trois pions en', kind: 'cont' },
+    { key: 'doubleMill_0_pre', text: 'Un beau double moulin en', kind: 'cont' },
+    { key: 'doubleMill_0_mid', text: 'Même Grumpy en sourit !' },
+    { key: 'doubleMill_1_pre', text: 'Merveilleux,', kind: 'cont' },
+    { key: 'doubleMill_1_mid', text: 'deux moulins d’un coup en', kind: 'cont' },
+    { key: 'doubleMill_2_pre', text: 'Oh, deux jolis moulins côte à côte en', kind: 'cont' },
+    { key: 'capture_0_mid', text: 'retire doucement ce pion qui est en', kind: 'cont' },
+    { key: 'capture_1_pre', text: 'Merci,', kind: 'cont' },
+    { key: 'capture_1_mid', text: 'la case', kind: 'cont' },
+    { key: 'capture_1_suf', text: 'nous donne un peu d’air.' },
+    { key: 'capture_2_pre', text: 'Sans rancune !', kind: 'cont' },
+    { key: 'capture_2_mid', text: 'mets ce pion de côté depuis', kind: 'cont' },
     // Reactions & Endings
-    { key: 'playerMill_0', text: 'Oh ! Quel joli moulin, même Prof ajuste ses lunettes !' },
-    { key: 'playerMill_1', text: 'Bravo ! Trois pions bien alignés.' },
-    { key: 'playerMill_2', text: 'Eh bien, vous m’avez surprise ! Voilà un moulin très malin.' },
-    { key: 'playerCapture_0_pre', text: 'Oh mince !' },
-    { key: 'playerCapture_0_suf', text: 'va consoler notre pion au bord du plateau.' },
-    { key: 'playerCapture_1', text: 'Belle prise ! Il va falloir redoubler d’attention.' },
+    { key: 'playerMill_0', text: 'Oh, quel joli moulin ! Même Doc en ajuste ses lunettes !' },
+    { key: 'playerMill_1', text: 'Bravo ! Trois pions bien alignés comme des sapins.' },
+    { key: 'playerMill_2', text: 'Eh bien, vous m’avez surprise ! C’est un moulin vraiment malin.' },
+    { key: 'playerCapture_0_pre', text: 'Oh mince,', kind: 'cont' },
+    { key: 'playerCapture_0_suf', text: 'va vite consoler notre pauvre pion au bord du plateau.' },
+    { key: 'playerCapture_1', text: 'Jolie prise ! Il va falloir que je reste encore plus attentive.' },
     { key: 'playerCapture_2', text: 'Aïe, bien joué ! Rien n’échappe à votre regard sur le bois.' },
-    { key: 'flyingStart_0', text: 'Plus que trois pions ! Les nains peuvent désormais les lancer !' },
+    { key: 'grumpyAnger_0', text: 'Grumpy, prends une grande inspiration — ce pauvre plateau en bois n’y est pour rien !' },
+    { key: 'grumpyAnger_1', text: 'Oh, Grumpy, compte jusqu’à dix et pose cette pioche avant de fendre tout le plateau !' },
+    { key: 'grumpyAnger_2', text: 'Tout doux, Grumpy ! Un cœur calme joue bien mieux qu’un coup de colère.' },
+    { key: 'flyingStart_0', text: 'Plus que trois pions noirs — les nains peuvent maintenant les lancer partout !' },
     { key: 'flyingStart_1', text: 'Plus que trois pour nous ! Tenez votre chapeau, nos pions prennent leur envol !' },
-    { key: 'flyingStart_2', text: 'Cela devient passionnant ! Avec trois pions, nous pouvons bondir partout !' },
-    { key: 'win_0', text: 'Hourra ! Les sept nains dansent de joie. Merci pour cette partie !' },
-    { key: 'win_1', text: 'Oh, quelle belle victoire ! Revenez vite jouer avec nous dans les bois !' },
-    { key: 'win_2', text: 'On a réussi ! Les oiseaux chantent et les nains fêtent. Une revanche ?' },
+    { key: 'flyingStart_2', text: 'Ça devient passionnant ! Avec trois pions, on peut bondir où l’on veut !' },
+    { key: 'win_0', text: 'Hourra ! Tous les sept nains dansent de joie. Merci pour cette belle partie !' },
+    { key: 'win_1', text: 'Quelle belle victoire ! Revenez vite jouer avec nous dans les bois.' },
+    { key: 'win_2', text: 'On a réussi ! Les oiseaux chantent et les nains fêtent — on fait une revanche ?' },
     { key: 'lose_0', text: 'Très bien joué ! Les sept nains vous applaudissent chaleureusement.' },
-    { key: 'lose_1', text: 'Félicitations ! Même Grincheux soulève son bonnet devant vous !' },
-    { key: 'lose_2', text: 'Vous avez gagné ! Merci pour ce doux moment, je vais m’entraîner !' },
-    { key: 'draw_0', text: 'Égalité paisible ! Les nains soulèvent leurs bonnets en votre honneur !' },
-    { key: 'draw_1', text: 'Match nul ! Si nous partagions un thé pour célébrer cette égalité ?' },
-    { key: 'draw_2', text: 'Une belle nulle dans la forêt ! Vous avez répondu à chacun de nos coups.' },
+    { key: 'lose_1', text: 'Félicitations ! C’était magnifique — même Grumpy soulève son bonnet devant vous !' },
+    { key: 'lose_2', text: 'Vous avez gagné ! Merci pour ce doux moment, je vais encore m’entraîner !' },
+    { key: 'draw_0', text: 'Une belle égalité — les nains soulèvent leurs bonnets en votre honneur !' },
+    { key: 'draw_1', text: 'Match nul ! On partage un bon thé chaud pour fêter ça ?' },
+    { key: 'draw_2', text: 'Une jolie nulle dans la forêt ! Vous avez répondu à chacun de nos coups.' },
   ],
 };
+
+function buildPrompt(lang, item) {
+  const txt = item.text.trim();
+  if (lang === 'de') {
+    if (item.kind === 'coord') return `Sprich dieses Spielfeld ganz flüssig und zusammenhängend wie ein einziges Wort aus: "${txt}"`;
+    if (item.kind === 'cont') return `Sprich diesen Satzanfang weich und fließend aus, als ginge der Satz danach sofort nahtlos weiter (keine abschließende Fallstimme): "${txt}"`;
+    return `Sprich diesen Satz ganz flüssig, warm und lebendig in einem einzigen weichen Atemzug aus: "${txt}"`;
+  }
+  if (lang === 'fr') {
+    if (item.kind === 'coord') return `Prononce cette case de façon fluide et liée, comme un seul mot naturel : « ${txt} »`;
+    if (item.kind === 'cont') return `Prononce ce début de phrase avec un ton souple et continu, comme si la suite arrivait aussitôt sans pause : « ${txt} »`;
+    return `Dis cette phrase de façon très fluide, naturelle et chaleureuse, d’un seul souffle lié : « ${txt} »`;
+  }
+  if (item.kind === 'coord') return `Say this board coordinate smoothly and briskly together as one connected word: "${txt}"`;
+  if (item.kind === 'name') return `Say the name "${txt}" once, warmly and clearly, as if calling a dear friend over.`;
+  if (item.kind === 'cont') return `Speak this phrase smoothly in a flowing, connected voice, keeping the intonation gently open as if the next word follows immediately: "${txt}"`;
+  return `Say this sentence smoothly and conversationally in one natural, flowing breath — not word by word: "${txt}"`;
+}
 
 function encodePcmToMp3(pcmBuf, outMp3Path) {
   const pcmPath = path.join(TMP_DIR, `tmp_${Math.random().toString(36).slice(2)}.pcm`);
   fs.writeFileSync(pcmPath, pcmBuf);
   try {
-    // Trim leading/trailing silence gently and encode to compact crisp 24kHz mono 40kbps MP3
+    // Gentle silence trim preserving soft consonant tails and natural breathing edges
     const res = spawnSync(
       'ffmpeg',
       [
         '-y',
         '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', pcmPath,
-        '-af', 'silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.04,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.05,areverse,afade=t=in:st=0:d=0.008',
+        '-af', 'silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.02,areverse,silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.03,areverse,afade=t=in:st=0:d=0.006',
         '-c:a', 'libmp3lame',
         '-b:a', '40k',
         '-ar', '24000',
@@ -364,13 +354,6 @@ async function runSessionBatch(lang, slice, labelPrefix, totalCount) {
     },
   });
 
-  const sayVerb =
-    lang === 'de'
-      ? 'Sprich bitte diese kurzen Worte warm und deutlich auf Deutsch aus:'
-      : lang === 'fr'
-        ? 'Prononce doucement et clairement ces quelques mots en français :'
-        : 'Say these words aloud warmly and clearly:';
-
   for (let i = 0; i < slice.length; i++) {
     const item = slice[i];
     chunks = [];
@@ -382,23 +365,19 @@ async function runSessionBatch(lang, slice, labelPrefix, totalCount) {
           turnResolve = null;
           resolve();
         }
-      }, 12000);
+      }, 14000);
     });
-    const rawClean = item.text.replace(/\.{3}/g, '').trim();
-    // Add a gentle pause comma inside 2-token coordinates so the native audio model always vocalizes them clearly
-    const spokenText = item.key.startsWith('coord_')
-      ? `${rawClean.replace(/\s+/, ' ')}.`
-      : `${rawClean}${/[.!?]$/.test(rawClean) ? '' : '.'}`;
+    const promptText = buildPrompt(lang, item);
     try {
       session.sendClientContent({
-        turns: [{ role: 'user', parts: [{ text: `${sayVerb} ${spokenText}` }] }],
+        turns: [{ role: 'user', parts: [{ text: promptText }] }],
         turnComplete: true,
       });
     } catch {
       break;
     }
     await donePromise;
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 180));
 
     const pcm = Buffer.concat(chunks);
     if (pcm.length >= 2400) {
@@ -416,13 +395,14 @@ async function runSessionBatch(lang, slice, labelPrefix, totalCount) {
   return saved;
 }
 
-async function bakeLanguage(lang) {
+async function bakeLanguage(lang, forceKeys) {
   const dir = path.join(OUT_ROOT, lang);
   fs.mkdirSync(dir, { recursive: true });
 
-  for (let pass = 1; pass <= 3; pass++) {
+  for (let pass = 1; pass <= 4; pass++) {
     const missing = CATALOG[lang].filter((item) => {
       const outPath = path.join(dir, `${item.key}.mp3`);
+      if (pass === 1 && forceKeys) return true;
       return !fs.existsSync(outPath) || fs.statSync(outPath).size < 500;
     });
     if (missing.length === 0) {
@@ -430,23 +410,58 @@ async function bakeLanguage(lang) {
       return;
     }
     console.log(`[${lang}] pass ${pass}: baking ${missing.length}/${CATALOG[lang].length} clips...`);
-    const SESSION_CHUNK = pass === 1 ? 6 : 2;
+    const SESSION_CHUNK = pass === 1 ? 6 : pass === 2 ? 2 : 1;
+    const batches = [];
     for (let start = 0; start < missing.length; start += SESSION_CHUNK) {
-      const slice = missing.slice(start, start + SESSION_CHUNK);
-      try {
-        await runSessionBatch(lang, slice, `p${pass}@${start}`, CATALOG[lang].length);
-      } catch (err) {
-        console.warn(`[${lang}] batch error:`, String(err?.message || err).slice(0, 120));
-      }
-      await new Promise((r) => setTimeout(r, 300));
+      batches.push({ start, slice: missing.slice(start, start + SESSION_CHUNK) });
+    }
+    const CONCURRENCY = pass === 1 ? 2 : 1;
+    for (let b = 0; b < batches.length; b += CONCURRENCY) {
+      const wave = batches.slice(b, b + CONCURRENCY);
+      await Promise.all(
+        wave.map(async ({ start, slice }) => {
+          try {
+            await runSessionBatch(lang, slice, `p${pass}@${start}`, CATALOG[lang].length);
+          } catch (err) {
+            console.warn(`[${lang}] batch error:`, String(err?.message || err).slice(0, 120));
+          }
+        })
+      );
+      await new Promise((r) => setTimeout(r, 250));
     }
   }
 }
 
 async function main() {
-  const onlyLang = process.argv[2];
-  const langs = onlyLang && CATALOG[onlyLang] ? [onlyLang] : ['en', 'de', 'fr'];
-  await Promise.all(langs.map((l) => bakeLanguage(l)));
+  const args = process.argv.slice(2);
+  const forceAll = args.includes('--force');
+  const onlyLang = args.find((a) => CATALOG[a]);
+  const langs = onlyLang ? [onlyLang] : ['en', 'de', 'fr'];
+
+  if (forceAll) {
+    for (const lang of langs) {
+      const dir = path.join(OUT_ROOT, lang);
+      if (fs.existsSync(dir)) {
+        for (const f of fs.readdirSync(dir)) {
+          if (f.endsWith('.mp3')) fs.unlinkSync(path.join(dir, f));
+        }
+      }
+    }
+  }
+
+  await Promise.all(langs.map((l) => bakeLanguage(l, false)));
+
+  // Copy shared English dwarf-name MP3s into de/ and fr/ so every language folder stays complete
+  for (const lang of ['de', 'fr']) {
+    const srcDir = path.join(OUT_ROOT, 'en');
+    const dstDir = path.join(OUT_ROOT, lang);
+    if (!fs.existsSync(srcDir) || !fs.existsSync(dstDir)) continue;
+    for (const f of fs.readdirSync(srcDir)) {
+      if (f.startsWith('dwarf_') && f.endsWith('.mp3')) {
+        fs.copyFileSync(path.join(srcDir, f), path.join(dstDir, f));
+      }
+    }
+  }
 
   let totalFiles = 0;
   let totalBytes = 0;
@@ -460,7 +475,7 @@ async function main() {
       }
     }
   }
-  console.log(`\nALL DONE! ${totalFiles} Aoede MP3 files (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
+  console.log(`\nALL DONE! ${totalFiles} fluent Aoede MP3 files (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
 }
 
 main().catch((err) => {

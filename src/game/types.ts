@@ -204,6 +204,7 @@ export type SnowWhiteMessageKey =
   | 'capture'
   | 'playerMill'
   | 'playerCapture'
+  | 'grumpyAnger'
   | 'flyingStart'
   | 'win'
   | 'lose'

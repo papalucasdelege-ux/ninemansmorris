@@ -89,6 +89,9 @@ interface DwarfEntity extends ArticulatedRig {
   teaCupEdgePos: THREE.Vector3;
   teaUseCottage: boolean;
   peeUseOuthouse: boolean;
+  postMatchDisperseAt: number;
+  postMatchActive: boolean;
+  postMatchStart: number;
 }
 
 interface DwarfTask {
@@ -341,6 +344,10 @@ export class CharacterDirector {
   private snowWhiteDanceDuration = 6.5;
   private snowWhiteDanceStyle: 0 | 1 = 0;
   private snowWhiteNextDanceAt = 6.5;
+  private boardDanceActive = false;
+  private boardDanceStart = 0;
+  private readonly boardDanceDuration = 10.0;
+  private nextBoardDanceAt = 32 + Math.random() * 18;
   private socialScene: SocialScene | null = null;
   private nextSocialSceneAt = 24.0;
   private socialKindCursor = 0;
@@ -428,6 +435,7 @@ export class CharacterDirector {
   private pickaxeTargetX = 0;
   private pickaxeTargetZ = 0;
   private pickaxeStrikeDone = false;
+  public onPickaxeStrike: (() => void) | null = null;
 
   constructor(scene: THREE.Scene, isMobile: boolean, enableShadows: boolean) {
     this.isMobile = isMobile;
@@ -1356,6 +1364,9 @@ export class CharacterDirector {
         teaCupEdgePos: new THREE.Vector3(clampedX + 0.34, BOARD_EDGE_RAIL_TOP_Y + 0.058, BOARD_EDGE_RAIL_Z),
         teaUseCottage: false,
         peeUseOuthouse: false,
+        postMatchDisperseAt: 0,
+        postMatchActive: false,
+        postMatchStart: 0,
       });
     });
   }
@@ -2910,11 +2921,17 @@ export class CharacterDirector {
     this.danceSparkCooldown -= dt;
     const shouldEmit = this.danceSparkCooldown <= 0;
 
-    if (this.snowWhiteDancing && this.snowWhite) {
+    if ((this.snowWhiteDancing || this.boardDanceActive) && this.snowWhite) {
       anyDancer = true;
       if (shouldEmit) {
         this.spawnDanceSparkAround(this.snowWhite.root.position, 0.72);
         this.spawnDanceSparkAround(this.snowWhite.root.position, 0.58);
+        if (this.boardDanceActive) {
+          const picked = this.dwarfs[Math.floor(Math.random() * this.dwarfs.length)];
+          if (picked && picked.root.visible) {
+            this.spawnDanceSparkAround(picked.root.position, 0.48);
+          }
+        }
       }
     }
 
@@ -3333,10 +3350,10 @@ export class CharacterDirector {
     return [bestX, bestZ];
   }
 
-  private dispatchPickaxeStrike(): void {
-    if (this.gameEndState !== 'none') return;
+  private dispatchPickaxeStrike(): boolean {
+    if (this.gameEndState !== 'none') return false;
     const grumpy = this.dwarfs.find((d) => d.id === 'grumpy');
-    if (!grumpy || grumpy.task || !grumpy.root.visible) return;
+    if (!grumpy || grumpy.task || !grumpy.root.visible) return false;
     if (this.isDwarfInSocialScene(grumpy)) {
       this.cancelSocialScene();
     }
@@ -3360,6 +3377,7 @@ export class CharacterDirector {
     grumpy.lastIdleAct = 'pickaxe-strike';
     grumpy.idleActStart = this.lastAnimTime;
     grumpy.idleActDuration = 2.65;
+    return true;
   }
 
   private buildSteamPool(): void {
@@ -3548,6 +3566,9 @@ export class CharacterDirector {
   public setVisible(show: boolean): void {
     this.visible = show;
     this.group.visible = show;
+    if (!show) {
+      this.stopBoardDance(this.lastAnimTime);
+    }
   }
 
   public triggerGiantBootWarning(
@@ -3601,6 +3622,7 @@ export class CharacterDirector {
         this.swFleeZ = esc.z;
         this.swFleeActive = true;
         this.snowWhiteDancing = false;
+        this.stopBoardDance(this.lastAnimTime);
       }
     }
 
@@ -3655,6 +3677,7 @@ export class CharacterDirector {
   }
 
   public setGameEnd(state: 'none' | 'win' | 'lose' | 'draw'): void {
+    this.stopBoardDance(this.lastAnimTime);
     this.gameEndState = state;
     if (state !== 'none') {
       this.cancelSocialScene();
@@ -3664,6 +3687,9 @@ export class CharacterDirector {
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'cheer';
         d.reactionTimer = 999;
+        d.postMatchDisperseAt = 0;
+        d.postMatchActive = false;
+        d.postMatchStart = 0;
       });
       if (this.snowWhite) {
         this.spawnSpark(new THREE.Vector3(this.snowWhite.homePos.x, 1.5, this.snowWhite.homePos.z));
@@ -3674,6 +3700,9 @@ export class CharacterDirector {
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'applaud';
         d.reactionTimer = 999;
+        d.postMatchDisperseAt = this.applauseStartTime + 5.0 + d.index * 0.14;
+        d.postMatchActive = false;
+        d.postMatchStart = 0;
       });
     } else if (state === 'draw') {
       this.setMood('draw', 999);
@@ -3681,6 +3710,9 @@ export class CharacterDirector {
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'applaud';
         d.reactionTimer = 999;
+        d.postMatchDisperseAt = this.applauseStartTime + 5.0 + d.index * 0.14;
+        d.postMatchActive = false;
+        d.postMatchStart = 0;
       });
     } else {
       this.setMood('welcome', 2.0);
@@ -3688,6 +3720,9 @@ export class CharacterDirector {
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'none';
         d.reactionTimer = 0;
+        d.postMatchDisperseAt = 0;
+        d.postMatchActive = false;
+        d.postMatchStart = 0;
       });
     }
   }
@@ -3872,6 +3907,7 @@ export class CharacterDirector {
     this.releasePeeOccupant();
     this.releaseTeaOccupant();
     this.snowWhiteDancing = false;
+    this.stopBoardDance(this.lastAnimTime);
     this.cancelSocialScene();
     this.hideDocPipe();
     this.hideReadingBook();
@@ -4180,10 +4216,12 @@ export class CharacterDirector {
     }
   }
 
-  public triggerOpponentReaction(kind: 'mill' | 'capture'): void {
+  public triggerOpponentReaction(kind: 'mill' | 'capture'): boolean {
+    this.stopBoardDance(this.lastAnimTime);
     this.setMood('surprised', 2.2);
+    let grumpyStrikes = false;
     if (kind === 'capture') {
-      this.dispatchPickaxeStrike();
+      grumpyStrikes = this.dispatchPickaxeStrike();
     }
     for (const d of this.dwarfs) {
       if (!d.task && d.idleAct !== 'pickaxe-strike') {
@@ -4191,6 +4229,7 @@ export class CharacterDirector {
         d.reactionTimer = 1.8;
       }
     }
+    return grumpyStrikes;
   }
 
   public dispatchBlackMoveChoreography(
@@ -4202,6 +4241,7 @@ export class CharacterDirector {
     primaryId?: DwarfId
   ): { dwarfId: DwarfId; catcherId?: DwarfId; usedPieceSync: boolean } {
     const now = performance.now() / 1000;
+    this.stopBoardDance(this.lastAnimTime);
     this.cancelSocialScene();
     const primary =
       this.dwarfs.find((d) => d.id === primaryId && !d.task && d.idleAct !== 'pee') ??
@@ -4456,6 +4496,7 @@ export class CharacterDirector {
     if (!this.visible) return;
     const now = performance.now() / 1000;
 
+    this.tryStartBoardDance(t);
     this.tryStartSocialScene(t);
     if (this.bootDangerTimer > 0) {
       this.bootDangerTimer = Math.max(0, this.bootDangerTimer - dt);
@@ -4516,7 +4557,8 @@ export class CharacterDirector {
     if (this.socialScene?.kind === 'sw-dance') {
       return;
     }
-    const canDance = mood === 'welcome' && this.gameEndState === 'none';
+    const canDance =
+      !this.boardDanceActive && mood === 'welcome' && this.gameEndState === 'none';
 
     if (!canDance && this.snowWhiteDancing) {
       this.snowWhiteDancing = false;
@@ -4547,7 +4589,31 @@ export class CharacterDirector {
     let headX = 0.02;
     let bodyX = 0;
 
-    if (this.snowWhiteDancing) {
+    if (this.boardDanceActive) {
+      const e = t - this.boardDanceStart;
+      if (e >= this.boardDanceDuration) {
+        this.stopBoardDance(t);
+      } else {
+        const edge = Math.min(1, e / 1.15, (this.boardDanceDuration - e) / 1.15);
+        const s = edge * edge * (3 - 2 * edge);
+        const hopArc = e < 1.15 || e > this.boardDanceDuration - 1.15 ? Math.sin(edge * Math.PI) * 0.34 : 0;
+        const danceSwayX = Math.sin(e * 1.9) * 0.44 * s;
+        const danceSwayZ = Math.sin(e * 3.8) * 0.24 * s;
+        posX = THREE.MathUtils.lerp(sw.homePos.x, danceSwayX, s);
+        posZ = THREE.MathUtils.lerp(sw.homePos.z, danceSwayZ, s);
+        posY =
+          THREE.MathUtils.lerp(sw.homePos.y, BOARD_SURFACE_Y + 0.08, s) +
+          hopArc +
+          Math.abs(Math.sin(e * 5.2)) * 0.22 * s;
+        bodyY = e * Math.PI * 1.15 * s;
+        bodyZ = Math.sin(e * 5.2) * 0.12 * s;
+        lArmX = THREE.MathUtils.lerp(-0.4, -1.65 + Math.sin(e * 4.6) * 0.42, s);
+        rArmX = THREE.MathUtils.lerp(-0.4, -1.45 - Math.sin(e * 4.6) * 0.42, s);
+        lArmZ = THREE.MathUtils.lerp(-0.2, -0.72 + Math.sin(e * 3.2) * 0.18, s);
+        rArmZ = THREE.MathUtils.lerp(0.2, 0.72 - Math.sin(e * 3.2) * 0.18, s);
+        headX = -0.08 + Math.sin(e * 5.2) * 0.07 * s;
+      }
+    } else if (this.snowWhiteDancing) {
       const dtDance = t - this.snowWhiteDanceStart;
       const u = dtDance / this.snowWhiteDanceDuration;
       // Smooth fade envelope in and out of the dance
@@ -4627,7 +4693,7 @@ export class CharacterDirector {
 
     const dx = this.lookTarget.x - sw.root.position.x;
     const dz = this.lookTarget.z - sw.root.position.z;
-    const desiredHeadY = this.snowWhiteDancing
+    const desiredHeadY = this.snowWhiteDancing || this.boardDanceActive
       ? Math.sin(t * 2.4) * 0.28
       : THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.58, 0.58);
 
@@ -4802,6 +4868,20 @@ export class CharacterDirector {
       if (d.reactionTimer === 0) d.reactionKind = 'none';
     }
 
+    // After clapping for 5 seconds on player win/draw, each dwarf breaks formation & goes off to do their own thing
+    if (
+      d.reactionKind === 'applaud' &&
+      (this.gameEndState === 'lose' || this.gameEndState === 'draw') &&
+      d.postMatchDisperseAt > 0 &&
+      t >= d.postMatchDisperseAt
+    ) {
+      d.reactionKind = 'none';
+      d.reactionTimer = 0;
+      d.postMatchActive = true;
+      d.postMatchStart = t;
+      this.resetDwarfArmScales(d);
+    }
+
     if (this.isDwarfInSocialScene(d)) {
       if (d.reactionKind !== 'none') {
         this.cancelSocialScene();
@@ -4967,13 +5047,22 @@ export class CharacterDirector {
       rootRotY += Math.sin(p * 4.5) * 0.08;
     } else if (d.reactionKind === 'applaud') {
       const clapElapsed = Math.max(0, t - this.applauseStartTime);
-      const isWhistling =
-        this.gameEndState === 'lose' &&
-        d.id === 'happy' &&
-        ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
-          (clapElapsed >= 3.7 && clapElapsed <= 4.72));
+      const isWhistling = this.boardDanceActive
+        ? this.isDwarfWhistlingInParty(d.id, t - this.boardDanceStart)
+        : this.gameEndState === 'lose' &&
+          d.id === 'happy' &&
+          ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
+            (clapElapsed >= 3.7 && clapElapsed <= 4.72));
+      if (this.boardDanceActive) {
+        const danceBeat = t * 7.8 + d.index * 0.65;
+        const swayPhase = t * 4.2 + d.index * 0.8;
+        posX = d.homePos.x + Math.sin(swayPhase) * 0.18;
+        rootRotY = Math.atan2(-d.homePos.x, -d.homePos.z) + Math.sin(t * 3.8 + d.index * 0.7) * 0.32;
+        bodyZ = Math.sin(swayPhase) * 0.15;
+        yOff = 0.03 + Math.abs(Math.sin(danceBeat)) * 0.15;
+      }
       if (isWhistling) {
-        yOff = 0.08 + Math.abs(Math.sin(t * 9.0)) * 0.08;
+        yOff = Math.max(yOff, 0.08 + Math.abs(Math.sin(t * 9.0)) * 0.11);
         headX = -0.34 + Math.sin(t * 14.0) * 0.03;
         bodyX = -0.08;
         lArmX = -2.25 + Math.sin(t * 10.0) * 0.14;
@@ -4984,7 +5073,9 @@ export class CharacterDirector {
         const clapFreq = 19.5 + (d.index % 3) * 2.2;
         const clapPhase = d.index * 0.91;
         const clapClose = Math.pow(0.5 + 0.5 * Math.sin(t * clapFreq + clapPhase), 0.72);
-        yOff = Math.abs(Math.sin(p * 4.5)) * 0.055 + clapClose * 0.018;
+        yOff = this.boardDanceActive
+          ? yOff + clapClose * 0.02
+          : Math.abs(Math.sin(p * 4.5)) * 0.055 + clapClose * 0.018;
         lArmX = -1.18;
         rArmX = -1.18;
         lArmZ = 0.28 + clapClose * 0.18;
@@ -6311,6 +6402,7 @@ export class CharacterDirector {
             this.spawnSteamWisp(_target, 'dust');
             this.spawnSpark(_pos);
             woodAudio.playPickaxeStrike();
+            this.onPickaxeStrike?.();
           }
         } else {
           // Stomp back over the rail to home spot shaking head grumpily
@@ -6422,6 +6514,136 @@ export class CharacterDirector {
 
     const fleeSpot = this.bootDangerTimer > 0 ? this.dwarfFleeMap.get(d.id) : undefined;
     let moveDamp = 7;
+
+    // Post-match independent scatter & unrelated chores (breaks the aligned match row completely!)
+    if (!fleeSpot && d.postMatchActive && (this.gameEndState === 'lose' || this.gameEndState === 'draw')) {
+      const workPlans: Record<DwarfId, { x: number; z: number; rotY: number }> = {
+        doc: { x: -5.0, z: -6.95, rotY: -2.05 },
+        grumpy: { x: -5.85, z: -3.3, rotY: -1.68 },
+        happy: { x: 5.35, z: -6.5, rotY: 1.92 },
+        bashful: { x: -3.85, z: -8.55, rotY: -2.68 },
+        sleepy: { x: 3.75, z: -8.35, rotY: 2.55 },
+        sneezy: { x: 5.6, z: -2.65, rotY: 1.32 },
+        dopey: { x: -1.15, z: -8.9, rotY: Math.PI - 0.28 },
+      };
+      const plan = workPlans[d.id];
+      const elapsedWork = Math.max(0, t - d.postMatchStart);
+      let targetX = plan.x;
+      let targetZ = plan.z;
+      let targetRot = plan.rotY;
+
+      // Dopey wanders playfully around the back clearing inspecting mushrooms & grass
+      if (d.id === 'dopey' && elapsedWork > 2.2) {
+        const wa = elapsedWork * 0.42;
+        targetX = plan.x + Math.sin(wa) * 0.9;
+        targetZ = plan.z + Math.cos(wa * 0.85) * 0.55;
+      }
+
+      const wdx = targetX - d.root.position.x;
+      const wdz = targetZ - d.root.position.z;
+      const dist = Math.hypot(wdx, wdz);
+      snapTransform = false;
+
+      if (dist > 0.22) {
+        // Steady unhurried waddle walk away from the match table toward their own spot
+        const step = Math.min(dist, 1.68 * dt);
+        posX = d.root.position.x + (wdx / dist) * step;
+        posZ = d.root.position.z + (wdz / dist) * step;
+        rootRotY = Math.atan2(wdx, wdz);
+        moveDamp = 14;
+        const walkPhase = t * 11.5 + d.index * 1.3;
+        yOff = Math.abs(Math.sin(walkPhase)) * 0.14;
+        bodyZ = Math.sin(walkPhase) * 0.11;
+        bodyX = 0.08;
+        lArmX = Math.sin(walkPhase) * 0.55;
+        rArmX = -Math.sin(walkPhase) * 0.55;
+        lArmZ = -0.14;
+        rArmZ = 0.14;
+        headY = Math.sin(t * 2.1 + d.index) * 0.18;
+      } else {
+        posX = targetX;
+        posZ = targetZ;
+        rootRotY = targetRot;
+        moveDamp = 5.5;
+        // Distinct non-match chores per dwarf personality
+        switch (d.id) {
+          case 'grumpy': {
+            // Energetically swinging his pickaxe at the left clearing rocks
+            const swing = Math.sin(t * 5.2);
+            bodyX = 0.18 + Math.max(0, swing) * 0.24;
+            rArmX = -1.65 + swing * 0.95;
+            lArmX = -0.95 + swing * 0.4;
+            headX = 0.2 + Math.max(0, swing) * 0.12;
+            yOff = Math.abs(Math.sin(t * 5.2)) * 0.05;
+            break;
+          }
+          case 'sneezy': {
+            // Sweeping / clearing leaves & dust on the right flank
+            const sweep = Math.sin(t * 4.4);
+            bodyZ = sweep * 0.14;
+            bodyX = 0.16;
+            rootRotY = targetRot + sweep * 0.24;
+            lArmX = -0.95;
+            rArmX = -1.08;
+            lArmZ = -0.18 + sweep * 0.22;
+            rArmZ = 0.18 + sweep * 0.22;
+            if (Math.sin(t * 0.9) > 0.92) {
+              headX = -0.35 + Math.sin(t * 20) * 0.14;
+            }
+            break;
+          }
+          case 'doc': {
+            // Studying notes / examining the forest floor thoughtfully
+            bodyX = 0.1;
+            headX = 0.28 + Math.sin(t * 1.4) * 0.08;
+            headY = Math.sin(t * 0.9) * 0.28;
+            rArmX = -1.1 + Math.sin(t * 2.2) * 0.08;
+            lArmX = -0.78;
+            break;
+          }
+          case 'sleepy': {
+            // Nodding off peacefully away from the board
+            const snooze = Math.sin(t * 1.3);
+            bodyX = 0.24 + snooze * 0.06;
+            headX = 0.34 + snooze * 0.09;
+            headZ = Math.sin(t * 0.8) * 0.14;
+            yOff = Math.sin(t * 1.1) * 0.015;
+            lArmX = -0.18;
+            rArmX = -0.18;
+            break;
+          }
+          case 'bashful': {
+            // Shyly tending the far bushes & fiddling with his beard/hat
+            bodyX = 0.12;
+            headX = 0.2;
+            headY = Math.sin(t * 1.6) * 0.32;
+            lArmX = -0.85 + Math.sin(t * 3.1) * 0.18;
+            rArmX = -0.65 - Math.sin(t * 2.4) * 0.15;
+            break;
+          }
+          case 'happy': {
+            // Cheerfully inspecting & tidying shrubs on the right flank
+            yOff = Math.abs(Math.sin(t * 3.6)) * 0.07;
+            bodyZ = Math.sin(t * 2.6) * 0.09;
+            headY = Math.sin(t * 2.0) * 0.3;
+            lArmX = -0.9 + Math.sin(t * 4.5) * 0.32;
+            rArmX = -0.9 - Math.sin(t * 4.5) * 0.32;
+            break;
+          }
+          case 'dopey': {
+            // Curious wandering & poking playfully at the ground
+            const poke = Math.sin(t * 3.2);
+            bodyX = 0.22 + poke * 0.08;
+            headY = Math.sin(t * 2.5) * 0.4;
+            headX = 0.24;
+            rArmX = -0.9 + poke * 0.35;
+            lArmX = -0.45 - poke * 0.22;
+            break;
+          }
+        }
+      }
+    }
+
     if (fleeSpot) {
       const fdx = fleeSpot.x - d.root.position.x;
       const fdz = fleeSpot.z - d.root.position.z;
@@ -6625,11 +6847,12 @@ export class CharacterDirector {
     // World-space clapping IK so both hands physically touch on every clap beat (plus Happy's whistling pose!)
     if (d.reactionKind === 'applaud') {
       const clapElapsed = Math.max(0, t - this.applauseStartTime);
-      const isWhistling =
-        this.gameEndState === 'lose' &&
-        d.id === 'happy' &&
-        ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
-          (clapElapsed >= 3.7 && clapElapsed <= 4.72));
+      const isWhistling = this.boardDanceActive
+        ? this.isDwarfWhistlingInParty(d.id, t - this.boardDanceStart)
+        : this.gameEndState === 'lose' &&
+          d.id === 'happy' &&
+          ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
+            (clapElapsed >= 3.7 && clapElapsed <= 4.72));
       d.root.updateMatrixWorld(true);
       _dRightHandLocalFallback.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
       if (isWhistling) {
@@ -6798,8 +7021,82 @@ export class CharacterDirector {
     }
   }
 
+  private isDwarfWhistlingInParty(id: DwarfId, e: number): boolean {
+    if (id === 'happy') {
+      return (e >= 1.0 && e <= 2.05) || (e >= 6.3 && e <= 7.35);
+    }
+    if (id === 'sneezy') {
+      return e >= 3.4 && e <= 4.45;
+    }
+    if (id === 'dopey') {
+      return e >= 7.7 && e <= 8.75;
+    }
+    return false;
+  }
+
+  private tryStartBoardDance(t: number): void {
+    if (
+      this.boardDanceActive ||
+      this.gameEndState !== 'none' ||
+      this.bootDangerTimer > 0 ||
+      this.socialScene ||
+      !this.snowWhite ||
+      !this.snowWhite.root.visible ||
+      t < this.nextBoardDanceAt
+    ) {
+      return;
+    }
+    if (this.dwarfs.some((d) => d.task !== null || d.idleAct === 'pickaxe-strike')) {
+      return;
+    }
+    this.releasePeeOccupant();
+    this.releaseTeaOccupant();
+    this.hideDocPipe();
+    this.hideReadingBook();
+    this.resetSneezyBroomOffset();
+    this.snowWhiteDancing = false;
+    this.boardDanceActive = true;
+    this.boardDanceStart = t;
+    this.applauseStartTime = t;
+    for (const d of this.dwarfs) {
+      d.teaCup.visible = false;
+      this.resetDwarfHat(d);
+      if (d.toolIsDown) this.resetDwarfTool(d);
+      this.resetDwarfArmScales(d);
+      d.root.visible = true;
+      d.idleAct = 'signature';
+      d.stillUntil = 0;
+      d.reactionKind = 'applaud';
+      d.reactionTimer = this.boardDanceDuration + 0.4;
+    }
+    woodAudio.playCenterDanceParty(this.boardDanceDuration);
+  }
+
+  private stopBoardDance(t: number): void {
+    if (!this.boardDanceActive) return;
+    this.boardDanceActive = false;
+    this.nextBoardDanceAt = t + 55 + Math.random() * 30;
+    woodAudio.stopCenterDanceParty();
+    if (this.gameEndState === 'none') {
+      for (const d of this.dwarfs) {
+        if (d.reactionKind === 'applaud') {
+          d.reactionKind = 'none';
+          d.reactionTimer = 0;
+        }
+        this.resetDwarfArmScales(d);
+      }
+    }
+  }
+
   private tryStartSocialScene(t: number): void {
-    if (this.socialScene || this.gameEndState !== 'none' || t < this.nextSocialSceneAt) return;
+    if (
+      this.boardDanceActive ||
+      this.socialScene ||
+      this.gameEndState !== 'none' ||
+      t < this.nextSocialSceneAt
+    ) {
+      return;
+    }
     const isAvailable = (d: DwarfEntity) =>
       !d.task && d.idleAct === 'signature' && d.reactionKind === 'none' && d.root.visible;
 

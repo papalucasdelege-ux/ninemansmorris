@@ -39,6 +39,7 @@ import { FallingLeavesDirector } from './fallingLeaves.ts';
 import { WormBirdDirector } from './wormBird.ts';
 import { CuckooDirector } from './cuckoo.ts';
 import { DragonflyDirector } from './dragonfly.ts';
+import { WoodAntDirector } from './ants.ts';
 import { woodAudio } from './audio.ts';
 import { themeSongs } from './themeSongs.ts';
 import {
@@ -258,6 +259,7 @@ export class MorrisEngine {
   private wormBirdDirector: WormBirdDirector | null = null;
   private cuckooDirector: CuckooDirector | null = null;
   private dragonflyDirector: DragonflyDirector | null = null;
+  private antsDirector: WoodAntDirector | null = null;
   private shakeIntensity = 0;
   private shakeOffsetX = 0;
   private shakeOffsetY = 0;
@@ -329,6 +331,7 @@ export class MorrisEngine {
   private snowWhiteMessages: SnowWhiteMessage[] = [];
   private nextStoryMsgId = 1;
   private storyVariantCounters: Partial<Record<SnowWhiteMessageKey, number>> = {};
+  private pendingGrumpyAnger = false;
 
   // Bound event listeners
   private boundPointerDown: (e: PointerEvent) => void;
@@ -485,6 +488,12 @@ export class MorrisEngine {
         !this.isMobile && !this.isSoftwareGl
       );
       this.characterDirector.setVisible(this.showCharacters);
+      this.characterDirector.onPickaxeStrike = () => {
+        if (!this.pendingGrumpyAnger || this.disposed) return;
+        this.pendingGrumpyAnger = false;
+        this.pushSnowWhiteMessage('grumpyAnger', 'surprised', 'grumpy');
+        this.emitSnapshot();
+      };
       this.forestDirector = new FairyTaleForestDirector(
         scene,
         this.isMobile,
@@ -611,6 +620,8 @@ export class MorrisEngine {
       this.cuckooDirector.setVisible(this.showForest && this.showNatureAnimations);
       this.dragonflyDirector = new DragonflyDirector(scene, this.isMobile);
       this.dragonflyDirector.setVisible(this.showForest && this.showNatureAnimations);
+      this.antsDirector = new WoodAntDirector(scene, this.isMobile);
+      this.antsDirector.setVisible(this.showForest && this.showNatureAnimations);
       this.characterDirector.setCottageDoorController({
         isAvailable: () => Boolean(this.forestDirector?.isVisible()),
         setDoorOpen: (open: number) => this.forestDirector?.setCottageDoorOpen(open),
@@ -1626,13 +1637,13 @@ export class MorrisEngine {
   private buildCoordinateLabels(scene: THREE.Scene): void {
     const group = new THREE.Group();
     this.coordsGroup = group;
-    const planeGeo = new THREE.PlaneGeometry(0.4, 0.4);
+    const planeGeo = new THREE.PlaneGeometry(0.8, 0.8);
     planeGeo.rotateX(-Math.PI / 2);
     this.geometries.push(planeGeo);
 
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
     const ranks = ['7', '6', '5', '4', '3', '2', '1'];
-    const labelOffset = BOARD_HALF_SIZE - 0.34;
+    const labelOffset = BOARD_HALF_SIZE - 0.36;
 
     this.coordFileMats.clear();
     this.coordRankMats.clear();
@@ -2183,11 +2194,13 @@ export class MorrisEngine {
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    const dx = e.clientX - this.pointerDownPos.x;
-    const dy = e.clientY - this.pointerDownPos.y;
-    if (Math.hypot(dx, dy) > 8) {
-      this.isDraggingOrbit = true;
-      this.clearDwarfHover();
+    if (e.buttons !== 0) {
+      const dx = e.clientX - this.pointerDownPos.x;
+      const dy = e.clientY - this.pointerDownPos.y;
+      if (Math.hypot(dx, dy) > 8) {
+        this.isDraggingOrbit = true;
+        this.clearDwarfHover();
+      }
     }
 
     const now = performance.now();
@@ -2249,7 +2262,7 @@ export class MorrisEngine {
     }
 
     // Lightweight non-touch hover detection over the Seven Dwarfs
-    if (e.pointerType !== 'touch' && !this.isDraggingOrbit && this.showCharacters && this.characterDirector) {
+    if (e.pointerType !== 'touch' && e.buttons === 0 && this.showCharacters && this.characterDirector) {
       const dwarfId = this.characterDirector.pickDwarfAtRay(this.raycaster);
       if (dwarfId !== null) {
         if (
@@ -2494,13 +2507,22 @@ export class MorrisEngine {
         );
         this.pushSnowWhiteMessage('capture', 'capture', primaryDwarf, notation);
       } else {
-        this.characterDirector?.triggerOpponentReaction('capture');
-        this.pushSnowWhiteMessage(
-          'playerCapture',
-          'surprised',
-          this.characterDirector?.pickNextDwarfId(),
-          notation
-        );
+        const grumpyStrikes = this.characterDirector?.triggerOpponentReaction('capture') ?? false;
+        const droppedToFlying =
+          prevState.unplaced[snowWhiteSide] === 0 &&
+          prevState.onBoard[snowWhiteSide] > 3 &&
+          nextState.onBoard[snowWhiteSide] === 3 &&
+          nextState.rules.allowFlying;
+        if (grumpyStrikes && this.showCharacters && !droppedToFlying) {
+          this.pendingGrumpyAnger = true;
+        } else {
+          this.pushSnowWhiteMessage(
+            'playerCapture',
+            'surprised',
+            this.characterDirector?.pickNextDwarfId(),
+            notation
+          );
+        }
       }
     }
 
@@ -2595,7 +2617,13 @@ export class MorrisEngine {
     if (isAiTurn) {
       this.aiThinking = true;
       const isOpeningAiMove = this.gameState.moveHistory.length === 0 && !this.gameState.pendingCapture;
-      this.aiThinkTicksRemaining = this.gameState.pendingCapture ? 5 : isOpeningAiMove ? 11 : 6;
+      this.aiThinkTicksRemaining = this.gameState.pendingCapture
+        ? 5
+        : this.pendingGrumpyAnger
+          ? 56
+          : isOpeningAiMove
+            ? 11
+            : 6;
       if (this.gameState.turn === this.getSnowWhiteSide()) {
         this.characterDirector?.setMood('thinking', 1.2);
       }
@@ -2820,6 +2848,12 @@ export class MorrisEngine {
         this.cuckooDirector?.update(t, dt, this.camera);
         this.dragonflyDirector?.update(t, dt, this.camera);
       }
+      this.antsDirector?.update(
+        t,
+        dt,
+        this.activeSurfaceY,
+        Boolean(this.outerFrameGroup?.visible)
+      );
     }
 
     // Smoothly blend in slightly translucent coordinate labels for hover, Snow White's voice, and dwarf moves
@@ -3050,6 +3084,7 @@ export class MorrisEngine {
     this.calcCursorMs = 0;
     this.calcPlaying = false;
     this.snowWhiteMessages = [];
+    this.pendingGrumpyAnger = false;
     this.pushSnowWhiteMessage('welcome', 'welcome');
     this.characterDirector?.cancelAllTasks();
     this.characterDirector?.setGameEnd('none');
@@ -3149,6 +3184,7 @@ export class MorrisEngine {
     this.giantFootDirector?.setAutoFade(!show);
     this.fallingLeavesDirector?.setAutoFade(!show);
     if (!show) {
+      this.pendingGrumpyAnger = false;
       this.clearDwarfHover();
       this.characterDirector?.cancelAllTasks();
       this.pieces.forEach((p) => {
@@ -3169,6 +3205,7 @@ export class MorrisEngine {
     this.wormBirdDirector?.setVisible(this.showForest && showNature);
     this.cuckooDirector?.setVisible(this.showForest && showNature);
     this.dragonflyDirector?.setVisible(this.showForest && showNature);
+    this.antsDirector?.setVisible(this.showForest && showNature);
     if (!this.scene) return;
     if (this.showForest) {
       this.scene.background = this.forestBgColor;
@@ -3270,6 +3307,7 @@ export class MorrisEngine {
       this.wormBirdDirector?.setVisible(false);
       this.cuckooDirector?.setVisible(false);
       this.dragonflyDirector?.setVisible(false);
+      this.antsDirector?.setVisible(false);
       this.scene.background = this.voidBgColor;
       this.scene.fog = null;
       if (this.hoverMarker) this.hoverMarker.visible = false;
@@ -3354,6 +3392,7 @@ export class MorrisEngine {
       this.wormBirdDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.cuckooDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.dragonflyDirector?.setVisible(prevForestVis && this.showNatureAnimations);
+      this.antsDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.scene.background = prevBg;
       this.scene.fog = prevFog;
       if (this.boardGroup) this.boardGroup.visible = prevBoardVis;
@@ -3875,6 +3914,8 @@ export class MorrisEngine {
     this.cuckooDirector = null;
     this.dragonflyDirector?.dispose();
     this.dragonflyDirector = null;
+    this.antsDirector?.dispose();
+    this.antsDirector = null;
     this.moleDirector?.dispose();
     this.moleDirector = null;
     this.giantFootDirector?.dispose();

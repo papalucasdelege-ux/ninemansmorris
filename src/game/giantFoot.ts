@@ -911,56 +911,60 @@ export class GiantFootDirector {
     };
   }
 
-  /** Computes a much more distant opposite-leg shoe impact spot framed cleanly inside the viewport. */
+  /**
+   * Computes a second giant shoe impact strictly aligned with the first boot's heading,
+   * placed a full giant stride away along the exact walking line inside the viewport.
+   */
   private pickComplementaryTarget(step1: GiantStepSpec): GiantStepSpec {
-    // Push strongly across to the opposite side of the board/clearing so the two impacts read as a huge giant stride
-    const acrossSign = step1.x >= 0 ? -1 : 1;
-    const minX = -4.75;
-    const maxX = 4.75;
-    const minZ = -4.65;
-    const maxZ = 1.15;
+    const yaw = step1.yaw;
+    // Boot toe points toward local +Z; rotated by rotation.y = yaw:
+    // Forward (toe) unit vector is (sin(yaw), cos(yaw)), right unit vector is (cos(yaw), -sin(yaw)).
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
 
-    // Large lateral leap across the clearing plus a strong depth offset into view
-    const lateralDist = 4.4 + Math.random() * 2.0;
-    let x2 = THREE.MathUtils.clamp(step1.x + acrossSign * lateralDist, minX, maxX);
+    // Subtle natural hip-width lateral offset for opposite foot (left vs right)
+    // Keeping it tight makes the two prints read unmistakably as aligned along one line.
+    const hipSign = step1.isLeft ? 1 : -1;
+    const hipOffset = 0.72;
+    const baseX = step1.x + rightX * hipSign * hipOffset;
+    const baseZ = step1.z + rightZ * hipSign * hipOffset;
 
-    // Step deeper away from the camera (-Z) unless step 1 is already near the far back row,
-    // in which case stride diagonally toward the mid-board so both prints stay clearly visible
-    let z2: number;
-    if (step1.z <= -3.2) {
-      z2 = THREE.MathUtils.clamp(-2.2 + Math.random() * 2.0, -2.8, -0.1);
-    } else {
-      const depthStep = 2.6 + Math.random() * 1.9;
-      z2 = THREE.MathUtils.clamp(step1.z - depthStep, minZ, Math.min(maxZ, step1.z - 1.6));
-    }
+    const minX = -4.9;
+    const maxX = 4.9;
+    const minZ = -4.75;
+    const maxZ = 2.05;
 
-    // Guarantee a bold giant-stride separation (>= 5.2 units) between the two shoe impacts
-    let sep = Math.hypot(x2 - step1.x, z2 - step1.z);
-    if (sep < 5.2) {
-      // Maximize separation by picking the farthest valid opposite quadrant corner within viewport bounds
-      const candidates: Array<[number, number]> = [
-        [acrossSign > 0 ? maxX - 0.15 : minX + 0.15, minZ + 0.25],
-        [acrossSign > 0 ? maxX - 0.15 : minX + 0.15, maxZ - 0.35],
-        [acrossSign > 0 ? maxX - 0.15 : minX + 0.15, -2.2],
-        [step1.x * -0.95, step1.z <= -2.0 ? 0.65 : minZ + 0.2],
-      ];
-      let best: [number, number] = [x2, z2];
-      let bestDist = sep;
-      for (const [cx, cz] of candidates) {
-        const d = Math.hypot(cx - step1.x, cz - step1.z);
-        if (d > bestDist) {
-          bestDist = d;
-          best = [cx, cz];
-        }
-      }
-      x2 = best[0];
-      z2 = best[1];
-      sep = bestDist;
-    }
+    // Measure the maximum straight-line stride distance available inside the viewport
+    // for BOTH forward (+1) and backward (-1) along the exact aligned walking line.
+    const maxDistInDir = (dir: 1 | -1): number => {
+      const dx = dir * fwdX;
+      const dz = dir * fwdZ;
+      let tMax = 10;
+      if (dx > 0.0001) tMax = Math.min(tMax, (maxX - baseX) / dx);
+      else if (dx < -0.0001) tMax = Math.min(tMax, (minX - baseX) / dx);
+      if (dz > 0.0001) tMax = Math.min(tMax, (maxZ - baseZ) / dz);
+      else if (dz < -0.0001) tMax = Math.min(tMax, (minZ - baseZ) / dz);
+      return Math.max(0, tMax);
+    };
+
+    const maxFwd = maxDistInDir(1);
+    const maxBack = maxDistInDir(-1);
+    // Prefer stepping backward (deeper into the clearing away from the camera) when it fits a giant stride,
+    // otherwise step straight forward along the exact same line so nothing clips outside the viewport.
+    const dir: 1 | -1 = maxBack >= 4.6 ? -1 : maxFwd >= maxBack ? 1 : -1;
+    const maxAvail = dir === 1 ? maxFwd : maxBack;
+
+    // Giant stride distance (target ~5.2 to 6.4 units along the exact heading, capped cleanly to stay inside bounds)
+    const desiredStride = 5.2 + Math.random() * 1.2;
+    const stride = Math.min(desiredStride, Math.max(4.0, maxAvail - 0.1));
+
+    const x2 = baseX + dir * stride * fwdX;
+    const z2 = baseZ + dir * stride * fwdZ;
 
     const onBoard = Math.abs(x2) <= 3.7 && Math.abs(z2) <= 3.7;
     const surfaceY = onBoard ? this.boardSurfaceY : -0.068;
-    const toeOut = (step1.isLeft ? -1 : 1) * 0.1; // Natural outward angle for the opposite foot
     return {
       id: 1,
       x: x2,
@@ -968,7 +972,7 @@ export class GiantFootDirector {
       surfaceY,
       onBoard,
       isLeft: !step1.isLeft,
-      yaw: step1.yaw + toeOut,
+      yaw, // Strictly aligned with the first shoe impact heading
     };
   }
 

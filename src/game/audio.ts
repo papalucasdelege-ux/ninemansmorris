@@ -941,6 +941,249 @@ class WoodAudioEngine {
     playWhistlePhrase(1.08, 1220, 2120, 1460, 2520, 1840);
     playWhistlePhrase(3.78, 1340, 2280, 1520, 2660, 2020);
   }
+
+  private dancePartyMasterGain: GainNode | null = null;
+  private dancePartyStopTimer: number | null = null;
+
+  public stopCenterDanceParty(): void {
+    const ctx = this.ctx;
+    const gain = this.dancePartyMasterGain;
+    this.dancePartyMasterGain = null;
+    if (this.dancePartyStopTimer !== null) {
+      window.clearTimeout(this.dancePartyStopTimer);
+      this.dancePartyStopTimer = null;
+    }
+    if (!gain || !ctx) return;
+    try {
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+      window.setTimeout(() => {
+        try {
+          gain.disconnect();
+        } catch {
+          // already disconnected
+        }
+      }, 320);
+    } catch {
+      // ignore closed context
+    }
+  }
+
+  /**
+   * 10-second rhythmic clapping from all 7 stereo-panned dwarfs plus joyful
+   * whistling bursts from Happy, Sneezy, and Dopey while Snow White dances
+   * in the middle of the board.
+   */
+  public playCenterDanceParty(durationSec = 10.0): void {
+    this.stopCenterDanceParty();
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(1.0, now);
+    master.gain.setValueAtTime(1.0, now + Math.max(0.5, durationSec - 0.6));
+    master.gain.exponentialRampToValueAtTime(0.0001, now + durationSec + 0.08);
+    master.connect(ctx.destination);
+    this.dancePartyMasterGain = master;
+    this.dancePartyStopTimer = window.setTimeout(() => {
+      if (this.dancePartyMasterGain === master) {
+        this.dancePartyMasterGain = null;
+        this.dancePartyStopTimer = null;
+        try {
+          master.disconnect();
+        } catch {
+          // already disconnected
+        }
+      }
+    }, Math.ceil((durationSec + 0.35) * 1000));
+
+    const clapBufLen = Math.floor(ctx.sampleRate * 0.1);
+    const clapBuf = ctx.createBuffer(1, clapBufLen, ctx.sampleRate);
+    const data = clapBuf.getChannelData(0);
+    for (let i = 0; i < clapBufLen; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const triggerClap = (
+      t: number,
+      pan: number,
+      cupFreq: number,
+      crackFreq: number,
+      q: number,
+      vol: number
+    ) => {
+      const out: AudioNode =
+        typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : ctx.createGain();
+      if ('pan' in out) {
+        (out as StereoPannerNode).pan.setValueAtTime(pan, t);
+      }
+      out.connect(master);
+
+      const bodySrc = ctx.createBufferSource();
+      bodySrc.buffer = clapBuf;
+      const bodyFilter = ctx.createBiquadFilter();
+      bodyFilter.type = 'bandpass';
+      bodyFilter.frequency.setValueAtTime(cupFreq, t);
+      bodyFilter.Q.setValueAtTime(q, t);
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(0.0001, t);
+      bodyGain.gain.linearRampToValueAtTime(vol, t + 0.003);
+      bodyGain.gain.exponentialRampToValueAtTime(vol * 0.24, t + 0.018);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+      bodySrc.connect(bodyFilter);
+      bodyFilter.connect(bodyGain);
+      bodyGain.connect(out);
+      bodySrc.start(t);
+      bodySrc.stop(t + 0.085);
+
+      const snapSrc = ctx.createBufferSource();
+      snapSrc.buffer = clapBuf;
+      const snapFilter = ctx.createBiquadFilter();
+      snapFilter.type = 'highpass';
+      snapFilter.frequency.setValueAtTime(crackFreq, t);
+      const snapGain = ctx.createGain();
+      snapGain.gain.setValueAtTime(0.0001, t);
+      snapGain.gain.linearRampToValueAtTime(vol * 0.34, t + 0.0015);
+      snapGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
+      snapSrc.connect(snapFilter);
+      snapFilter.connect(snapGain);
+      snapGain.connect(out);
+      snapSrc.start(t);
+      snapSrc.stop(t + 0.03);
+    };
+
+    const dwarfs: ReadonlyArray<{
+      pan: number;
+      startOff: number;
+      period: number;
+      cupFreq: number;
+      crackFreq: number;
+      q: number;
+      vol: number;
+      isWhistler?: 'happy' | 'sneezy' | 'dopey';
+    }> = [
+      { pan: -0.78, startOff: 0.04, period: 0.30, cupFreq: 960, crackFreq: 2300, q: 2.0, vol: 0.125 },
+      { pan: -0.54, startOff: 0.16, period: 0.34, cupFreq: 780, crackFreq: 2050, q: 1.7, vol: 0.132 },
+      { pan: -0.34, startOff: 0.08, period: 0.27, cupFreq: 1240, crackFreq: 2800, q: 2.2, vol: 0.128, isWhistler: 'happy' },
+      { pan: -0.14, startOff: 0.20, period: 0.29, cupFreq: 1420, crackFreq: 3100, q: 2.4, vol: 0.112 },
+      { pan: 0.18, startOff: 0.11, period: 0.33, cupFreq: 860, crackFreq: 2200, q: 1.8, vol: 0.118 },
+      { pan: 0.44, startOff: 0.03, period: 0.26, cupFreq: 1580, crackFreq: 3450, q: 2.6, vol: 0.12, isWhistler: 'sneezy' },
+      { pan: 0.72, startOff: 0.17, period: 0.28, cupFreq: 1120, crackFreq: 2650, q: 2.1, vol: 0.13, isWhistler: 'dopey' },
+    ];
+
+    const clapEnd = Math.max(2.0, durationSec - 0.35);
+    for (const d of dwarfs) {
+      let t = d.startOff;
+      while (t < clapEnd) {
+        const isWhistling =
+          (d.isWhistler === 'happy' && ((t >= 1.0 && t <= 2.05) || (t >= 6.3 && t <= 7.35))) ||
+          (d.isWhistler === 'sneezy' && t >= 3.4 && t <= 4.45) ||
+          (d.isWhistler === 'dopey' && t >= 7.7 && t <= 8.75);
+        if (!isWhistling) {
+          const fadeIn = Math.min(1, t / 0.55);
+          const fadeOut = t > clapEnd - 1.2 ? Math.max(0.22, (clapEnd - t) / 1.2) : 1;
+          const jitter = (Math.random() - 0.5) * 0.025;
+          const pitchVar = 0.92 + Math.random() * 0.16;
+          const vol = d.vol * (0.78 + Math.random() * 0.32) * (0.45 + 0.55 * fadeIn) * fadeOut;
+          triggerClap(
+            now + Math.max(0.01, t + jitter),
+            d.pan,
+            d.cupFreq * pitchVar,
+            d.crackFreq * pitchVar,
+            d.q,
+            vol
+          );
+        }
+        t += d.period * (0.9 + Math.random() * 0.18);
+      }
+    }
+
+    const playWhistle = (
+      offset: number,
+      pan: number,
+      fStart: number,
+      fPeak1: number,
+      fDip: number,
+      fPeak2: number,
+      fEnd: number
+    ) => {
+      const start = now + offset;
+      const panner: AudioNode =
+        typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : ctx.createGain();
+      if ('pan' in panner) {
+        (panner as StereoPannerNode).pan.setValueAtTime(pan, start);
+      }
+      panner.connect(master);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(fStart, start);
+      osc.frequency.exponentialRampToValueAtTime(fPeak1, start + 0.17);
+      osc.frequency.setValueAtTime(fPeak1, start + 0.19);
+      osc.frequency.exponentialRampToValueAtTime(fDip, start + 0.28);
+      osc.frequency.exponentialRampToValueAtTime(fPeak2, start + 0.54);
+      osc.frequency.exponentialRampToValueAtTime(fEnd, start + 0.84);
+
+      const vib = ctx.createOscillator();
+      vib.type = 'sine';
+      vib.frequency.setValueAtTime(5.9, start);
+      const vibGain = ctx.createGain();
+      vibGain.gain.setValueAtTime(28, start);
+      vib.connect(vibGain);
+      vibGain.connect(osc.frequency);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, start);
+      env.gain.linearRampToValueAtTime(0.08, start + 0.035);
+      env.gain.setValueAtTime(0.068, start + 0.16);
+      env.gain.linearRampToValueAtTime(0.006, start + 0.23);
+      env.gain.linearRampToValueAtTime(0.088, start + 0.34);
+      env.gain.setValueAtTime(0.075, start + 0.62);
+      env.gain.exponentialRampToValueAtTime(0.0001, start + 0.88);
+
+      const airLen = Math.floor(ctx.sampleRate * 0.92);
+      const airBuf = ctx.createBuffer(1, airLen, ctx.sampleRate);
+      const airData = airBuf.getChannelData(0);
+      for (let i = 0; i < airLen; i++) airData[i] = Math.random() * 2 - 1;
+      const airSrc = ctx.createBufferSource();
+      airSrc.buffer = airBuf;
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = 'bandpass';
+      airFilter.Q.setValueAtTime(6.0, start);
+      airFilter.frequency.setValueAtTime(fStart, start);
+      airFilter.frequency.exponentialRampToValueAtTime(fPeak1, start + 0.17);
+      airFilter.frequency.exponentialRampToValueAtTime(fDip, start + 0.28);
+      airFilter.frequency.exponentialRampToValueAtTime(fPeak2, start + 0.54);
+      airFilter.frequency.exponentialRampToValueAtTime(fEnd, start + 0.84);
+      const airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(0.0001, start);
+      airGain.gain.linearRampToValueAtTime(0.028, start + 0.04);
+      airGain.gain.setValueAtTime(0.022, start + 0.62);
+      airGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.88);
+
+      osc.connect(env);
+      env.connect(panner);
+      airSrc.connect(airFilter);
+      airFilter.connect(airGain);
+      airGain.connect(panner);
+
+      osc.start(start);
+      vib.start(start);
+      airSrc.start(start);
+      osc.stop(start + 0.92);
+      vib.stop(start + 0.92);
+      airSrc.stop(start + 0.92);
+    };
+
+    // Cheerful whistling phrases across the 10-second party
+    playWhistle(1.08, -0.34, 1220, 2120, 1460, 2520, 1840); // Happy
+    playWhistle(3.48, 0.44, 1380, 2240, 1540, 2600, 1940);  // Sneezy
+    playWhistle(6.38, -0.34, 1300, 2200, 1500, 2640, 1980); // Happy
+    playWhistle(7.78, 0.72, 1180, 2060, 1420, 2480, 1880);  // Dopey
+  }
 }
 
 export const woodAudio = new WoodAudioEngine();

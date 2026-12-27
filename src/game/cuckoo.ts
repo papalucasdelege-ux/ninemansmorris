@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getCachedLeafTextures } from './fallingLeaves.ts';
+import { BranchSpiderWeb } from './spiderWeb.ts';
 
 type CuckooPhase = 'away' | 'arrive' | 'calling' | 'linger' | 'depart';
 
@@ -849,6 +850,7 @@ export class CuckooDirector {
   private readonly leafClusters: LeafClusterRef[] = [];
   private readonly leftLeafClusters: LeafClusterRef[] = [];
   private readonly branchAnts: BranchAntRef[] = [];
+  private readonly spiderWeb: BranchSpiderWeb;
   private bellyMesh: THREE.Mesh | null = null;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -1283,6 +1285,11 @@ export class CuckooDirector {
     );
 
     // Delicate rising tip shoot near main bough end
+    const leftTipShootCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.42, -0.055, -0.02),
+      new THREE.Vector3(0.58, 0.08, -0.07),
+      new THREE.Vector3(0.7, 0.18, -0.11),
+    ]);
     addLeftTwig(
       [
         new THREE.Vector3(0.42, -0.055, -0.02),
@@ -1298,6 +1305,12 @@ export class CuckooDirector {
     );
 
     // Upper sweeping primary fork framing top-left corner
+    const leftUpperForkCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.56, 0.21, 0.12),
+      new THREE.Vector3(-0.3, 0.39, 0.03),
+      new THREE.Vector3(-0.02, 0.54, -0.06),
+      new THREE.Vector3(0.26, 0.62, -0.13),
+    ]);
     addLeftTwig(
       [
         new THREE.Vector3(-0.56, 0.21, 0.12),
@@ -1327,6 +1340,11 @@ export class CuckooDirector {
       7.4,
       0.06
     );
+    const leftUpperHorizCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.0, 0.53, -0.06),
+      new THREE.Vector3(0.22, 0.46, -0.11),
+      new THREE.Vector3(0.4, 0.42, -0.15),
+    ]);
     addLeftTwig(
       [
         new THREE.Vector3(0.0, 0.53, -0.06),
@@ -1688,6 +1706,18 @@ export class CuckooDirector {
     const lowerR = THREE.MathUtils.lerp(0.068, 0.004, lowerU);
     leftLowerCurve.getPointAt(lowerU, this.leftLowerPerchPos);
     this.leftLowerPerchPos.y += lowerR * 0.78;
+
+    // Procedural garden spider that emerges after 5 minutes of play and spins an orb web
+    this.spiderWeb = new BranchSpiderWeb(
+      {
+        mainCurve: leftMainCurve,
+        upperForkCurve: leftUpperForkCurve,
+        upperHorizCurve: leftUpperHorizCurve,
+        tipShootCurve: leftTipShootCurve,
+      },
+      isMobile
+    );
+    this.leftBranchGroup.add(this.spiderWeb.group);
 
     this.leftAnchorGroup.add(this.leftBranchGroup);
     this.leftAnchorGroup.visible = true;
@@ -2436,6 +2466,9 @@ export class CuckooDirector {
       lc.pivot.rotation.x = lc.baseRx + Math.cos(t * 1.45 + lc.phase * 1.2) * 0.03;
     }
 
+    // After 5 minutes of game time, spin the delicate orb web between the close-up left oak twigs
+    this.spiderWeb.update(t, dt);
+
     // Animate wood ants marching smoothly along the sunlit surface of the close-up oak branches
     for (let i = 0; i < this.branchAnts.length; i++) {
       const ant = this.branchAnts[i];
@@ -2665,6 +2698,7 @@ export class CuckooDirector {
   }
 
   public dispose(): void {
+    this.spiderWeb.dispose();
     this.anchorGroup.parent?.remove(this.anchorGroup);
     this.leftAnchorGroup.parent?.remove(this.leftAnchorGroup);
     for (const g of this.geometries) g.dispose();

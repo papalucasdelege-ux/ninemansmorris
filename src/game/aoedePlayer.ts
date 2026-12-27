@@ -2,7 +2,7 @@ import type { DwarfId, Language, SnowWhiteMessage } from './types.ts';
 
 interface ClipPart {
   key: string;
-  /** Gap in seconds after this clip before the next clip starts (negative = subtle overlap). */
+  /** Gap in seconds after this clip before the next clip starts (negative = smooth overlap). */
   gapAfter: number;
 }
 
@@ -11,20 +11,6 @@ const VALID_COORDS = new Set([
   'a4', 'b4', 'c4', 'e4', 'f4', 'g4', 'c5', 'd5', 'e5',
   'b6', 'd6', 'f6', 'a7', 'd7', 'g7',
 ]);
-
-const FILLER_KEYS = ['filler_well', 'filler_eehm', 'filler_oooh', 'filler_hmm', 'filler_ahem'] as const;
-
-const SESSION_SEED =
-  typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
-    ? crypto.getRandomValues(new Uint32Array(1))[0]
-    : Math.floor(Math.random() * 0xffffffff);
-
-function hashSeed(a: number, b: number): number {
-  let h = (a ^ 0x9e3779b9) >>> 0;
-  h = Math.imul(h ^ (b >>> 0), 0x85ebca6b) >>> 0;
-  h ^= h >>> 16;
-  return h >>> 0;
-}
 
 function extractCoord(notation?: string): string | null {
   if (!notation) return null;
@@ -42,7 +28,8 @@ function extractCoord(notation?: string): string | null {
 
 /**
  * Builds the ordered list of locally baked Aoede MP3 clip keys for any
- * Snow White message, with optional organic fillers (well, uhm, ooh, hmm, ahem).
+ * Snow White message. No artificial stitched fillers are inserted, and
+ * natural micro-overlaps keep multi-part lines sounding fluid and connected.
  */
 export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): ClipPart[] {
   const seq = (((msg.variantIndex ?? msg.id) % 3) + 3) % 3;
@@ -52,24 +39,7 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
   const coordKey = coord ? `coord_${coord}` : null;
 
   const parts: ClipPart[] = [];
-  const push = (key: string, gapAfter = 0.04) => parts.push({ key, gapAfter });
-
-  const seed = hashSeed(msg.id * 37 + seq, SESSION_SEED);
-  const roll = seed % 100;
-  const wantOpenFiller = roll >= 56;
-  const wantMidFiller = roll >= 18 && roll < 76;
-  const openFillerKey = FILLER_KEYS[(seed >>> 3) % FILLER_KEYS.length];
-  const midFillerKey = FILLER_KEYS[(seed >>> 7) % FILLER_KEYS.length];
-
-  const isGreetingOrWin =
-    msg.key === 'welcome' || msg.key === 'win' || msg.key === 'lose' || msg.key === 'draw';
-
-  if (wantOpenFiller && !isGreetingOrWin) {
-    // Keep celebratory openings crisp; soft filler on thinking/moves
-    push(openFillerKey, 0.13);
-  } else if (wantOpenFiller && isGreetingOrWin && openFillerKey === 'filler_oooh') {
-    push(openFillerKey, 0.11);
-  }
+  const push = (key: string, gapAfter = -0.025) => parts.push({ key, gapAfter });
 
   switch (msg.key) {
     case 'welcome':
@@ -77,9 +47,7 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'thinking':
       if (seq === 0) {
-        push('thinking_0_pre', 0.02);
-        push(dwarfKey, 0.11);
-        if (wantMidFiller) push(midFillerKey, 0.11);
+        push(dwarfKey, 0.03);
         push('thinking_0_suf', 0);
       } else {
         push(`thinking_${seq}`, 0);
@@ -87,110 +55,101 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'place':
       if (seq === 0) {
-        push(dwarfKey, 0.09);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('place_0_mid', 0.01);
+        push(dwarfKey, 0.02);
+        push('place_0_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       } else if (seq === 1) {
-        push('place_1_pre', 0.04);
-        push(dwarfKey, 0.1);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('place_1_mid', 0.01);
+        push('place_1_pre', -0.02);
+        push(dwarfKey, 0.025);
+        push('place_1_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       } else {
-        push('place_2_pre', 0.04);
-        push(dwarfKey, 0.1);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('place_2_mid', 0.01);
+        push('place_2_pre', -0.02);
+        push(dwarfKey, 0.02);
+        push('place_2_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'move':
       if (seq === 0) {
-        push(dwarfKey, 0.09);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('move_0_mid', 0.01);
+        push(dwarfKey, 0.02);
+        push('move_0_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       } else if (seq === 1) {
-        push('move_1_pre', 0.06);
-        push(dwarfKey, 0.1);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('move_1_mid', 0.01);
+        push('move_1_pre', -0.02);
+        push(dwarfKey, 0.025);
+        push('move_1_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       } else {
-        push('move_2_pre', 0.04);
-        push(dwarfKey, 0.1);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('move_2_mid', 0.01);
+        push('move_2_pre', -0.02);
+        push(dwarfKey, 0.025);
+        push('move_2_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'throw':
       if (seq === 0) {
-        push('throw_0_pre', 0.01);
-        if (coordKey) push(coordKey, 0.08);
+        push('throw_0_pre', -0.035);
+        if (coordKey) push(coordKey, 0.025);
         push(dwarfKey, 0);
       } else if (seq === 1) {
-        push('throw_1_pre', 0.01);
-        if (coordKey) push(coordKey, 0.08);
+        push('throw_1_pre', -0.035);
+        if (coordKey) push(coordKey, 0.025);
         push(dwarfKey, 0);
       } else {
-        push('throw_2_pre', 0.04);
-        push(dwarfKey, 0.1);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('throw_2_mid', 0.01);
+        push('throw_2_pre', -0.02);
+        push(dwarfKey, 0.025);
+        push('throw_2_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'mill':
       if (seq === 0) {
-        push('mill_0_pre', 0.01);
-        if (coordKey) push(coordKey, 0.09);
-        push('mill_0_mid', 0.03);
+        push('mill_0_pre', -0.035);
+        if (coordKey) push(coordKey, 0.03);
+        push('mill_0_mid', -0.02);
         push(dwarfKey, 0);
       } else if (seq === 1) {
-        push('mill_1_pre', 0.01);
-        if (coordKey) push(coordKey, 0.12);
-        if (wantMidFiller) push(midFillerKey, 0.09);
+        push('mill_1_pre', -0.035);
+        if (coordKey) push(coordKey, 0.04);
         push('mill_1_mid', 0);
       } else {
-        push('mill_2_pre', 0.06);
-        push(dwarfKey, 0.04);
-        push('mill_2_mid', 0.01);
+        push('mill_2_pre', 0.02);
+        push(dwarfKey, -0.02);
+        push('mill_2_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'doubleMill':
       if (seq === 0) {
-        push('doubleMill_0_pre', 0.01);
-        if (coordKey) push(coordKey, 0.11);
+        push('doubleMill_0_pre', -0.035);
+        if (coordKey) push(coordKey, 0.04);
         push('doubleMill_0_mid', 0);
       } else if (seq === 1) {
-        push('doubleMill_1_pre', 0.05);
-        push(dwarfKey, 0.1);
-        push('doubleMill_1_mid', 0.01);
+        push('doubleMill_1_pre', -0.015);
+        push(dwarfKey, 0.025);
+        push('doubleMill_1_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       } else {
-        push('doubleMill_2_pre', 0.01);
+        push('doubleMill_2_pre', -0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'capture':
       if (seq === 0) {
-        push(dwarfKey, 0.09);
-        if (wantMidFiller) push(midFillerKey, 0.09);
-        push('capture_0_mid', 0.01);
+        push(dwarfKey, 0.025);
+        push('capture_0_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       } else if (seq === 1) {
-        push('capture_1_pre', 0.04);
-        push(dwarfKey, 0.1);
-        push('capture_1_mid', 0.01);
-        if (coordKey) push(coordKey, 0.03);
+        push('capture_1_pre', -0.02);
+        push(dwarfKey, 0.025);
+        push('capture_1_mid', -0.035);
+        if (coordKey) push(coordKey, -0.025);
         push('capture_1_suf', 0);
       } else {
-        push('capture_2_pre', 0.08);
-        push(dwarfKey, 0.09);
-        push('capture_2_mid', 0.01);
+        push('capture_2_pre', 0.02);
+        push(dwarfKey, 0.02);
+        push('capture_2_mid', -0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
@@ -199,13 +158,15 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'playerCapture':
       if (seq === 0) {
-        push('playerCapture_0_pre', 0.08);
-        push(dwarfKey, 0.09);
-        if (wantMidFiller) push(midFillerKey, 0.09);
+        push('playerCapture_0_pre', 0.02);
+        push(dwarfKey, 0.025);
         push('playerCapture_0_suf', 0);
       } else {
         push(`playerCapture_${seq}`, 0);
       }
+      break;
+    case 'grumpyAnger':
+      push(`grumpyAnger_${seq}`, 0);
       break;
     case 'flyingStart':
       push(`flyingStart_${seq}`, 0);
@@ -254,7 +215,8 @@ class AoedeLocalPlayer {
   }
 
   private async loadClip(lang: Language, key: string): Promise<AudioBuffer | null> {
-    const id = `${lang}/${key}`;
+    const clipLang: Language = key.startsWith('dwarf_') ? 'en' : lang;
+    const id = `${clipLang}/${key}`;
     const cached = this.bufferCache.get(id);
     if (cached) return cached;
 
@@ -263,7 +225,7 @@ class AoedeLocalPlayer {
 
     const promise = (async () => {
       try {
-        const res = await fetch(`./audio/snow-white/${lang}/${key}.mp3`);
+        const res = await fetch(`./audio/snow-white/${clipLang}/${key}.mp3`);
         if (!res.ok) return null;
         const arr = await res.arrayBuffer();
         const ctx = this.ensureContext();
@@ -300,8 +262,8 @@ class AoedeLocalPlayer {
   }
 
   /**
-   * Plays a Snow White message 100% locally from baked Aoede MP3 files.
-   * Returns true if playback was initiated, false if clips are unavailable.
+   * Plays a Snow White message 100% locally from baked Aoede MP3 files with
+   * smooth micro-crossfades between dynamic fragments so speech stays fluid.
    */
   public async playMessage(
     msg: SnowWhiteMessage,
@@ -329,7 +291,6 @@ class AoedeLocalPlayer {
     );
     if (valid.length === 0) return false;
 
-    // Gentle output gain slightly warmed up to match background music balance
     const masterGain = ctx.createGain();
     masterGain.gain.value = 1.0;
     masterGain.connect(ctx.destination);
@@ -341,11 +302,29 @@ class AoedeLocalPlayer {
       const { part, buffer } = valid[i];
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      src.connect(masterGain);
+
+      // Subtle per-fragment micro-fade eliminates hard edges during crossfade overlaps
+      const partGain = ctx.createGain();
+      const dur = buffer.duration;
+      const fadeIn = Math.min(0.014, dur * 0.25);
+      const fadeOut = Math.min(0.022, dur * 0.25);
+      partGain.gain.setValueAtTime(i === 0 ? 1.0 : 0.001, cursor);
+      if (i > 0) {
+        partGain.gain.linearRampToValueAtTime(1.0, cursor + fadeIn);
+      }
+      if (i < valid.length - 1 && dur > fadeOut + fadeIn) {
+        partGain.gain.setValueAtTime(1.0, cursor + dur - fadeOut);
+        partGain.gain.linearRampToValueAtTime(0.001, cursor + dur);
+      }
+
+      src.connect(partGain);
+      partGain.connect(masterGain);
       src.start(cursor);
       this.activeSources.push(src);
+
       const isLast = i === valid.length - 1;
-      cursor += buffer.duration + (isLast ? 0 : part.gapAfter);
+      const nextStep = dur + (isLast ? 0 : part.gapAfter);
+      cursor += Math.max(0.06, nextStep);
     }
 
     const totalMs = Math.max(200, (cursor - startTime + 0.08) * 1000);

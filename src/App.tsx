@@ -1270,28 +1270,37 @@ export default function App() {
         </button>
       )}
 
-      {/* Translucent Dwarf Hover Tooltip */}
+      {/* Transparent Frosted Dwarf Hover Popup */}
       {dwarfHover && snapshot && !drawerOpen && (
         <div
           role="tooltip"
           style={{
             left: Math.min(
               Math.max(12, dwarfHover.x + 16),
-              typeof window !== 'undefined' ? window.innerWidth - 236 : dwarfHover.x + 16
+              typeof window !== 'undefined' ? window.innerWidth - 260 : dwarfHover.x + 16
             ),
-            top: Math.max(12, dwarfHover.y - 86),
+            top:
+              dwarfHover.y > 140
+                ? Math.max(12, dwarfHover.y - 122)
+                : Math.min(
+                    typeof window !== 'undefined' ? window.innerHeight - 132 : dwarfHover.y + 18,
+                    dwarfHover.y + 18
+                  ),
           }}
-          className="pointer-events-none fixed z-30 w-56 rounded-xl border border-[#e3c284]/40 bg-[#1a130e]/50 px-3 py-2.5 text-[#fdf6e7] shadow-lg backdrop-blur-md transition-opacity duration-150"
+          className="pointer-events-none fixed z-30 w-60 rounded-xl border border-[#e6c88d]/45 bg-[#140e0a]/40 px-3.5 py-2.5 text-[#fdf6e7] shadow-lg backdrop-blur-md transition-opacity duration-150"
         >
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold tracking-wide text-[#ffe29e]">
+            <span className="text-sm font-semibold tracking-wide text-[#ffe29e] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
               {DWARF_NAMES[activeLang][dwarfHover.id]}
             </span>
-            <span className="text-[10px] font-medium uppercase tracking-wider text-[#e9d5b2]/85">
+            <span className="text-[10px] font-medium uppercase tracking-wider text-[#f0dab2]/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
               {DWARF_PROFILES[activeLang][dwarfHover.id].role}
             </span>
           </div>
-          <p className="mt-1 text-xs leading-snug text-[#f5ead6]/90">
+          <p className="mt-1 text-[11px] font-medium italic leading-snug text-[#ffd98a]/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+            {DWARF_PROFILES[activeLang][dwarfHover.id].character}
+          </p>
+          <p className="mt-1 text-xs leading-snug text-[#f7eedc]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
             {DWARF_PROFILES[activeLang][dwarfHover.id].interest}
           </p>
         </div>

@@ -228,18 +228,18 @@ export class ProceduralTextureCache {
     const existing = this.cache.get(key);
     if (existing) return existing;
 
-    const size = 128;
+    const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, size, size);
 
-    ctx.fillStyle = lightText ? 'rgba(244, 224, 185, 0.88)' : 'rgba(54, 34, 20, 0.82)';
-    ctx.font = '600 54px "IBM Plex Mono", monospace';
+    ctx.fillStyle = lightText ? 'rgba(244, 224, 185, 0.9)' : 'rgba(54, 34, 20, 0.86)';
+    ctx.font = '600 108px "IBM Plex Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, size / 2, size / 2 + 2);
+    ctx.fillText(label, size / 2, size / 2 + 4);
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;

@@ -2418,6 +2418,7 @@ export class FairyTaleForestDirector {
     const mTmpTilt = new THREE.Quaternion();
     const mTmpOffset = new THREE.Vector3();
     const mTmpEuler = new THREE.Euler();
+    let brownMushroomSpeckleTex: THREE.CanvasTexture | undefined;
 
     // --- 1) Porcini / King Boletes ---
     const porciniPts = pickVarietySpots(this.isMobile ? 6 : 10, this.isMobile ? 10 : 18, 0.95, 1.85);
@@ -2452,7 +2453,40 @@ export class FairyTaleForestDirector {
       bCapGeo.computeVertexNormals();
       const bPoreGeo = this.trackGeo(new THREE.CylinderGeometry(0.225, 0.082, 0.038, 12));
       const bStemMat = this.mat(0xdfd0b4, 0.92, { bumpMap: this.plasterBump, bumpScale: 0.09 });
-      const bCapMat = this.mat(0xffffff, 0.62, { bumpMap: this.plasterBump, bumpScale: 0.07 });
+      // Shared crisp procedural micro-speckle cap texture (neutral bright base so instanceColor controls exact brown hues)
+      const spSize = this.isMobile ? 128 : 256;
+      const spCanvas = document.createElement('canvas');
+      spCanvas.width = spSize;
+      spCanvas.height = spSize;
+      const spCtx = spCanvas.getContext('2d');
+      if (spCtx) {
+        spCtx.fillStyle = '#fdf8f0';
+        spCtx.fillRect(0, 0, spSize, spSize);
+        const speckleCount = this.isMobile ? 260 : 520;
+        const speckleColors = ['#3b2110', '#4f2c15', '#2c170b', '#663a1c', '#573018'];
+        for (let k = 0; k < speckleCount; k++) {
+          const sx = rand() * spSize;
+          const sy = rand() * spSize;
+          // Very small organic speckles (1–2.4 px on 256px canvas)
+          const r = (this.isMobile ? 0.55 : 0.75) + rand() * (this.isMobile ? 0.95 : 1.65);
+          spCtx.fillStyle = speckleColors[Math.floor(rand() * speckleColors.length)];
+          spCtx.globalAlpha = 0.42 + rand() * 0.44;
+          for (const dx of [-spSize, 0, spSize]) {
+            if (sx + dx < -r * 2 || sx + dx > spSize + r * 2) continue;
+            spCtx.beginPath();
+            spCtx.ellipse(sx + dx, sy, r * (0.85 + rand() * 0.4), r * (0.75 + rand() * 0.35), rand() * Math.PI, 0, Math.PI * 2);
+            spCtx.fill();
+          }
+        }
+        spCtx.globalAlpha = 1;
+      }
+      brownMushroomSpeckleTex = this.configureTex(spCanvas, true, 1, 1);
+
+      const bCapMat = this.mat(0xffffff, 0.62, {
+        map: brownMushroomSpeckleTex,
+        bumpMap: this.plasterBump,
+        bumpScale: 0.07,
+      });
       const bPoreMat = this.mat(0xc9b06e, 0.94, { bumpMap: this.plasterBump, bumpScale: 0.1 });
 
       const bStems = new THREE.InstancedMesh(bStemGeo, bStemMat, porciniPts.length);
@@ -2630,7 +2664,11 @@ export class FairyTaleForestDirector {
       );
       fCapGeo.computeVertexNormals();
       const fStemMat = this.mat(0xede6dc, 0.86, { bumpMap: this.plasterBump, bumpScale: 0.04 });
-      const fCapMat = this.mat(0xffffff, 0.58, { bumpMap: this.plasterBump, bumpScale: 0.05 });
+      const fCapMat = this.mat(0xffffff, 0.58, {
+        map: brownMushroomSpeckleTex,
+        bumpMap: this.plasterBump,
+        bumpScale: 0.05,
+      });
 
       const fStems = new THREE.InstancedMesh(fStemGeo, fStemMat, fairyPts.length);
       const fCaps = new THREE.InstancedMesh(fCapGeo, fCapMat, fairyPts.length);
