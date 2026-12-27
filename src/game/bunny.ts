@@ -57,6 +57,8 @@ export class WoodlandBunnyDirector {
   private chaseTrail: Array<{ t: number; x: number; y: number; z: number; yaw: number; arc: number }> = [];
   private runClock = 0;
   private foxYaw = 0;
+  private foxY = GROUND_Y;
+  private foxHeightInit = false;
   private foxActive = false;
   private static readonly FOX_LAG_SEC = 0.62;
 
@@ -386,6 +388,7 @@ export class WoodlandBunnyDirector {
     this.chaseTrail = [];
     this.runClock = 0;
     this.foxActive = this.isChaseRun;
+    this.foxHeightInit = false;
     this.foxRoot.visible = false;
 
     // 7 crisp diagonal zig-zag points entering from off-board, sweeping over the grid, and exiting
@@ -472,33 +475,53 @@ export class WoodlandBunnyDirector {
     const alpha = Math.max(0, Math.min(1, (targetT - s0.t) / span));
 
     const fx = s0.x + (s1.x - s0.x) * alpha;
-    const fy = s0.y + (s1.y - s0.y) * alpha;
     const fz = s0.z + (s1.z - s0.z) * alpha;
-    const fArc = s0.arc + (s1.arc - s0.arc) * alpha;
+    const groundY = this.surfaceHeightAt(fx, fz);
+
+    if (!this.foxHeightInit) {
+      this.foxY = groundY;
+      this.foxHeightInit = true;
+    } else {
+      // Hug the ground/board smoothly with only a slight step-up spring across the rim
+      this.foxY = THREE.MathUtils.damp(this.foxY, groundY, 12.0, dt);
+    }
+
+    // Sleek low running gallop stride (much lower & faster than the rabbit's high hops)
+    const runPhase = t * 18.5;
+    const runBounce = Math.abs(Math.sin(runPhase)) * 0.13;
+    const rimDelta = Math.max(0, groundY - this.foxY);
 
     this.foxRoot.visible = true;
-    this.foxRoot.position.set(fx, fy, fz);
+    this.foxRoot.position.set(fx, this.foxY + runBounce + rimDelta * 0.35, fz);
 
-    // Smooth steering along the zig-zag chase path
-    let desiredYaw = s0.yaw;
+    // Smooth steering along the zig-zag chase path with dynamic corner banking
+    const desiredYaw = s0.yaw;
     let dYaw = desiredYaw - this.foxYaw;
     while (dYaw > Math.PI) dYaw -= Math.PI * 2;
     while (dYaw < -Math.PI) dYaw += Math.PI * 2;
     this.foxYaw += dYaw * Math.min(1, dt * 15);
     this.foxRoot.rotation.y = this.foxYaw;
 
-    // Lively bounding fox gallop animation!
-    const gallop = Math.sin(t * 17.5);
-    this.foxBodyPivot.rotation.x = Math.sin(t * 17.5 + 0.5) * 0.22 - fArc * 0.14;
-    this.foxHeadPivot.rotation.x = -this.foxBodyPivot.rotation.x * 0.45;
-    this.foxTailPivot.rotation.y = Math.sin(t * 11.5) * 0.34;
-    this.foxTailPivot.rotation.x = 0.08 + fArc * 0.12;
+    const bank = THREE.MathUtils.clamp(-dYaw * 0.42, -0.26, 0.26);
+    this.foxBodyPivot.rotation.z = THREE.MathUtils.damp(this.foxBodyPivot.rotation.z, bank, 12, dt);
 
+    // Low, stretched predatory fox gallop posture (running, not hopping!)
+    const spineFlex = Math.sin(runPhase + 0.35);
+    this.foxBodyPivot.rotation.x = spineFlex * 0.12 - rimDelta * 0.35;
+    this.foxBodyPivot.scale.set(0.98, 0.96, 1.07 + Math.abs(spineFlex) * 0.05);
+    // Head leans intently forward tracking the rabbit
+    this.foxHeadPivot.rotation.x = 0.14 - spineFlex * 0.06;
+    this.foxHeadPivot.rotation.y = THREE.MathUtils.clamp(dYaw * 0.5, -0.35, 0.35);
+    // Bushy white-tipped tail streams nearly horizontal behind, whipping into zig-zags
+    this.foxTailPivot.rotation.x = -0.14 + Math.sin(runPhase * 0.5) * 0.05;
+    this.foxTailPivot.rotation.y = Math.sin(t * 14.0) * 0.34 - bank * 1.4;
+
+    // Crisp staggered 4-beat canine running stride
     if (this.foxLegs.length === 4) {
-      this.foxLegs[0].rotation.x = gallop * 0.72;
-      this.foxLegs[1].rotation.x = gallop * 0.65;
-      this.foxLegs[2].rotation.x = -gallop * 0.78;
-      this.foxLegs[3].rotation.x = -gallop * 0.7;
+      this.foxLegs[0].rotation.x = Math.sin(runPhase) * 0.92;
+      this.foxLegs[1].rotation.x = Math.sin(runPhase + 0.55) * 0.92;
+      this.foxLegs[2].rotation.x = Math.sin(runPhase + Math.PI) * 0.96;
+      this.foxLegs[3].rotation.x = Math.sin(runPhase + Math.PI + 0.55) * 0.96;
     }
   }
 

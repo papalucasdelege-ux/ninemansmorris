@@ -58,7 +58,7 @@ interface WavePath {
   duration: number;
 }
 
-const MAX_ANTS = 5;
+const MAX_ANTS = 3;
 const RAIL_TOP_EXTRA = 0.05; // dark outer frame sits 0.05 above BOARD_SURFACE_Y
 const _curPt = { x: 0, y: 0, z: 0 };
 const _nxtPt = { x: 0, y: 0, z: 0 };
@@ -94,7 +94,7 @@ function sampleBoardHeight(
 
 /**
  * Periodic woodland ant visitors — occasionally a solo scout or a small
- * single-file trail of 1–5 articulated ants crawls up the rim, crosses the
+ * single-file trail of 1 or 3 articulated ants crawls up the rim, crosses the
  * wooden board with an alternating tripod gait and twitching antennae, pauses
  * briefly to inspect the wood, and descends back into the meadow.
  */
@@ -375,9 +375,8 @@ export class WoodAntDirector {
       duration: 13.5 + Math.random() * 5.0,
     };
 
-    // 1 ant (~30%), 2–3 ants (~45%), or lively 4–5 ant trail (~25%)
-    const roll = Math.random();
-    const count = roll < 0.3 ? 1 : roll < 0.75 ? 2 + Math.floor(Math.random() * 2) : 4 + Math.floor(Math.random() * 2);
+    // Either a solo scout (1 ant) or a trio (exactly 3 ants)
+    const count = Math.random() < 0.45 ? 1 : 3;
 
     for (let i = 0; i < MAX_ANTS; i++) {
       const ant = this.ants[i];

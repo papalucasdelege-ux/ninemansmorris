@@ -113,6 +113,9 @@ const CATALOG = {
     { key: 'grumpyAnger_0', text: 'Grumpy, take a deep breath — the poor wooden board didn’t steal our piece!' },
     { key: 'grumpyAnger_1', text: 'Oh, Grumpy, count to ten and put that pickaxe down before we run out of wood!' },
     { key: 'grumpyAnger_2', text: 'Easy now, Grumpy! A gentle heart plays a much wiser game than a grumpy swing.' },
+    { key: 'desperation_0', text: 'Oh my goodness, you’re really cornering us now! My poor heart can barely keep up!', kind: 'desperate' },
+    { key: 'desperation_1', text: 'Mercy, please! Every time I look at the board, I have fewer pieces left to save!', kind: 'desperate' },
+    { key: 'desperation_2', text: 'I don’t think even the Seven Dwarfs can save us from a player as sharp as you!', kind: 'desperate' },
     { key: 'flyingStart_0', text: 'Down to three pieces — now the dwarfs get to toss them right across the board!' },
     { key: 'flyingStart_1', text: 'Only three left for us! Hold onto your hat, because our pieces are ready to fly!' },
     { key: 'flyingStart_2', text: 'Now things get lively! With three pieces left, we can leap anywhere we like!' },
@@ -180,6 +183,9 @@ const CATALOG = {
     { key: 'grumpyAnger_0', text: 'Grumpy, atme erstmal tief durch — das arme Holzbrett hat unseren Stein doch gar nicht genommen!' },
     { key: 'grumpyAnger_1', text: 'Ach, Grumpy, zähl bis zehn und leg die Spitzhacke weg, bevor unser Brett zerbricht!' },
     { key: 'grumpyAnger_2', text: 'Immer mit der Ruhe, Grumpy! Mit einem ruhigen Herzen spielt man viel klüger als mit Wut.' },
+    { key: 'desperation_0', text: 'Ach du meine Güte, du drängst uns wirklich in die Enge! Mein armes Herz klopft schon ganz wild!', kind: 'desperate' },
+    { key: 'desperation_1', text: 'Hab doch ein kleines bisschen Erbarmen! Mit jedem Zug bleiben uns weniger Steine übrig!', kind: 'desperate' },
+    { key: 'desperation_2', text: 'Ich fürchte, selbst alle sieben Zwerge können uns gegen so kluge Züge kaum noch retten!', kind: 'desperate' },
     { key: 'flyingStart_0', text: 'Nur noch drei Steine — jetzt dürfen die Zwerge sie quer übers Brett werfen!' },
     { key: 'flyingStart_1', text: 'Nur noch drei für uns! Halt deinen Hut fest, gleich fliegen die Steine!' },
     { key: 'flyingStart_2', text: 'Jetzt wird es richtig spannend! Mit drei Steinen dürfen wir überall hinspringen!' },
@@ -247,6 +253,9 @@ const CATALOG = {
     { key: 'grumpyAnger_0', text: 'Grumpy, prends une grande inspiration — ce pauvre plateau en bois n’y est pour rien !' },
     { key: 'grumpyAnger_1', text: 'Oh, Grumpy, compte jusqu’à dix et pose cette pioche avant de fendre tout le plateau !' },
     { key: 'grumpyAnger_2', text: 'Tout doux, Grumpy ! Un cœur calme joue bien mieux qu’un coup de colère.' },
+    { key: 'desperation_0', text: 'Oh mon Dieu, vous nous acculez vraiment maintenant ! Mon pauvre cœur n’en peut plus !', kind: 'desperate' },
+    { key: 'desperation_1', text: 'Un peu de pitié, je vous en prie ! À chaque coup, il nous reste de moins en moins de pions !', kind: 'desperate' },
+    { key: 'desperation_2', text: 'Je crois que même les sept nains ne pourront plus nous sauver face à un joueur aussi redoutable !', kind: 'desperate' },
     { key: 'flyingStart_0', text: 'Plus que trois pions noirs — les nains peuvent maintenant les lancer partout !' },
     { key: 'flyingStart_1', text: 'Plus que trois pour nous ! Tenez votre chapeau, nos pions prennent leur envol !' },
     { key: 'flyingStart_2', text: 'Ça devient passionnant ! Avec trois pions, on peut bondir où l’on veut !' },
@@ -267,16 +276,19 @@ function buildPrompt(lang, item) {
   if (lang === 'de') {
     if (item.kind === 'coord') return `Sprich dieses Spielfeld ganz flüssig und zusammenhängend wie ein einziges Wort aus: "${txt}"`;
     if (item.kind === 'cont') return `Sprich diesen Satzanfang weich und fließend aus, als ginge der Satz danach sofort nahtlos weiter (keine abschließende Fallstimme): "${txt}"`;
+    if (item.kind === 'desperate') return `Sprich diesen Satz mit besorgter, verzweifelt-charmanter und leicht atemloser Märchenstimme, ganz flüssig in einem Atemzug: "${txt}"`;
     return `Sprich diesen Satz ganz flüssig, warm und lebendig in einem einzigen weichen Atemzug aus: "${txt}"`;
   }
   if (lang === 'fr') {
     if (item.kind === 'coord') return `Prononce cette case de façon fluide et liée, comme un seul mot naturel : « ${txt} »`;
     if (item.kind === 'cont') return `Prononce ce début de phrase avec un ton souple et continu, comme si la suite arrivait aussitôt sans pause : « ${txt} »`;
+    if (item.kind === 'desperate') return `Dis cette phrase d’une voix légèrement inquiète, essoufflée et désespérée mais toujours douce et naturelle, d’un seul souffle fluide : « ${txt} »`;
     return `Dis cette phrase de façon très fluide, naturelle et chaleureuse, d’un seul souffle lié : « ${txt} »`;
   }
   if (item.kind === 'coord') return `Say this board coordinate smoothly and briskly together as one connected word: "${txt}"`;
   if (item.kind === 'name') return `Say the name "${txt}" once, warmly and clearly, as if calling a dear friend over.`;
   if (item.kind === 'cont') return `Speak this phrase smoothly in a flowing, connected voice, keeping the intonation gently open as if the next word follows immediately: "${txt}"`;
+  if (item.kind === 'desperate') return `Say this sentence smoothly in a charmingly worried, slightly breathless, mock-desperate fairy-tale voice, all in one flowing breath: "${txt}"`;
   return `Say this sentence smoothly and conversationally in one natural, flowing breath — not word by word: "${txt}"`;
 }
 

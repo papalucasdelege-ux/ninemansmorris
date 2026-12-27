@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { BOARD_SURFACE_Y, NODE_WORLD_POS } from './constants.ts';
+import { BOARD_SURFACE_Y, GROUND_Y, NODE_WORLD_POS } from './constants.ts';
 import { woodAudio } from './audio.ts';
+import { WoodlandForageDirector } from './woodlandForage.ts';
 import type { DwarfId, Player, SnowWhiteMood } from './types.ts';
 
 export interface CottageDoorController {
@@ -348,6 +349,7 @@ export class CharacterDirector {
   private boardDanceStart = 0;
   private readonly boardDanceDuration = 10.0;
   private nextBoardDanceAt = 32 + Math.random() * 18;
+  private desperate = false;
   private socialScene: SocialScene | null = null;
   private nextSocialSceneAt = 24.0;
   private socialKindCursor = 0;
@@ -436,6 +438,19 @@ export class CharacterDirector {
   private pickaxeTargetZ = 0;
   private pickaxeStrikeDone = false;
   public onPickaxeStrike: (() => void) | null = null;
+  private forageDirector: WoodlandForageDirector;
+
+  // Handcrafted wooden rocking chair beside the left side upper edge of the board (visible from startup)
+  private rockingChairBase: THREE.Group | null = null;
+  private rockingChairPivot: THREE.Group | null = null;
+  private rockingChairSeatAnchor = new THREE.Object3D();
+  private readonly rockingChairX = -5.18;
+  private readonly rockingChairZ = -4.25;
+  private readonly rockingChairYaw = 0.72; // angled gracefully toward board & camera
+  private readonly rockerRadius = 0.62;
+  private docRockingSeated = false;
+  private docRockingToolHidden = false;
+  private docRockingAngle = 0;
 
   constructor(scene: THREE.Scene, isMobile: boolean, enableShadows: boolean) {
     this.isMobile = isMobile;
@@ -461,6 +476,7 @@ export class CharacterDirector {
     this.buildAngelicSnowWhite();
     this.buildIndividualDwarfs();
     this.buildDocPipe();
+    this.buildRockingChair();
     this.buildReadingProps();
     this.buildSparkPool();
     this.buildDanceSparkPool();
@@ -468,6 +484,12 @@ export class CharacterDirector {
     this.buildDustMotePool();
     this.buildSteamPool();
     this.buildCrackResources();
+    this.forageDirector = new WoodlandForageDirector(
+      this.group,
+      this.dwarfs,
+      isMobile,
+      enableShadows
+    );
 
     scene.add(this.group);
   }
@@ -1433,6 +1455,129 @@ export class CharacterDirector {
     if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
     if (this.pipeEmberMat) this.pipeEmberMat.emissiveIntensity = 0;
     this.pipeSparkDone = false;
+  }
+
+  /** Handcrafted wooden rocking chair resting beside the upper-left corner of the board from frame 1. */
+  private buildRockingChair(): void {
+    const base = new THREE.Group();
+    base.name = 'WoodenRockingChair';
+    base.position.set(this.rockingChairX, GROUND_Y, this.rockingChairZ);
+    base.rotation.y = this.rockingChairYaw;
+
+    // Subtle soft ground contact shadow pad
+    const padMat = new THREE.MeshBasicMaterial({
+      color: 0x160e07,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    this.materials.push(padMat);
+    const pad = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.46, 16)), padMat);
+    pad.rotation.x = -Math.PI * 0.5;
+    pad.position.y = 0.008;
+    base.add(pad);
+
+    // Pivot centered at rocker arc center so curved rockers roll flush along the meadow grass
+    const R = this.rockerRadius;
+    const pivot = new THREE.Group();
+    pivot.position.set(0, R, 0);
+    base.add(pivot);
+
+    const oakMat = this.mat(0x7c4f2b, 0.72);
+    const darkTrimMat = this.mat(0x523118, 0.68);
+    const cushionMat = this.mat(0x9e3b2e, 0.88);
+    const cushionPipingMat = this.mat(0xe6d4b0, 0.84);
+    const cast = this.enableShadows;
+
+    const addPart = (mesh: THREE.Mesh, yFromGround: number, x = 0, z = 0) => {
+      mesh.position.set(x, yFromGround - R, z);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = cast;
+      pivot.add(mesh);
+      return mesh;
+    };
+
+    // 2 curved wooden rockers spanning z in [-0.36, +0.36], tangent to ground at z = 0
+    const rockerCurve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0, -R + 0.11, -0.38),
+      new THREE.Vector3(0, -R - 0.095, 0),
+      new THREE.Vector3(0, -R + 0.11, 0.38)
+    );
+    const rockerGeo = this.trackGeo(new THREE.TubeGeometry(rockerCurve, 18, 0.022, 6, false));
+    for (const sx of [-0.23, 0.23]) {
+      const rMesh = new THREE.Mesh(rockerGeo, darkTrimMat);
+      rMesh.position.x = sx;
+      rMesh.castShadow = cast;
+      rMesh.receiveShadow = cast;
+      pivot.add(rMesh);
+    }
+
+    // 4 turned legs (rear legs slightly taller meeting backrest) + stretchers
+    const frontLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.021, 0.026, 0.32, 7));
+    const backLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.027, 0.36, 7));
+    const stretcherGeo = this.trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.44, 6));
+    for (const sx of [-0.22, 0.22]) {
+      addPart(new THREE.Mesh(frontLegGeo, oakMat), 0.17, sx, 0.19);
+      addPart(new THREE.Mesh(backLegGeo, oakMat), 0.19, sx, -0.19);
+      const sideStr = addPart(new THREE.Mesh(stretcherGeo, darkTrimMat), 0.12, sx, 0);
+      sideStr.rotation.x = Math.PI * 0.5;
+      sideStr.scale.y = 0.86;
+    }
+    const frontStr = addPart(new THREE.Mesh(stretcherGeo, darkTrimMat), 0.14, 0, 0.19);
+    frontStr.rotation.z = Math.PI * 0.5;
+
+    // Thick plank oak seat + cozy quilted russet cottage cushion
+    const seatGeo = this.trackGeo(new THREE.BoxGeometry(0.54, 0.052, 0.46));
+    addPart(new THREE.Mesh(seatGeo, oakMat), 0.335, 0, 0.01);
+
+    const cushionGeo = this.trackGeo(new THREE.BoxGeometry(0.45, 0.068, 0.39));
+    addPart(new THREE.Mesh(cushionGeo, cushionMat), 0.382, 0, 0.015);
+    const pipingGeo = this.trackGeo(new THREE.BoxGeometry(0.465, 0.018, 0.405));
+    addPart(new THREE.Mesh(pipingGeo, cushionPipingMat), 0.365, 0, 0.015);
+
+    // 2 turned arm-posts + smooth resting armrests
+    const armPostGeo = this.trackGeo(new THREE.CylinderGeometry(0.017, 0.02, 0.24, 6));
+    const armRestGeo = this.trackGeo(new THREE.BoxGeometry(0.064, 0.032, 0.44));
+    for (const sx of [-0.245, 0.245]) {
+      addPart(new THREE.Mesh(armPostGeo, oakMat), 0.46, sx, 0.18);
+      const rest = addPart(new THREE.Mesh(armRestGeo, darkTrimMat), 0.585, sx, -0.01);
+      rest.rotation.x = 0.05;
+    }
+
+    // Gently reclined spindle backrest (2 outer stiles, 5 spindles, arched crest rail)
+    const backGroup = new THREE.Group();
+    backGroup.position.set(0, 0.34 - R, -0.2);
+    backGroup.rotation.x = -0.18;
+    pivot.add(backGroup);
+
+    const stileGeo = this.trackGeo(new THREE.CylinderGeometry(0.021, 0.024, 0.58, 7));
+    const spindleGeo = this.trackGeo(new THREE.CylinderGeometry(0.011, 0.012, 0.5, 6));
+    for (const sx of [-0.22, 0.22]) {
+      const stile = new THREE.Mesh(stileGeo, oakMat);
+      stile.position.set(sx, 0.29, 0);
+      stile.castShadow = cast;
+      backGroup.add(stile);
+    }
+    for (let i = 0; i < 5; i++) {
+      const x = -0.15 + i * 0.075;
+      const sp = new THREE.Mesh(spindleGeo, darkTrimMat);
+      sp.position.set(x, 0.27, 0);
+      sp.castShadow = cast;
+      backGroup.add(sp);
+    }
+    const crestGeo = this.trackGeo(new THREE.BoxGeometry(0.56, 0.085, 0.046));
+    const crest = new THREE.Mesh(crestGeo, darkTrimMat);
+    crest.position.set(0, 0.56, 0);
+    crest.castShadow = cast;
+    backGroup.add(crest);
+
+    // Exact seated anchor inside the rocking pivot so Doc rides flush with zero sliding
+    this.rockingChairSeatAnchor.position.set(0, 0.26 - R, 0.03);
+    pivot.add(this.rockingChairSeatAnchor);
+
+    this.rockingChairBase = base;
+    this.rockingChairPivot = pivot;
+    this.group.add(base);
   }
 
   private placeDocPipeOnBoardEdge(restX: number): void {
@@ -3566,6 +3711,7 @@ export class CharacterDirector {
   public setVisible(show: boolean): void {
     this.visible = show;
     this.group.visible = show;
+    this.forageDirector.setVisible(show);
     if (!show) {
       this.stopBoardDance(this.lastAnimTime);
     }
@@ -3598,11 +3744,11 @@ export class CharacterDirector {
         dx /= dist;
         dz /= dist;
       }
-      const targetX = THREE.MathUtils.clamp(bootX + dx * safeDist, -8.2, 8.2);
+      const targetX = THREE.MathUtils.clamp(bootX + dx * safeDist, -6.4, 6.4);
       const targetZ = THREE.MathUtils.clamp(
-        Math.min(pz - 0.6, bootZ + dz * safeDist),
-        -9.6,
-        -4.9
+        Math.min(pz - 0.45, bootZ + dz * safeDist),
+        -7.35,
+        -4.95
       );
       return { x: targetX, z: targetZ };
     };
@@ -3676,6 +3822,19 @@ export class CharacterDirector {
     }
   }
 
+  public setDesperate(active: boolean): void {
+    this.desperate = active;
+    if (active) {
+      this.snowWhiteDancing = false;
+      if (this.boardDanceActive) {
+        this.stopBoardDance(this.lastAnimTime);
+      }
+      if (this.socialScene?.kind === 'sw-dance') {
+        this.socialScene = null;
+      }
+    }
+  }
+
   public setGameEnd(state: 'none' | 'win' | 'lose' | 'draw'): void {
     this.stopBoardDance(this.lastAnimTime);
     this.gameEndState = state;
@@ -3684,10 +3843,11 @@ export class CharacterDirector {
     }
     if (state === 'win') {
       this.setMood('win', 999);
+      this.applauseStartTime = this.lastAnimTime;
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'cheer';
         d.reactionTimer = 999;
-        d.postMatchDisperseAt = 0;
+        d.postMatchDisperseAt = this.applauseStartTime + 6.0 + d.index * 0.22;
         d.postMatchActive = false;
         d.postMatchStart = 0;
       });
@@ -3717,6 +3877,17 @@ export class CharacterDirector {
     } else {
       this.setMood('welcome', 2.0);
       this.resetSocialArmScales();
+      this.docRockingSeated = false;
+      this.docRockingAngle = 0;
+      if (this.rockingChairPivot) this.rockingChairPivot.rotation.x = 0;
+      if (this.docRockingToolHidden) {
+        const docDwarf = this.dwarfs.find((dw) => dw.id === 'doc');
+        if (docDwarf && docDwarf.toolGroup && !docDwarf.toolIsDown) {
+          docDwarf.toolGroup.visible = true;
+        }
+        this.docRockingToolHidden = false;
+      }
+      this.hideDocPipe();
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'none';
         d.reactionTimer = 0;
@@ -4266,6 +4437,7 @@ export class CharacterDirector {
     this.resetDwarfHat(primary);
     this.resetDwarfArmScales(primary);
     if (primary.toolIsDown) this.resetDwarfTool(primary);
+    this.forageDirector.cancelDwarf(primary.id);
     primary.taskQueue.length = 0;
     this.snowWhiteDancing = false;
 
@@ -4517,7 +4689,30 @@ export class CharacterDirector {
     }
 
     this.updateSocialScene(t, dt);
+    this.forageDirector.update(t, dt, (id) => {
+      if (
+        !this.visible ||
+        this.gameEndState !== 'none' ||
+        this.boardDanceActive ||
+        this.bootDangerTimer > 0
+      ) {
+        return false;
+      }
+      const d = this.dwarfs.find((dw) => dw.id === id);
+      if (!d) return false;
+      return (
+        !d.task &&
+        d.idleAct === 'signature' &&
+        d.reactionKind === 'none' &&
+        !this.isDwarfInSocialScene(d) &&
+        d.root.visible
+      );
+    });
     this.updateSteam(t, dt);
+    if (this.rockingChairPivot && (!this.docRockingSeated || this.gameEndState === 'none' || this.bootDangerTimer > 0)) {
+      this.docRockingAngle = THREE.MathUtils.damp(this.docRockingAngle, 0, 5.0, dt);
+      this.rockingChairPivot.rotation.x = this.docRockingAngle;
+    }
     this.updateDanceSparks(dt);
     this.updatePipeFireSparks(dt);
     this.updateDustMotes(dt);
@@ -4558,7 +4753,7 @@ export class CharacterDirector {
       return;
     }
     const canDance =
-      !this.boardDanceActive && mood === 'welcome' && this.gameEndState === 'none';
+      !this.desperate && !this.boardDanceActive && mood === 'welcome' && this.gameEndState === 'none';
 
     if (!canDance && this.snowWhiteDancing) {
       this.snowWhiteDancing = false;
@@ -4620,9 +4815,9 @@ export class CharacterDirector {
       const env = Math.sin(Math.min(1, u) * Math.PI);
 
       if (this.snowWhiteDanceStyle === 0) {
-        // Waltz twirl: step back clear of board edge & neighboring dwarfs before full spin
+        // Waltz twirl: gentle step back clear of board edge & neighbors while staying well in frame
         posX = sw.homePos.x + Math.sin(dtDance * 2.1) * 0.28 * env;
-        posZ = sw.homePos.z - 0.56 * env + (Math.cos(dtDance * 2.1) - 1) * 0.14 * env;
+        posZ = sw.homePos.z - 0.28 * env + (Math.cos(dtDance * 2.1) - 1) * 0.08 * env;
         posY = sw.homePos.y + (0.06 + Math.abs(Math.sin(dtDance * 4.2)) * 0.14) * env;
         bodyY = Math.sin(dtDance * 1.55) * Math.PI * 1.25 * env;
         bodyZ = Math.sin(dtDance * 4.2) * 0.08 * env;
@@ -4632,9 +4827,9 @@ export class CharacterDirector {
         rArmZ = 0.58;
         headX = -0.06 + Math.sin(dtDance * 2.8) * 0.06;
       } else {
-        // Curtain-call glide sway: step back into open clearing with sweeping arms
+        // Curtain-call glide sway: stay comfortably framed behind the board edge
         posX = sw.homePos.x + Math.sin(dtDance * 2.6) * 0.32 * env;
-        posZ = sw.homePos.z - 0.52 * env;
+        posZ = sw.homePos.z - 0.26 * env;
         posY = sw.homePos.y + (0.05 + Math.abs(Math.sin(dtDance * 5.2)) * 0.12) * env;
         bodyZ = Math.sin(dtDance * 2.6) * 0.11 * env;
         bodyY = Math.sin(dtDance * 2.6) * 0.42 * env;
@@ -4666,6 +4861,15 @@ export class CharacterDirector {
       rArmX = -1.32;
       rArmZ = -0.22;
       headX = -0.12;
+    } else if (mood === 'desperate') {
+      // Worried hand-wringing posture with anxious gentle head shake
+      const sway = Math.sin(t * 4.4);
+      lArmX = -1.08 + sway * 0.08;
+      lArmZ = 0.34;
+      rArmX = -1.08 - sway * 0.08;
+      rArmZ = -0.34;
+      bodyX = 0.12;
+      headX = 0.1;
     } else if (mood === 'lose' || mood === 'draw') {
       bodyX = 0.18 + Math.sin(t * 1.8) * 0.05;
       lArmX = -0.35;
@@ -4695,7 +4899,9 @@ export class CharacterDirector {
     const dz = this.lookTarget.z - sw.root.position.z;
     const desiredHeadY = this.snowWhiteDancing || this.boardDanceActive
       ? Math.sin(t * 2.4) * 0.28
-      : THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.58, 0.58);
+      : mood === 'desperate'
+        ? Math.sin(t * 4.4) * 0.18
+        : THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.58, 0.58);
 
     sw.root.position.x = THREE.MathUtils.damp(sw.root.position.x, posX, swDampSpeed, dt);
     sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, posY, 8.5, dt);
@@ -4868,10 +5074,10 @@ export class CharacterDirector {
       if (d.reactionTimer === 0) d.reactionKind = 'none';
     }
 
-    // After clapping for 5 seconds on player win/draw, each dwarf breaks formation & goes off to do their own thing
+    // After cheering/clapping for ~5–6 seconds at match end, each dwarf breaks formation & roams diverse activities
     if (
-      d.reactionKind === 'applaud' &&
-      (this.gameEndState === 'lose' || this.gameEndState === 'draw') &&
+      (d.reactionKind === 'applaud' || d.reactionKind === 'cheer') &&
+      this.gameEndState !== 'none' &&
       d.postMatchDisperseAt > 0 &&
       t >= d.postMatchDisperseAt
     ) {
@@ -4880,6 +5086,20 @@ export class CharacterDirector {
       d.postMatchActive = true;
       d.postMatchStart = t;
       this.resetDwarfArmScales(d);
+    }
+
+    if (this.forageDirector.isDwarfActive(d.id)) {
+      if (
+        d.reactionKind !== 'none' ||
+        this.bootDangerTimer > 0 ||
+        this.gameEndState !== 'none' ||
+        this.boardDanceActive ||
+        d.idleAct !== 'signature'
+      ) {
+        this.forageDirector.cancelDwarf(d.id);
+      } else {
+        return;
+      }
     }
 
     if (this.isDwarfInSocialScene(d)) {
@@ -5185,7 +5405,7 @@ export class CharacterDirector {
 
           // Smooth quadratic arc keeping path cleanly behind the dwarf lineup and Snow White
           const ctrlX = THREE.MathUtils.lerp(startX, route.approachPos.x, 0.42);
-          const ctrlZ = Math.min(startZ, -8.15);
+          const ctrlZ = Math.min(startZ, -7.25);
           const evalArc = (uArc: number, reverse = false) => {
             const k = reverse ? 1 - uArc : uArc;
             const inv = 1 - k;
@@ -5427,7 +5647,7 @@ export class CharacterDirector {
 
           // Smooth quadratic arc staying behind the dwarf lineup and Snow White
           const ctrlX = THREE.MathUtils.lerp(startX, route.approachPos.x, 0.38);
-          const ctrlZ = Math.min(startZ, -8.35);
+          const ctrlZ = Math.min(startZ, -7.35);
 
           const evalArc = (uArc: number, reverse = false) => {
             const k = reverse ? 1 - uArc : uArc;
@@ -6515,133 +6735,524 @@ export class CharacterDirector {
     const fleeSpot = this.bootDangerTimer > 0 ? this.dwarfFleeMap.get(d.id) : undefined;
     let moveDamp = 7;
 
-    // Post-match independent scatter & unrelated chores (breaks the aligned match row completely!)
-    if (!fleeSpot && d.postMatchActive && (this.gameEndState === 'lose' || this.gameEndState === 'draw')) {
-      const workPlans: Record<DwarfId, { x: number; z: number; rotY: number }> = {
-        doc: { x: -5.0, z: -6.95, rotY: -2.05 },
-        grumpy: { x: -5.85, z: -3.3, rotY: -1.68 },
-        happy: { x: 5.35, z: -6.5, rotY: 1.92 },
-        bashful: { x: -3.85, z: -8.55, rotY: -2.68 },
-        sleepy: { x: 3.75, z: -8.35, rotY: 2.55 },
-        sneezy: { x: 5.6, z: -2.65, rotY: 1.32 },
-        dopey: { x: -1.15, z: -8.9, rotY: Math.PI - 0.28 },
+    // Post-match independent multi-station activities (each dwarf cycles across 4 distinct positions & movements!)
+    if (!fleeSpot && d.postMatchActive && this.gameEndState !== 'none') {
+      type PostStation = { x: number; z: number; rotY: number; dur: number; act: number };
+      const itineraries: Record<DwarfId, readonly PostStation[]> = {
+        doc: [
+          { x: -4.65, z: -5.85, rotY: -2.05, dur: 8.5, act: 0 }, // notes & spectacles
+          { x: -2.05, z: -6.55, rotY: 0.25, dur: 7.5, act: 1 },  // surveyor scan
+          { x: 2.65, z: -5.45, rotY: 0.0, dur: 8.0, act: 2 },    // board post-mortem
+          { x: -5.15, z: -4.45, rotY: -1.45, dur: 7.5, act: 3 }, // botanical crouch
+        ],
+        grumpy: [
+          { x: -5.25, z: -2.75, rotY: -1.68, dur: 8.0, act: 0 }, // pickaxe chopping (clear of rocking chair)
+          { x: -4.95, z: -5.75, rotY: 0.95, dur: 7.0, act: 1 },  // arms-crossed grumble
+          { x: -3.45, z: -6.75, rotY: -2.3, dur: 8.5, act: 2 },  // shoulder stretch patrol
+          { x: -5.35, z: -1.85, rotY: -1.75, dur: 7.5, act: 3 }, // heave-ho boulder shove
+        ],
+        happy: [
+          { x: 4.95, z: -5.95, rotY: 1.92, dur: 7.5, act: 0 },  // joyful jig & arm pumps
+          { x: 1.85, z: -6.45, rotY: 0.15, dur: 8.0, act: 1 },  // full-circle spin & bow
+          { x: 4.85, z: -4.65, rotY: 1.45, dur: 7.0, act: 2 },  // skipping claps
+          { x: -1.05, z: -5.55, rotY: 0.55, dur: 8.0, act: 3 }, // chatty laugh & wave
+        ],
+        bashful: [
+          { x: -3.15, z: -6.55, rotY: -2.48, dur: 8.0, act: 0 }, // shy peek-a-boo
+          { x: 3.85, z: -6.15, rotY: 1.25, dur: 8.5, act: 1 },   // tending blooms
+          { x: -0.85, z: -6.75, rotY: 0.15, dur: 7.5, act: 2 },  // tiptoe flower sniff
+          { x: 4.95, z: -5.25, rotY: 1.85, dur: 7.5, act: 3 },   // gentle meadow wave
+        ],
+        sleepy: [
+          { x: 3.15, z: -6.55, rotY: 2.48, dur: 9.0, act: 0 },  // standing snooze + jerk awake
+          { x: 1.25, z: -6.85, rotY: 0.45, dur: 7.5, act: 1 },  // giant stretch & yawn
+          { x: 5.05, z: -5.65, rotY: 1.75, dur: 8.5, act: 2 },  // lazy head-bob sway
+          { x: 2.15, z: -5.55, rotY: 0.1, dur: 8.0, act: 3 },   // half-asleep board lean
+        ],
+        sneezy: [
+          { x: 5.25, z: -3.1, rotY: 1.32, dur: 8.0, act: 0 },   // wide sweeping twist
+          { x: 3.75, z: -5.45, rotY: -0.25, dur: 7.0, act: 1 }, // pre-sneeze windup & achoo
+          { x: 5.3, z: -1.75, rotY: 1.55, dur: 7.5, act: 2 },   // dusting off tunic
+          { x: 4.55, z: -6.65, rotY: 2.25, dur: 8.0, act: 3 },  // brisk knee-lift march
+        ],
+        dopey: [
+          { x: -1.25, z: -6.85, rotY: 0.28, dur: 7.0, act: 0 },  // ground poke + surprise hop
+          { x: 0.55, z: -6.75, rotY: 3.05, dur: 7.5, act: 1 },   // silly windmill arms & frog-hop
+          { x: -2.75, z: -5.65, rotY: 0.05, dur: 7.5, act: 2 },  // peek over back rail
+          { x: 2.85, z: -6.15, rotY: 1.45, dur: 8.0, act: 3 },   // dizzy twirl & wobble
+        ],
       };
-      const plan = workPlans[d.id];
-      const elapsedWork = Math.max(0, t - d.postMatchStart);
-      let targetX = plan.x;
-      let targetZ = plan.z;
-      let targetRot = plan.rotY;
 
-      // Dopey wanders playfully around the back clearing inspecting mushrooms & grass
-      if (d.id === 'dopey' && elapsedWork > 2.2) {
-        const wa = elapsedWork * 0.42;
-        targetX = plan.x + Math.sin(wa) * 0.9;
-        targetZ = plan.z + Math.cos(wa * 0.85) * 0.55;
+      const stations = itineraries[d.id];
+      const elapsedWork = Math.max(0, t - d.postMatchStart);
+      let cycleLen = 0;
+      for (let i = 0; i < stations.length; i++) cycleLen += stations[i].dur;
+      let cursor = (elapsedWork + d.index * 1.4) % cycleLen;
+      let station = stations[0];
+      let localT = 0;
+      for (let i = 0; i < stations.length; i++) {
+        if (cursor < stations[i].dur) {
+          station = stations[i];
+          localT = cursor;
+          break;
+        }
+        cursor -= stations[i].dur;
       }
 
-      const wdx = targetX - d.root.position.x;
-      const wdz = targetZ - d.root.position.z;
-      const dist = Math.hypot(wdx, wdz);
+      // Steer cleanly around the board corners if crossing between a side flank and the back clearing
+      const curX = d.root.position.x;
+      const curZ = d.root.position.z;
+      let navX = station.x;
+      let navZ = station.z;
+      const curOnFlank = curZ > -4.85;
+      const dstOnFlank = station.z > -4.85;
+      if (curOnFlank !== dstOnFlank) {
+        const cornerSign = (curOnFlank ? curX : station.x) < 0 ? -1 : 1;
+        const cornerX = cornerSign * 5.05;
+        const cornerZ = -5.25;
+        if (Math.hypot(cornerX - curX, cornerZ - curZ) > 0.35) {
+          navX = cornerX;
+          navZ = cornerZ;
+        }
+      }
+
+      const wdx = navX - curX;
+      const wdz = navZ - curZ;
+      const navDist = Math.hypot(wdx, wdz);
+      const finalDist = Math.hypot(station.x - curX, station.z - curZ);
       snapTransform = false;
 
-      if (dist > 0.22) {
-        // Steady unhurried waddle walk away from the match table toward their own spot
-        const step = Math.min(dist, 1.68 * dt);
-        posX = d.root.position.x + (wdx / dist) * step;
-        posZ = d.root.position.z + (wdz / dist) * step;
-        rootRotY = Math.atan2(wdx, wdz);
+      if (finalDist > 0.24) {
+        // Distinct per-dwarf travel gait (skip, march, plod, waddle)
+        const baseSpeed =
+          d.id === 'dopey' || d.id === 'happy'
+            ? 2.15
+            : d.id === 'sleepy'
+              ? 1.18
+              : 1.72;
+        const step = Math.min(navDist, baseSpeed * dt);
+        if (navDist > 0.01) {
+          posX = curX + (wdx / navDist) * step;
+          posZ = curZ + (wdz / navDist) * step;
+          rootRotY = Math.atan2(wdx, wdz);
+        }
         moveDamp = 14;
-        const walkPhase = t * 11.5 + d.index * 1.3;
-        yOff = Math.abs(Math.sin(walkPhase)) * 0.14;
-        bodyZ = Math.sin(walkPhase) * 0.11;
-        bodyX = 0.08;
-        lArmX = Math.sin(walkPhase) * 0.55;
-        rArmX = -Math.sin(walkPhase) * 0.55;
-        lArmZ = -0.14;
-        rArmZ = 0.14;
-        headY = Math.sin(t * 2.1 + d.index) * 0.18;
+        const gaitFreq =
+          d.id === 'dopey' || d.id === 'happy'
+            ? 14.5
+            : d.id === 'sleepy'
+              ? 8.0
+              : 11.8;
+        const walkPhase = t * gaitFreq + d.index * 1.3;
+        const bounceAmp = d.id === 'happy' || d.id === 'dopey' ? 0.2 : d.id === 'sleepy' ? 0.07 : 0.13;
+        yOff = Math.abs(Math.sin(walkPhase)) * bounceAmp;
+        bodyZ = Math.sin(walkPhase) * (d.id === 'sleepy' ? 0.14 : 0.1);
+        bodyX = d.id === 'dopey' ? 0.16 : 0.08;
+        lArmX = Math.sin(walkPhase) * (d.id === 'happy' ? 0.85 : 0.56);
+        rArmX = -Math.sin(walkPhase) * (d.id === 'happy' ? 0.85 : 0.56);
+        lArmZ = d.id === 'happy' ? -0.32 : -0.14;
+        rArmZ = d.id === 'happy' ? 0.32 : 0.14;
+        headY = Math.sin(t * 2.4 + d.index) * 0.24;
       } else {
-        posX = targetX;
-        posZ = targetZ;
-        rootRotY = targetRot;
-        moveDamp = 5.5;
-        // Distinct non-match chores per dwarf personality
+        posX = station.x;
+        posZ = station.z;
+        rootRotY = station.rotY;
+        moveDamp = 6.0;
+        const act = station.act;
+        // 28 distinct personality-matched post-match movements across the 7 dwarfs
         switch (d.id) {
-          case 'grumpy': {
-            // Energetically swinging his pickaxe at the left clearing rocks
-            const swing = Math.sin(t * 5.2);
-            bodyX = 0.18 + Math.max(0, swing) * 0.24;
-            rArmX = -1.65 + swing * 0.95;
-            lArmX = -0.95 + swing * 0.4;
-            headX = 0.2 + Math.max(0, swing) * 0.12;
-            yOff = Math.abs(Math.sin(t * 5.2)) * 0.05;
-            break;
-          }
-          case 'sneezy': {
-            // Sweeping / clearing leaves & dust on the right flank
-            const sweep = Math.sin(t * 4.4);
-            bodyZ = sweep * 0.14;
-            bodyX = 0.16;
-            rootRotY = targetRot + sweep * 0.24;
-            lArmX = -0.95;
-            rArmX = -1.08;
-            lArmZ = -0.18 + sweep * 0.22;
-            rArmZ = 0.18 + sweep * 0.22;
-            if (Math.sin(t * 0.9) > 0.92) {
-              headX = -0.35 + Math.sin(t * 20) * 0.14;
+          case 'doc':
+            if (act === 0) {
+              // Studying notes & adjusting spectacles
+              bodyX = 0.12;
+              headX = 0.3 + Math.sin(t * 1.6) * 0.08;
+              headY = Math.sin(t * 1.0) * 0.32;
+              rArmX = -1.18 + Math.sin(t * 2.4) * 0.12;
+              lArmX = -0.82;
+            } else if (act === 1) {
+              // Shading eyes & scanning the sunlit canopy
+              bodyX = -0.06;
+              headX = -0.16;
+              headY = Math.sin(t * 1.15) * 0.55;
+              rArmX = -1.85;
+              rArmZ = 0.32;
+              lArmX = -0.35;
+            } else if (act === 2) {
+              // Leaning over board analyzing the finished match
+              bodyX = 0.3;
+              headX = 0.24;
+              headY = Math.sin(t * 1.4) * 0.38;
+              rArmX = -1.25 + Math.sin(t * 3.2) * 0.14;
+              lArmX = -0.5;
+            } else {
+              // Low botanical inspection of moss & pebbles
+              bodyX = 0.42;
+              yOff = -0.06 + Math.sin(t * 2.0) * 0.03;
+              headX = 0.34;
+              lArmX = -1.08 + Math.sin(t * 2.8) * 0.15;
+              rArmX = -0.92 - Math.sin(t * 2.8) * 0.15;
             }
             break;
-          }
-          case 'doc': {
-            // Studying notes / examining the forest floor thoughtfully
-            bodyX = 0.1;
-            headX = 0.28 + Math.sin(t * 1.4) * 0.08;
-            headY = Math.sin(t * 0.9) * 0.28;
-            rArmX = -1.1 + Math.sin(t * 2.2) * 0.08;
-            lArmX = -0.78;
+          case 'grumpy':
+            if (act === 0) {
+              // Energetic pickaxe swings
+              const swing = Math.sin(t * 5.2);
+              bodyX = 0.18 + Math.max(0, swing) * 0.26;
+              rArmX = -1.7 + swing * 0.98;
+              lArmX = -0.98 + swing * 0.42;
+              headX = 0.2 + Math.max(0, swing) * 0.14;
+              yOff = Math.abs(Math.sin(t * 5.2)) * 0.06;
+            } else if (act === 1) {
+              // Grumbling stomp & shaking fist
+              const stomp = Math.sin(t * 6.5);
+              yOff = Math.abs(stomp) * 0.08;
+              headY = Math.sin(t * 5.0) * 0.34;
+              lArmX = -0.78;
+              lArmZ = 0.42;
+              rArmX = -1.75 + Math.sin(t * 7.5) * 0.25;
+              rArmZ = -0.18;
+            } else if (act === 2) {
+              // Wide shoulder stretch & side torso bend
+              bodyZ = Math.sin(t * 1.8) * 0.22;
+              headX = -0.14;
+              lArmX = -1.25;
+              rArmX = -1.25;
+              lArmZ = -0.72;
+              rArmZ = 0.72;
+            } else {
+              // Heave-ho boulder shove
+              const push = (Math.sin(t * 3.8) + 1) * 0.5;
+              bodyX = 0.28 + push * 0.22;
+              lArmX = -1.35 - push * 0.32;
+              rArmX = -1.35 - push * 0.32;
+              headX = 0.12;
+            }
             break;
-          }
-          case 'sleepy': {
-            // Nodding off peacefully away from the board
-            const snooze = Math.sin(t * 1.3);
-            bodyX = 0.24 + snooze * 0.06;
-            headX = 0.34 + snooze * 0.09;
-            headZ = Math.sin(t * 0.8) * 0.14;
-            yOff = Math.sin(t * 1.1) * 0.015;
-            lArmX = -0.18;
-            rArmX = -0.18;
+          case 'happy':
+            if (act === 0) {
+              // Joyful bouncy jig
+              yOff = Math.abs(Math.sin(t * 6.0)) * 0.16;
+              bodyZ = Math.sin(t * 3.0) * 0.14;
+              headY = Math.sin(t * 2.4) * 0.32;
+              lArmX = -1.35 + Math.sin(t * 6.0) * 0.45;
+              rArmX = -1.35 - Math.sin(t * 6.0) * 0.45;
+              lArmZ = -0.35;
+              rArmZ = 0.35;
+            } else if (act === 1) {
+              // Cheerful spin & sweeping courtly bow
+              if (localT < 3.6) {
+                rootRotY = station.rotY + localT * Math.PI * 1.35;
+                yOff = Math.abs(Math.sin(t * 7.2)) * 0.12;
+                lArmZ = -0.82;
+                rArmZ = 0.82;
+                lArmX = -0.5;
+                rArmX = -0.5;
+              } else {
+                const bow = Math.sin(Math.min(1, (localT - 3.6) / 2.2) * Math.PI);
+                bodyX = 0.55 * bow;
+                headX = 0.2 * bow;
+                rArmX = -1.05 * bow;
+                rArmZ = 0.55 * bow;
+                lArmZ = -0.5 * bow;
+              }
+            } else if (act === 2) {
+              // Double-time clapping hops
+              const clap = Math.sin(t * 11.0);
+              yOff = Math.abs(Math.sin(t * 5.5)) * 0.14;
+              lArmX = -1.15;
+              rArmX = -1.15;
+              lArmZ = 0.18 + clap * 0.22;
+              rArmZ = -0.18 - clap * 0.22;
+            } else {
+              // Belly-laugh leaning back & friendly wave
+              bodyX = -0.14 + Math.sin(t * 8.5) * 0.06;
+              yOff = Math.abs(Math.sin(t * 8.5)) * 0.04;
+              rArmX = -1.85;
+              rArmZ = -0.35 + Math.sin(t * 7.2) * 0.28;
+              lArmX = -0.55;
+              lArmZ = 0.35;
+            }
             break;
-          }
-          case 'bashful': {
-            // Shyly tending the far bushes & fiddling with his beard/hat
-            bodyX = 0.12;
-            headX = 0.2;
-            headY = Math.sin(t * 1.6) * 0.32;
-            lArmX = -0.85 + Math.sin(t * 3.1) * 0.18;
-            rArmX = -0.65 - Math.sin(t * 2.4) * 0.15;
+          case 'bashful':
+            if (act === 0) {
+              // Shy peek-a-boo behind raised hands
+              const peek = Math.sin(t * 1.9);
+              bodyX = 0.12;
+              headY = peek * 0.48;
+              lArmX = -1.45;
+              rArmX = -1.45;
+              lArmZ = 0.35 - Math.max(0, peek) * 0.22;
+              rArmZ = -0.35 + Math.max(0, -peek) * 0.22;
+            } else if (act === 1) {
+              // Gently tending blooms near the basket
+              bodyX = 0.34;
+              yOff = -0.04 + Math.sin(t * 2.1) * 0.03;
+              headX = 0.28;
+              lArmX = -1.05 + Math.sin(t * 3.0) * 0.18;
+              rArmX = -0.95 - Math.sin(t * 3.0) * 0.18;
+            } else if (act === 2) {
+              // Tiptoe sway sniffing wildflower
+              const sway = Math.sin(t * 2.2);
+              bodyZ = sway * 0.11;
+              yOff = Math.abs(sway) * 0.06;
+              lArmX = -1.55;
+              lArmZ = 0.22;
+              headX = 0.22 + Math.sin(t * 3.4) * 0.06;
+            } else {
+              // Gentle low shy wave to the woods
+              bodyX = 0.08;
+              headZ = 0.14;
+              rArmX = -0.92;
+              rArmZ = -0.25 + Math.sin(t * 4.6) * 0.22;
+              lArmX = -0.35;
+              lArmZ = 0.28;
+            }
             break;
-          }
-          case 'happy': {
-            // Cheerfully inspecting & tidying shrubs on the right flank
-            yOff = Math.abs(Math.sin(t * 3.6)) * 0.07;
-            bodyZ = Math.sin(t * 2.6) * 0.09;
-            headY = Math.sin(t * 2.0) * 0.3;
-            lArmX = -0.9 + Math.sin(t * 4.5) * 0.32;
-            rArmX = -0.9 - Math.sin(t * 4.5) * 0.32;
+          case 'sleepy':
+            if (act === 0) {
+              // Nodding off deeply with comical startle-jerk awake!
+              const cycle = localT % 4.5;
+              if (cycle < 3.6) {
+                const slump = cycle / 3.6;
+                bodyX = 0.12 + slump * 0.28;
+                headX = 0.22 + slump * 0.34;
+                headZ = Math.sin(t * 1.1) * 0.18;
+              } else {
+                bodyX = -0.1;
+                headX = -0.22;
+                yOff = Math.sin(((cycle - 3.6) / 0.9) * Math.PI) * 0.12;
+                lArmZ = -0.45;
+                rArmZ = 0.45;
+              }
+            } else if (act === 1) {
+              // Giant luxurious overhead stretch & yawn
+              const stretch = Math.sin(Math.min(1, localT / 3.8) * Math.PI);
+              bodyX = -0.24 * stretch;
+              headX = -0.28 * stretch;
+              lArmX = -2.45 * stretch;
+              rArmX = -2.45 * stretch;
+              lArmZ = -0.3 * stretch;
+              rArmZ = 0.3 * stretch;
+            } else if (act === 2) {
+              // Lazy figure-8 standing sway
+              bodyZ = Math.sin(t * 1.2) * 0.16;
+              headZ = Math.sin(t * 1.2 + 0.6) * 0.2;
+              headX = 0.26;
+              lArmX = -0.18;
+              rArmX = -0.18;
+            } else {
+              // Half-asleep sagging lean forward
+              bodyX = 0.26;
+              yOff = -0.05 + Math.sin(t * 1.4) * 0.02;
+              headX = 0.36;
+              lArmX = -0.78;
+              rArmX = -0.78;
+            }
             break;
-          }
-          case 'dopey': {
-            // Curious wandering & poking playfully at the ground
-            const poke = Math.sin(t * 3.2);
-            bodyX = 0.22 + poke * 0.08;
-            headY = Math.sin(t * 2.5) * 0.4;
-            headX = 0.24;
-            rArmX = -0.9 + poke * 0.35;
-            lArmX = -0.45 - poke * 0.22;
+          case 'sneezy':
+            if (act === 0) {
+              // Wide rhythmic sweeping twist
+              const sweep = Math.sin(t * 4.4);
+              bodyZ = sweep * 0.16;
+              bodyX = 0.18;
+              rootRotY = station.rotY + sweep * 0.36;
+              lArmX = -0.95;
+              rArmX = -1.12;
+              lArmZ = -0.18 + sweep * 0.26;
+              rArmZ = 0.18 + sweep * 0.26;
+            } else if (act === 1) {
+              // Pre-sneeze windup -> explosive forward achoo hop!
+              const cyc = localT % 3.5;
+              if (cyc < 2.2) {
+                const wind = cyc / 2.2;
+                bodyX = -0.24 * wind;
+                headX = -0.38 * wind;
+                lArmX = -0.8 * wind;
+                rArmX = -0.8 * wind;
+              } else if (cyc < 2.75) {
+                const boom = Math.sin(((cyc - 2.2) / 0.55) * Math.PI);
+                bodyX = 0.48 * boom;
+                headX = 0.52 * boom;
+                yOff = 0.22 * boom;
+                lArmZ = -0.6 * boom;
+                rArmZ = 0.6 * boom;
+              } else {
+                headY = Math.sin(t * 14) * 0.14;
+              }
+            } else if (act === 2) {
+              // Brisk dusting off chest & shoulders
+              const brush = Math.sin(t * 9.5);
+              lArmX = -0.95 + brush * 0.32;
+              rArmX = -0.95 - brush * 0.32;
+              lArmZ = 0.34;
+              rArmZ = -0.34;
+              bodyZ = brush * 0.05;
+            } else {
+              // Tidy knee-lift march in place
+              const march = Math.sin(t * 8.2);
+              yOff = Math.abs(march) * 0.14;
+              bodyZ = march * 0.08;
+              lArmX = march * 0.85;
+              rArmX = -march * 0.85;
+              headY = Math.sin(t * 2.0) * 0.2;
+            }
             break;
+          case 'dopey':
+            if (act === 0) {
+              // Curious ground poke + startled little hop back
+              const cyc = localT % 3.4;
+              if (cyc < 2.3) {
+                const poke = Math.sin(t * 4.5);
+                bodyX = 0.34 + poke * 0.1;
+                headX = 0.3;
+                headY = Math.sin(t * 2.8) * 0.42;
+                rArmX = -1.15 + poke * 0.38;
+                lArmX = -0.55 - poke * 0.25;
+              } else {
+                const hop = Math.sin(((cyc - 2.3) / 1.1) * Math.PI);
+                yOff = hop * 0.28;
+                bodyX = -0.18 * hop;
+                lArmX = -1.85 * hop;
+                rArmX = -1.85 * hop;
+              }
+            } else if (act === 1) {
+              // Silly windmill arms & bouncy frog hops (bounded angles so transitions stay silky smooth)
+              const wm = t * 7.8;
+              yOff = Math.abs(Math.sin(wm * 0.8)) * 0.22;
+              lArmX = -1.25 + Math.sin(wm) * 1.55;
+              rArmX = -1.25 - Math.sin(wm) * 1.55;
+              lArmZ = -0.42 + Math.cos(wm) * 0.32;
+              rArmZ = 0.42 - Math.cos(wm) * 0.32;
+              bodyZ = Math.sin(wm * 0.4) * 0.14;
+            } else if (act === 2) {
+              // Playful tiptoe peeking over back board rail
+              yOff = Math.abs(Math.sin(t * 4.2)) * 0.2;
+              bodyX = 0.22;
+              headY = Math.sin(t * 3.1) * 0.46;
+              lArmX = -1.3;
+              rArmX = -1.3;
+              lArmZ = -0.25;
+              rArmZ = 0.25;
+            } else {
+              // Dizzy playful twirl then giggle wobble
+              if (localT < 3.2) {
+                rootRotY = station.rotY + localT * Math.PI * 2.2;
+                lArmZ = -0.95;
+                rArmZ = 0.95;
+                lArmX = -0.3;
+                rArmX = -0.3;
+                yOff = Math.abs(Math.sin(t * 7.5)) * 0.08;
+              } else {
+                bodyZ = Math.sin(t * 4.2) * 0.24;
+                headZ = Math.cos(t * 3.6) * 0.22;
+                lArmX = -0.7;
+                rArmX = -0.7;
+              }
+            }
+            break;
+        }
+      }
+    }
+
+    // Special cozy post-match scene: Doc walks to the wooden rocking chair, sits down, rocks & smokes his pipe!
+    if (
+      !fleeSpot &&
+      d.postMatchActive &&
+      this.gameEndState !== 'none' &&
+      d.id === 'doc' &&
+      this.rockingChairBase &&
+      this.rockingChairPivot
+    ) {
+      const standFrontX = this.rockingChairX + Math.sin(this.rockingChairYaw) * 0.56;
+      const standFrontZ = this.rockingChairZ + Math.cos(this.rockingChairYaw) * 0.56;
+      const distChair = Math.hypot(standFrontX - d.root.position.x, standFrontZ - d.root.position.z);
+
+      if (!this.docRockingSeated && distChair > 0.24) {
+        // Walk cleanly around upper-left corner right up to the chair cushion without grazing the board
+        let navX = standFrontX;
+        let navZ = standFrontZ;
+        if (d.root.position.z < -4.65 && d.root.position.x > -4.85) {
+          navX = -5.12;
+          navZ = -5.05;
+        }
+        const wdx = navX - d.root.position.x;
+        const wdz = navZ - d.root.position.z;
+        const navDist = Math.hypot(wdx, wdz) || 0.001;
+        const step = Math.min(navDist, 1.65 * dt);
+        posX = d.root.position.x + (wdx / navDist) * step;
+        posZ = d.root.position.z + (wdz / navDist) * step;
+        rootRotY = Math.atan2(wdx, wdz);
+        moveDamp = 14;
+        const walkPhase = t * 11.2;
+        yOff = Math.abs(Math.sin(walkPhase)) * 0.12;
+        bodyZ = Math.sin(walkPhase) * 0.09;
+        bodyX = 0.08;
+        lArmX = Math.sin(walkPhase) * 0.52;
+        rArmX = -Math.sin(walkPhase) * 0.52;
+        snapTransform = false;
+      } else {
+        this.docRockingSeated = true;
+        if (d.toolGroup && !d.toolIsDown && d.toolGroup.visible) {
+          d.toolGroup.visible = false;
+          this.docRockingToolHidden = true;
+        }
+        // Smooth gentle rocking motion rolling the curved rockers flush on the grass
+        const rockAngle = Math.sin(t * 2.05) * 0.16;
+        this.docRockingAngle = THREE.MathUtils.damp(this.docRockingAngle, rockAngle, 8.0, dt);
+        this.rockingChairPivot.rotation.x = this.docRockingAngle;
+        this.rockingChairBase.updateMatrixWorld(true);
+        this.rockingChairSeatAnchor.getWorldPosition(_pos);
+
+        posX = _pos.x;
+        posZ = _pos.z;
+        yOff = _pos.y - d.homePos.y;
+        rootRotY = this.rockingChairYaw;
+        moveDamp = 18;
+        snapTransform = true;
+
+        // Rhythmic pipe puffing cycle: lift to mouth for lush puffs, lower gently to rest between puffs
+        const puffPhase = (t % 4.6) / 4.6;
+        const puffLift = puffPhase < 0.45
+          ? Math.sin((puffPhase / 0.45) * Math.PI)
+          : 0;
+        const puffing = puffPhase < 0.46;
+
+        bodyX = -0.14 + this.docRockingAngle * 0.92;
+        bodyZ = Math.sin(t * 0.85) * 0.025;
+        headX = 0.08 + puffLift * 0.06 - this.docRockingAngle * 0.25;
+        headY = Math.sin(t * 0.55) * 0.16;
+        lArmX = -0.92;
+        lArmZ = 0.16;
+        rArmX = THREE.MathUtils.lerp(-0.98, -1.52, puffLift);
+        rArmZ = THREE.MathUtils.lerp(-0.18, 0.26, puffLift);
+
+        // Place Doc's briar pipe & glowing ember right between his lips & resting hand
+        if (this.pipeGroup) {
+          d.root.position.set(posX, d.homePos.y + yOff, posZ);
+          d.root.rotation.y = rootRotY;
+          d.body.rotation.x = bodyX;
+          d.root.updateMatrixWorld(true);
+          this.pipeGroup.visible = true;
+          d.body.localToWorld(_mouthWorld.set(-0.04, d.head.position.y + 0.075, 0.23));
+          d.body.localToWorld(_handWorld.set(0.14, d.head.position.y - 0.16, 0.34));
+          this.pipeGroup.position.lerpVectors(_handWorld, _mouthWorld, puffLift);
+          this.pipeGroup.rotation.set(this.docRockingAngle * 0.45, rootRotY - 0.22, 0);
+          if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+          if (this.pipeEmberMat) {
+            this.pipeEmberMat.emissiveIntensity = puffing
+              ? 1.55 + Math.sin(t * 14.0) * 0.22
+              : 0.65 + Math.sin(t * 4.5) * 0.1;
           }
         }
       }
+    } else if (d.id === 'doc' && this.docRockingSeated) {
+      // Hop off chair cleanly if startled by giant boot
+      this.docRockingSeated = false;
+      if (this.docRockingToolHidden && d.toolGroup && !d.toolIsDown) {
+        d.toolGroup.visible = true;
+      }
+      this.docRockingToolHidden = false;
+      if (d.idleAct !== 'pipe') this.hideDocPipe();
     }
 
     if (fleeSpot) {
@@ -7036,6 +7647,7 @@ export class CharacterDirector {
 
   private tryStartBoardDance(t: number): void {
     if (
+      this.desperate ||
       this.boardDanceActive ||
       this.gameEndState !== 'none' ||
       this.bootDangerTimer > 0 ||
@@ -7098,7 +7710,11 @@ export class CharacterDirector {
       return;
     }
     const isAvailable = (d: DwarfEntity) =>
-      !d.task && d.idleAct === 'signature' && d.reactionKind === 'none' && d.root.visible;
+      !d.task &&
+      d.idleAct === 'signature' &&
+      d.reactionKind === 'none' &&
+      !this.forageDirector.isDwarfActive(d.id) &&
+      d.root.visible;
 
     const kinds: SocialSceneKind[] = [
       'broom-bonk',
@@ -7110,7 +7726,12 @@ export class CharacterDirector {
     let kind = kinds[this.socialKindCursor % kinds.length];
 
     if (kind === 'sw-dance') {
-      if (!this.snowWhite || this.snowWhiteReaction !== 'welcome' || this.snowWhiteDancing) {
+      if (
+        this.desperate ||
+        !this.snowWhite ||
+        this.snowWhiteReaction !== 'welcome' ||
+        this.snowWhiteDancing
+      ) {
         this.nextSocialSceneAt = t + 2.5;
         return;
       }
@@ -7129,7 +7750,7 @@ export class CharacterDirector {
         startTime: t,
         duration: 7.0,
         centerX: this.snowWhite.homePos.x,
-        centerZ: -6.58,
+        centerZ: -6.32,
         sparkDone: false,
       };
       return;
@@ -7279,9 +7900,9 @@ export class CharacterDirector {
       const sneakZ = victim.homePos.z + 0.08;
       const faceYaw = side < 0 ? Math.PI * 0.46 : -Math.PI * 0.46;
 
-      const raceCenterZ = -6.98;
-      const raceRx = 3.85;
-      const raceRz = 0.68;
+      const raceCenterZ = -6.48;
+      const raceRx = 3.45;
+      const raceRz = 0.52;
       const runDir = side < 0 ? 1 : -1;
       const thetaStart = Math.atan2(
         (sneezy.homePos.z - raceCenterZ) / raceRz,
@@ -7563,9 +8184,9 @@ export class CharacterDirector {
       const otherPullArm = side < 0 ? puller.leftArm : puller.rightArm;
       otherPullArm.scale.set(1, 1, 1);
 
-      const raceCenterZ = -6.98;
-      const raceRx = 3.85;
-      const raceRz = 0.68;
+      const raceCenterZ = -6.48;
+      const raceRx = 3.45;
+      const raceRz = 0.52;
       const runDir = side < 0 ? 1 : -1;
       const thetaStart = Math.atan2(
         (puller.homePos.z - raceCenterZ) / raceRz,
@@ -8030,7 +8651,7 @@ export class CharacterDirector {
     if (s.kind === 'sw-dance' && this.snowWhite) {
       const sw = this.snowWhite;
       const d = s.dwarfA;
-      const radius = 0.8;
+      const radius = 0.72;
       const swStartAngle = -Math.PI * 0.5;
       const dStartAngle = Math.PI * 0.5;
 
@@ -8675,6 +9296,7 @@ export class CharacterDirector {
   }
 
   public dispose(): void {
+    this.forageDirector.dispose();
     this.clearBoardCracks();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();

@@ -223,8 +223,13 @@ export class ProceduralTextureCache {
     return texture;
   }
 
-  public getCoordinateLabelTexture(label: string, lightText = false): THREE.CanvasTexture {
-    const key = `coord:${label}:${lightText ? 'L' : 'D'}`;
+  public getCoordinateLabelTexture(
+    label: string,
+    style: 'wood' | 'floral' | 'trunks' | boolean = 'wood'
+  ): THREE.CanvasTexture {
+    const resolved: 'wood' | 'floral' | 'trunks' =
+      typeof style === 'boolean' ? (style ? 'floral' : 'wood') : style;
+    const key = `coord:${label}:${resolved}`;
     const existing = this.cache.get(key);
     if (existing) return existing;
 
@@ -235,11 +240,34 @@ export class ProceduralTextureCache {
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, size, size);
 
-    ctx.fillStyle = lightText ? 'rgba(244, 224, 185, 0.9)' : 'rgba(54, 34, 20, 0.86)';
-    ctx.font = '600 108px "IBM Plex Mono", monospace';
+    ctx.font = '700 112px "IBM Plex Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, size / 2, size / 2 + 4);
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+
+    if (resolved === 'floral') {
+      // Distinctive crisp sunlit cream with deep forest outline for flower/garden bed modes
+      ctx.lineWidth = 24;
+      ctx.strokeStyle = 'rgba(18, 36, 22, 0.94)';
+      ctx.strokeText(label, size / 2, size / 2 + 4);
+      ctx.fillStyle = '#fff6d1';
+      ctx.fillText(label, size / 2, size / 2 + 4);
+    } else if (resolved === 'trunks') {
+      // Distinctive warm amber-gold with bold dark bark outline for tree-trunk board mode
+      ctx.lineWidth = 26;
+      ctx.strokeStyle = 'rgba(24, 13, 5, 0.96)';
+      ctx.strokeText(label, size / 2, size / 2 + 4);
+      ctx.fillStyle = '#ffd97a';
+      ctx.fillText(label, size / 2, size / 2 + 4);
+    } else {
+      // Crisp engraved ivory-parchment lettering sitting directly on the dark walnut outer frame rail
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = 'rgba(20, 12, 6, 0.88)';
+      ctx.strokeText(label, size / 2, size / 2 + 4);
+      ctx.fillStyle = '#f6e4ba';
+      ctx.fillText(label, size / 2, size / 2 + 4);
+    }
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;

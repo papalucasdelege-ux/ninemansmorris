@@ -168,6 +168,9 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
     case 'grumpyAnger':
       push(`grumpyAnger_${seq}`, 0);
       break;
+    case 'desperation':
+      push(`desperation_${seq}`, 0);
+      break;
     case 'flyingStart':
       push(`flyingStart_${seq}`, 0);
       break;

@@ -88,13 +88,20 @@ function getBootPrintTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.Canv
     if (blurPx > 0) ctx.filter = `blur(${blurPx}px)`;
     ctx.fillStyle = fill;
 
-    // 1. Heel outline horseshoe pad (bottom of canvas = back of heel)
-    const heelY = 398;
+    // Anatomical RIGHT-foot muddy sole outline:
+    // Left side of canvas (x < 128) maps to +X in world = INNER medial arch & big-toe side.
+    // Right side of canvas (x > 128) maps to -X in world = OUTER lateral edge & pinky-toe side.
     ctx.beginPath();
-    ctx.ellipse(128, heelY, 64 + pad, 70 + pad, 0, 0, Math.PI * 2);
+    ctx.moveTo(128, 474 + pad);
+    ctx.bezierCurveTo(72 - pad, 472 + pad, 62 - pad, 412, 82 - pad * 0.5, 344); // inner heel
+    ctx.bezierCurveTo(106 - pad * 0.3, 304, 108 - pad * 0.3, 272, 74 - pad, 232); // deep concave inner arch!
+    ctx.bezierCurveTo(32 - pad, 178, 30 - pad, 88 - pad, 80 - pad, 42 - pad); // big-toe inner forefoot
+    ctx.bezierCurveTo(122, 16 - pad, 184 + pad, 42 - pad, 214 + pad, 102); // sweeping toe taper toward pinky
+    ctx.bezierCurveTo(234 + pad, 168, 226 + pad, 240, 200 + pad, 286); // fuller outer lateral edge
+    ctx.bezierCurveTo(186 + pad * 0.6, 318, 188 + pad * 0.6, 348, 198 + pad, 392); // outer waist
+    ctx.bezierCurveTo(206 + pad, 444 + pad, 184 + pad, 474 + pad, 128, 474 + pad); // outer heel
+    ctx.closePath();
     ctx.fill();
-
-    // Carve clean lug grooves into heel (or draw individual lugs for crisp Vibram look!)
     ctx.restore();
   };
 
@@ -102,20 +109,20 @@ function getBootPrintTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.Canv
     ctx.save();
     ctx.fillStyle = fill;
 
-    // Heel block lugs (perimeter blocks + cross core)
+    // Heel block lugs (slightly shifted along anatomical heel contour)
     const heelPerimeter: Array<[number, number, number, number, number]> = [
-      [128, 456, 36, 18, 0],
-      [90, 444, 24, 18, 0.45],
-      [166, 444, 24, 18, -0.45],
-      [74, 412, 22, 20, 0.12],
-      [182, 412, 22, 20, -0.12],
-      [76, 376, 22, 20, -0.1],
-      [180, 376, 22, 20, 0.1],
-      [98, 352, 24, 16, -0.25],
-      [158, 352, 24, 16, 0.25],
+      [130, 456, 38, 18, 0],
+      [94, 444, 24, 18, 0.45],
+      [168, 442, 24, 18, -0.42],
+      [78, 410, 22, 20, 0.14],
+      [186, 410, 22, 20, -0.1],
+      [82, 374, 20, 20, -0.12],
+      [184, 374, 22, 20, 0.08],
+      [104, 348, 22, 16, -0.25],
+      [166, 348, 24, 16, 0.2],
       // Center star cross lugs
-      [128, 408, 34, 14, 0],
-      [128, 408, 14, 34, 0],
+      [132, 408, 34, 14, 0],
+      [132, 408, 14, 34, 0],
     ];
     for (const [cx, cy, bw, bh, rot] of heelPerimeter) {
       ctx.save();
@@ -125,25 +132,26 @@ function getBootPrintTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.Canv
       ctx.restore();
     }
 
-    // Arch waist (narrow recessed bridge with tiny stabilizer bar)
-    drawRoundedRect(ctx, 114 - pad, 304 - pad, 28 + pad * 2, 16 + pad * 2, 4);
-    drawRoundedRect(ctx, 168 - pad, 290 - pad, 16 + pad * 2, 34 + pad * 2, 4);
+    // Outer lateral stabilizer lugs only (inner medial arch left open/concave like a real foot!)
+    drawRoundedRect(ctx, 168 - pad, 290 - pad, 22 + pad * 2, 26 + pad * 2, 4);
+    drawRoundedRect(ctx, 174 - pad, 318 - pad, 18 + pad * 2, 20 + pad * 2, 4);
+    drawRoundedRect(ctx, 128 - pad, 304 - pad, 24 + pad * 2, 15 + pad * 2, 4);
 
-    // Forefoot perimeter Vibram lugs (broad hiking boot silhouette!)
+    // Forefoot perimeter Vibram lugs — unmistakable big-toe peak on left (x < 128), swept lateral curve on right (x > 128)
     const soleRim: Array<[number, number, number, number, number]> = [
-      [128, 48, 44, 20, 0], // toe tip bumper
-      [82, 62, 32, 20, -0.42],
-      [174, 62, 32, 20, 0.42],
-      [54, 102, 24, 28, -0.28],
-      [202, 104, 24, 28, 0.28],
-      [44, 148, 22, 30, -0.06],
-      [212, 150, 22, 30, 0.06],
-      [46, 198, 22, 30, 0.08],
-      [208, 198, 22, 30, -0.08],
-      [60, 244, 22, 26, 0.26],
-      [194, 246, 22, 26, -0.26],
-      [86, 272, 26, 18, 0.16],
-      [170, 272, 26, 18, -0.16],
+      [106, 42, 48, 22, -0.14], // prominent big-toe bumper (medial)
+      [66, 66, 30, 20, -0.5],
+      [158, 56, 34, 20, 0.34],
+      [48, 108, 24, 28, -0.22],
+      [196, 88, 26, 26, 0.56],
+      [46, 156, 22, 30, -0.04],
+      [212, 134, 22, 28, 0.22],
+      [54, 204, 22, 28, 0.16],
+      [214, 182, 22, 30, 0.02],
+      [74, 246, 22, 24, 0.38],
+      [204, 228, 22, 26, -0.18],
+      [102, 272, 24, 16, 0.22],
+      [182, 262, 26, 18, -0.32],
     ];
     for (const [cx, cy, bw, bh, rot] of soleRim) {
       ctx.save();
@@ -153,18 +161,18 @@ function getBootPrintTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.Canv
       ctx.restore();
     }
 
-    // Center forefoot chevron/cross grip lugs
+    // Center forefoot chevron/cross grip lugs shifted along natural ball-of-foot curve
     const centerLugs: Array<[number, number, number, number, number]> = [
-      [104, 114, 30, 14, -0.35],
-      [152, 114, 30, 14, 0.35],
-      [102, 156, 32, 14, 0.35],
-      [154, 156, 32, 14, -0.35],
-      [128, 192, 40, 14, 0],
-      [128, 192, 14, 36, 0],
-      [102, 230, 28, 14, -0.3],
-      [154, 230, 28, 14, 0.3],
-      [128, 90, 22, 14, 0],
-      [128, 256, 26, 14, 0],
+      [96, 104, 30, 14, -0.35],
+      [146, 108, 30, 14, 0.35],
+      [96, 148, 32, 14, 0.32],
+      [150, 152, 32, 14, -0.32],
+      [126, 188, 40, 14, -0.06],
+      [126, 188, 14, 36, -0.06],
+      [108, 228, 26, 14, -0.26],
+      [158, 224, 28, 14, 0.28],
+      [118, 82, 22, 14, -0.1],
+      [140, 254, 26, 14, 0.1],
     ];
     for (const [cx, cy, bw, bh, rot] of centerLugs) {
       ctx.save();
@@ -184,15 +192,9 @@ function getBootPrintTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.Canv
   const aCtx = aCanvas.getContext('2d')!;
   aCtx.clearRect(0, 0, w, h);
 
-  // Soft outer wet mud smudge around sole perimeter
-  drawLugTread(aCtx, 'rgba(66, 46, 26, 0.34)', 14, 10);
-  aCtx.save();
-  aCtx.filter = 'blur(12px)';
-  aCtx.fillStyle = 'rgba(68, 48, 28, 0.42)';
-  aCtx.beginPath();
-  aCtx.ellipse(128, 165, 92, 130, 0, 0, Math.PI * 2);
-  aCtx.fill();
-  aCtx.restore();
+  // Soft outer wet mud smudge hugging the anatomical sole silhouette
+  drawLugTread(aCtx, 'rgba(66, 46, 26, 0.36)', 13, 8);
+  drawLugTread(aCtx, 'rgba(64, 44, 24, 0.24)', 5, 1);
 
   // Soft muddy halo around each tread lug
   aCtx.save();
@@ -287,7 +289,11 @@ export class GiantFootDirector {
 
   private readonly bootGroup = new THREE.Group();
   private readonly bootGroup2 = new THREE.Group();
+  private readonly bootPairRight: THREE.Group[] = [];
+  private readonly bootPairLeft: THREE.Group[] = [];
   private readonly footprints: FootprintRecord[] = [];
+  private planeGeoRight: THREE.PlaneGeometry | null = null;
+  private planeGeoLeft: THREE.PlaneGeometry | null = null;
   private readonly dustPuffs: DustPuff[] = [];
 
   private state: 'idle' | 'approaching' | 'stomping' | 'departing' | 'dirty' = 'idle';
@@ -451,240 +457,255 @@ export class GiantFootDirector {
       new THREE.MeshStandardMaterial({ color: 0x637557, roughness: 0.88, metalness: 0.0 })
     );
 
-    // 1. Thick extruded Vibram rubber sole silhouette (anatomically asymmetric: curved inner arch on +X, fuller outer edge on -X)
-    const soleShape = new THREE.Shape();
-    soleShape.moveTo(0, -1.55);
-    soleShape.bezierCurveTo(0.84, -1.55, 0.96, -0.82, 0.72, -0.25); // heel inner
-    soleShape.bezierCurveTo(0.56, 0.05, 0.58, 0.30, 0.82, 0.62); // inner medial arch curve
-    soleShape.bezierCurveTo(1.18, 1.15, 1.20, 1.98, 0.70, 2.48); // inner forefoot
-    soleShape.bezierCurveTo(0.28, 2.88, -0.34, 2.84, -0.82, 2.42); // toe tip (subtle big-toe taper)
-    soleShape.bezierCurveTo(-1.30, 1.94, -1.28, 1.12, -0.96, 0.58); // fuller outer lateral forefoot
-    soleShape.bezierCurveTo(-0.82, 0.26, -0.80, 0.02, -0.88, -0.28); // outer waist
-    soleShape.bezierCurveTo(-1.04, -0.84, -0.90, -1.55, 0, -1.55); // heel outer
-
-    const soleGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(soleShape, {
-        depth: 0.26,
-        bevelEnabled: true,
-        bevelThickness: 0.05,
-        bevelSize: 0.05,
-        bevelSegments: 2,
-      })
-    );
-    soleGeo.rotateX(Math.PI / 2);
-    const soleMesh = new THREE.Mesh(soleGeo, rubberMat);
-    soleMesh.position.y = 0.44;
-    bootRoot.add(soleMesh);
-
-    // 2. Chunky lugged heel block & forefoot tread cleats touching y=0
+    // Shared geometries for symmetric upper components
     const lugGeo = this.trackGeo(new THREE.BoxGeometry(0.34, 0.16, 0.22));
-    const heelLugs: Array<[number, number]> = [
-      [-0.56, -1.16], [0, -1.32], [0.56, -1.16],
-      [-0.64, -0.76], [0, -0.84], [0.64, -0.76],
-      [-0.44, -0.36], [0.44, -0.36],
-    ];
-    for (const [lx, lz] of heelLugs) {
-      const lug = new THREE.Mesh(lugGeo, rubberMat);
-      lug.position.set(lx, 0.08, lz);
-      bootRoot.add(lug);
-    }
-    const foreLugs: Array<[number, number]> = [
-      [-0.78, 0.85], [0, 0.88], [0.78, 0.85],
-      [-0.92, 1.38], [0, 1.4], [0.92, 1.38],
-      [-0.86, 1.92], [0, 1.96], [0.86, 1.92],
-      [-0.48, 2.38], [0.48, 2.38],
-      [0, 2.6],
-    ];
-    for (const [lx, lz] of foreLugs) {
-      const lug = new THREE.Mesh(lugGeo, rubberMat);
-      lug.position.set(lx, 0.08, lz);
-      bootRoot.add(lug);
-    }
-
-    // 3. Stitched tan Goodyear-welt midsole layer
-    const weltGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(soleShape, {
-        depth: 0.11,
-        bevelEnabled: true,
-        bevelThickness: 0.025,
-        bevelSize: 0.035,
-        bevelSegments: 2,
-      })
-    );
-    weltGeo.rotateX(Math.PI / 2);
-    const weltMesh = new THREE.Mesh(weltGeo, weltMat);
-    weltMesh.position.y = 0.56;
-    bootRoot.add(weltMesh);
-
-    // 4. Sculpted leather vamp (main body of the boot)
-    const vamp = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(1.06, 22, 16)),
-      leatherMat
-    );
-    vamp.scale.set(1.02, 0.86, 1.65);
-    vamp.position.set(0, 0.86, 0.72);
-    vamp.rotation.x = 0.14;
-    bootRoot.add(vamp);
-
-    // 5. Reinforced oil-rubbed darker toe cap bumper
-    const toeCap = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(0.96, 20, 14)),
-      toeCapMat
-    );
-    toeCap.scale.set(1.06, 0.68, 1.05);
-    toeCap.position.set(0, 0.76, 1.68);
-    bootRoot.add(toeCap);
-
-    // 6. Sturdy leather heel counter
-    const heelCounter = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.84, 0.94, 1.24, 20)),
-      toeCapMat
-    );
-    heelCounter.scale.set(0.96, 1, 1.05);
-    heelCounter.position.set(0, 1.12, -0.58);
-    bootRoot.add(heelCounter);
-
-    // 7. Tall laced ankle shaft & gusseted tongue
-    const shaft = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.94, 0.96, 1.56, 22)),
-      leatherMat
-    );
-    shaft.scale.set(0.96, 1, 1.12);
-    shaft.position.set(0, 1.88, -0.45);
-    bootRoot.add(shaft);
-
-    const tongue = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.82, 1.38, 0.24)),
-      collarMat
-    );
-    tongue.position.set(0, 1.78, 0.56);
-    tongue.rotation.x = -0.34;
-    bootRoot.add(tongue);
-
-    // 8. Padded dark brown leather ankle collar + cozy cream wool sock cuff
-    const collar = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(0.92, 0.19, 12, 24)),
-      collarMat
-    );
-    collar.rotation.x = Math.PI / 2;
-    collar.scale.set(0.98, 1.14, 1);
-    collar.position.set(0, 2.66, -0.44);
-    bootRoot.add(collar);
-
-    const sockCuff = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.84, 0.82, 0.72, 20)),
-      sockMat
-    );
-    sockCuff.scale.set(0.96, 1, 1.1);
-    sockCuff.position.set(0, 2.98, -0.44);
-    bootRoot.add(sockCuff);
-
-    // 9. Rear leather heel pull-tab loop
-    const pullTab = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(0.22, 0.055, 8, 14, Math.PI)),
-      toeCapMat
-    );
-    pullTab.rotation.y = Math.PI / 2;
-    pullTab.position.set(0, 2.74, -1.46);
-    bootRoot.add(pullTab);
-
-    // 10. Four pairs of brushed-brass speed-hook eyelets & criss-crossed red hiking laces
+    const vampGeo = this.trackGeo(new THREE.SphereGeometry(1.06, 22, 16));
+    const toeCapGeo = this.trackGeo(new THREE.SphereGeometry(0.96, 20, 14));
+    const heelCounterGeo = this.trackGeo(new THREE.CylinderGeometry(0.84, 0.94, 1.24, 20));
+    const shaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.94, 0.96, 1.56, 22));
+    const tongueGeo = this.trackGeo(new THREE.BoxGeometry(0.82, 1.38, 0.24));
+    const collarGeo = this.trackGeo(new THREE.TorusGeometry(0.92, 0.19, 12, 24));
+    const sockCuffGeo = this.trackGeo(new THREE.CylinderGeometry(0.84, 0.82, 0.72, 20));
+    const pullTabGeo = this.trackGeo(new THREE.TorusGeometry(0.22, 0.055, 8, 14, Math.PI));
     const eyeletGeo = this.trackGeo(new THREE.TorusGeometry(0.085, 0.028, 8, 12));
     const laceSegGeo = this.trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.96, 8));
     laceSegGeo.rotateZ(Math.PI / 2);
-
-    const rows: Array<[number, number, number]> = [
-      [1.22, 1.24, 0.44],
-      [1.56, 1.0, 0.46],
-      [1.92, 0.76, 0.48],
-      [2.28, 0.56, 0.5],
-    ];
-    for (let r = 0; r < rows.length; r++) {
-      const [ly, lz, halfW] = rows[r];
-      const eL = new THREE.Mesh(eyeletGeo, brassMat);
-      eL.position.set(-halfW, ly, lz);
-      eL.rotation.y = 0.5;
-      bootRoot.add(eL);
-
-      const eR = new THREE.Mesh(eyeletGeo, brassMat);
-      eR.position.set(halfW, ly, lz);
-      eR.rotation.y = -0.5;
-      bootRoot.add(eR);
-
-      // Horizontal bar lace
-      const lace = new THREE.Mesh(laceSegGeo, laceMat);
-      lace.position.set(0, ly, lz + 0.04);
-      bootRoot.add(lace);
-
-      // Diagonal criss-cross to next row up
-      if (r < rows.length - 1) {
-        const [ny, nz] = rows[r + 1];
-        const diagA = new THREE.Mesh(laceSegGeo, laceMat);
-        diagA.position.set(0, (ly + ny) * 0.5, (lz + nz) * 0.5 + 0.06);
-        diagA.rotation.z = 0.36;
-        diagA.rotation.x = -0.22;
-        bootRoot.add(diagA);
-
-        const diagB = new THREE.Mesh(laceSegGeo, laceMat);
-        diagB.position.set(0, (ly + ny) * 0.5, (lz + nz) * 0.5 + 0.06);
-        diagB.rotation.z = -0.36;
-        diagB.rotation.x = -0.22;
-        bootRoot.add(diagB);
-      }
-    }
-
-    // Tied crimson lace bow loops at top front
     const bowGeo = this.trackGeo(new THREE.TorusGeometry(0.18, 0.045, 8, 14));
-    const bowL = new THREE.Mesh(bowGeo, laceMat);
-    bowL.position.set(-0.22, 2.48, 0.62);
-    bowL.rotation.set(0.3, 0.4, 0.5);
-    bootRoot.add(bowL);
-    const bowR = new THREE.Mesh(bowGeo, laceMat);
-    bowR.position.set(0.22, 2.48, 0.62);
-    bowR.rotation.set(0.3, -0.4, -0.5);
-    bootRoot.add(bowR);
+    const cuffHemGeo = this.trackGeo(new THREE.TorusGeometry(1.18, 0.18, 12, 24));
+    const legGeo = this.trackGeo(new THREE.CylinderGeometry(1.48, 1.2, 7.6, 22));
 
-    // 11. Tall giant mossy-green hiking trouser leg extending upward off-camera
-    const cuffHem = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(1.18, 0.18, 12, 24)),
-      cuffTrimMat
-    );
-    cuffHem.rotation.x = Math.PI / 2;
-    cuffHem.position.set(0, 3.45, -0.46);
-    bootRoot.add(cuffHem);
+    // Build an anatomically shaped extruded Vibram sole silhouette for either right (+1) or mirrored left (-1) foot
+    // Zero negative scale anywhere so normals, clearcoat highlights & shadows stay physically accurate!
+    const makeSoleShape = (sideSign: 1 | -1): THREE.Shape => {
+      const s = sideSign;
+      const shape = new THREE.Shape();
+      // For sideSign=+1 (RIGHT foot, toe +Z): inner medial arch & big toe are on +X, fuller outer edge on -X.
+      // For sideSign=-1 (LEFT foot, toe +Z): inner medial arch & big toe are on -X, fuller outer edge on +X.
+      shape.moveTo(0, -1.55);
+      shape.bezierCurveTo(0.82 * s, -1.55, 0.92 * s, -0.82, 0.62 * s, -0.25); // inner heel
+      shape.bezierCurveTo(0.32 * s, 0.08, 0.34 * s, 0.38, 0.78 * s, 0.68); // deep concave inner medial arch
+      shape.bezierCurveTo(1.18 * s, 1.22, 1.18 * s, 2.08, 0.68 * s, 2.66); // prominent big-toe inner forefoot
+      shape.bezierCurveTo(0.30 * s, 2.96, -0.26 * s, 2.86, -0.88 * s, 2.34); // natural angled toe sweep toward pinky
+      shape.bezierCurveTo(-1.38 * s, 1.82, -1.36 * s, 1.04, -1.04 * s, 0.52); // fuller outer lateral forefoot
+      shape.bezierCurveTo(-0.96 * s, 0.20, -0.98 * s, -0.04, -1.02 * s, -0.32); // outer waist
+      shape.bezierCurveTo(-1.12 * s, -0.88, -0.92 * s, -1.55, 0, -1.55); // outer heel
+      return shape;
+    };
 
-    const leg = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(1.48, 1.2, 7.6, 22)),
-      trouserMat
-    );
-    leg.position.set(0, 7.25, -0.48);
-    bootRoot.add(leg);
+    const buildBootInstance = (sideSign: 1 | -1): THREE.Group => {
+      const root = new THREE.Group();
+      const s = sideSign;
 
-    if (this.enableShadows) {
-      bootRoot.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
+      // 1. Thick extruded Vibram rubber sole
+      const soleShape = makeSoleShape(s);
+      const soleGeo = this.trackGeo(
+        new THREE.ExtrudeGeometry(soleShape, {
+          depth: 0.26,
+          bevelEnabled: true,
+          bevelThickness: 0.05,
+          bevelSize: 0.05,
+          bevelSegments: 2,
+        })
+      );
+      soleGeo.rotateX(Math.PI / 2);
+      const soleMesh = new THREE.Mesh(soleGeo, rubberMat);
+      soleMesh.position.y = 0.44;
+      root.add(soleMesh);
+
+      // 2. Chunky lugged heel block & forefoot tread cleats touching y=0 (mirrored per foot)
+      const heelLugs: Array<[number, number]> = [
+        [-0.56, -1.16], [0, -1.32], [0.54, -1.16],
+        [-0.68, -0.76], [0, -0.84], [0.60, -0.76],
+        [-0.52, -0.36], [0.38, -0.36],
+      ];
+      for (const [lx, lz] of heelLugs) {
+        const lug = new THREE.Mesh(lugGeo, rubberMat);
+        lug.position.set(lx * s, 0.08, lz);
+        root.add(lug);
+      }
+      const foreLugs: Array<[number, number]> = [
+        [-0.84, 0.82], [-0.08, 0.88], [0.70, 0.90],
+        [-0.98, 1.34], [-0.04, 1.40], [0.84, 1.44],
+        [-0.90, 1.88], [0.02, 1.98], [0.80, 2.02],
+        [-0.44, 2.34], [0.46, 2.48],
+        [0.18, 2.66],
+      ];
+      for (const [lx, lz] of foreLugs) {
+        const lug = new THREE.Mesh(lugGeo, rubberMat);
+        lug.position.set(lx * s, 0.08, lz);
+        root.add(lug);
+      }
+
+      // 3. Stitched tan Goodyear-welt midsole layer
+      const weltGeo = this.trackGeo(
+        new THREE.ExtrudeGeometry(soleShape, {
+          depth: 0.11,
+          bevelEnabled: true,
+          bevelThickness: 0.025,
+          bevelSize: 0.035,
+          bevelSegments: 2,
+        })
+      );
+      weltGeo.rotateX(Math.PI / 2);
+      const weltMesh = new THREE.Mesh(weltGeo, weltMat);
+      weltMesh.position.y = 0.56;
+      root.add(weltMesh);
+
+      // 4. Sculpted leather vamp curved subtly toward the big-toe side (+X*s)
+      const vamp = new THREE.Mesh(vampGeo, leatherMat);
+      vamp.scale.set(1.02, 0.86, 1.65);
+      vamp.position.set(0.04 * s, 0.86, 0.72);
+      vamp.rotation.set(0.14, 0.09 * s, 0);
+      root.add(vamp);
+
+      // 5. Reinforced oil-rubbed darker toe cap angled naturally for right vs left foot
+      const toeCap = new THREE.Mesh(toeCapGeo, toeCapMat);
+      toeCap.scale.set(1.06, 0.68, 1.05);
+      toeCap.position.set(0.14 * s, 0.76, 1.68);
+      toeCap.rotation.y = 0.16 * s;
+      root.add(toeCap);
+
+      // 6. Sturdy leather heel counter
+      const heelCounter = new THREE.Mesh(heelCounterGeo, toeCapMat);
+      heelCounter.scale.set(0.96, 1, 1.05);
+      heelCounter.position.set(-0.04 * s, 1.12, -0.58);
+      root.add(heelCounter);
+
+      // 7. Tall laced ankle shaft & gusseted tongue
+      const shaft = new THREE.Mesh(shaftGeo, leatherMat);
+      shaft.scale.set(0.96, 1, 1.12);
+      shaft.position.set(0, 1.88, -0.45);
+      root.add(shaft);
+
+      const tongue = new THREE.Mesh(tongueGeo, collarMat);
+      tongue.position.set(0.04 * s, 1.78, 0.56);
+      tongue.rotation.set(-0.34, 0.08 * s, 0);
+      root.add(tongue);
+
+      // 8. Padded dark brown leather ankle collar + cozy cream wool sock cuff
+      const collar = new THREE.Mesh(collarGeo, collarMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.scale.set(0.98, 1.14, 1);
+      collar.position.set(0, 2.66, -0.44);
+      root.add(collar);
+
+      const sockCuff = new THREE.Mesh(sockCuffGeo, sockMat);
+      sockCuff.scale.set(0.96, 1, 1.1);
+      sockCuff.position.set(0, 2.98, -0.44);
+      root.add(sockCuff);
+
+      // 9. Rear leather heel pull-tab loop
+      const pullTab = new THREE.Mesh(pullTabGeo, toeCapMat);
+      pullTab.rotation.y = Math.PI / 2;
+      pullTab.position.set(0, 2.74, -1.46);
+      root.add(pullTab);
+
+      // 10. Four pairs of brushed-brass speed-hook eyelets & criss-crossed red hiking laces
+      const rows: Array<[number, number, number]> = [
+        [1.22, 1.24, 0.44],
+        [1.56, 1.0, 0.46],
+        [1.92, 0.76, 0.48],
+        [2.28, 0.56, 0.5],
+      ];
+      for (let r = 0; r < rows.length; r++) {
+        const [ly, lz, halfW] = rows[r];
+        const rowShift = (1 - r / 3) * 0.06 * s;
+        const eL = new THREE.Mesh(eyeletGeo, brassMat);
+        eL.position.set(-halfW + rowShift, ly, lz);
+        eL.rotation.y = 0.5;
+        root.add(eL);
+
+        const eR = new THREE.Mesh(eyeletGeo, brassMat);
+        eR.position.set(halfW + rowShift, ly, lz);
+        eR.rotation.y = -0.5;
+        root.add(eR);
+
+        const lace = new THREE.Mesh(laceSegGeo, laceMat);
+        lace.position.set(rowShift, ly, lz + 0.04);
+        root.add(lace);
+
+        if (r < rows.length - 1) {
+          const [ny, nz] = rows[r + 1];
+          const nextShift = (1 - (r + 1) / 3) * 0.06 * s;
+          const diagA = new THREE.Mesh(laceSegGeo, laceMat);
+          diagA.position.set((rowShift + nextShift) * 0.5, (ly + ny) * 0.5, (lz + nz) * 0.5 + 0.06);
+          diagA.rotation.z = 0.36;
+          diagA.rotation.x = -0.22;
+          root.add(diagA);
+
+          const diagB = new THREE.Mesh(laceSegGeo, laceMat);
+          diagB.position.set((rowShift + nextShift) * 0.5, (ly + ny) * 0.5, (lz + nz) * 0.5 + 0.06);
+          diagB.rotation.z = -0.36;
+          diagB.rotation.x = -0.22;
+          root.add(diagB);
         }
-      });
+      }
+
+      // Tied crimson lace bow loops at top front (slightly asymmetrical per shoe!)
+      const bowL = new THREE.Mesh(bowGeo, laceMat);
+      bowL.position.set(-0.22 * s, 2.48, 0.62);
+      bowL.rotation.set(0.3, 0.4 * s, 0.5 * s);
+      root.add(bowL);
+      const bowR = new THREE.Mesh(bowGeo, laceMat);
+      bowR.position.set(0.24 * s, 2.50, 0.62);
+      bowR.rotation.set(0.26, -0.44 * s, -0.48 * s);
+      root.add(bowR);
+
+      // 11. Tall giant mossy-green hiking trouser leg extending upward off-camera
+      const cuffHem = new THREE.Mesh(cuffHemGeo, cuffTrimMat);
+      cuffHem.rotation.x = Math.PI / 2;
+      cuffHem.position.set(0, 3.45, -0.46);
+      root.add(cuffHem);
+
+      const leg = new THREE.Mesh(legGeo, trouserMat);
+      leg.position.set(0, 7.25, -0.48);
+      root.add(leg);
+
+      if (this.enableShadows) {
+        root.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+      }
+
+      root.scale.setScalar(1.12);
+      return root;
+    };
+
+    // Place both a true RIGHT boot and a true mirrored LEFT boot inside each animated boot group
+    // so whichever foot steps first or second, its visible silhouette & normals are physically authentic.
+    for (const grp of [this.bootGroup, this.bootGroup2]) {
+      const rightBoot = buildBootInstance(1);
+      const leftBoot = buildBootInstance(-1);
+      rightBoot.visible = true;
+      leftBoot.visible = false;
+      this.bootPairRight.push(rightBoot);
+      this.bootPairLeft.push(leftBoot);
+      grp.add(rightBoot, leftBoot);
     }
-
-    // Scale gently up so the hiking boot feels truly colossal over the board!
-    bootRoot.scale.setScalar(1.12);
-    this.bootGroup.add(bootRoot);
-
-    // Clone lightweight second boot instance sharing all geometries & materials for the complementary leg
-    const bootRoot2 = bootRoot.clone(true);
-    this.bootGroup2.add(bootRoot2);
   }
 
   private buildFootprintPool(): void {
     const { map, bumpMap } = getBootPrintTextures();
     // Huge muddy Vibram lug-sole print spanning the center of the board!
-    const planeGeo = this.trackGeo(new THREE.PlaneGeometry(2.85, 5.55));
-    planeGeo.rotateX(-Math.PI / 2);
+    // Right foot plane (canvas left = +X inner medial arch, canvas right = -X outer lateral edge)
+    const planeGeoRight = this.trackGeo(new THREE.PlaneGeometry(2.85, 5.55));
+    planeGeoRight.rotateX(-Math.PI / 2);
     // Align canvas top (toe) with boot +Z forward and bottom (heel) with boot -Z
-    planeGeo.rotateY(Math.PI);
+    planeGeoRight.rotateY(Math.PI);
+
+    // True UV-mirrored LEFT foot plane (zero negative scale, outward +Y normals preserved!)
+    const planeGeoLeft = this.trackGeo(planeGeoRight.clone());
+    const uvAttr = planeGeoLeft.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setX(i, 1 - uvAttr.getX(i));
+    }
+    uvAttr.needsUpdate = true;
+    this.planeGeoRight = planeGeoRight;
+    this.planeGeoLeft = planeGeoLeft;
+    const planeGeo = planeGeoRight;
 
     const clodGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.16, 0));
     const clodMat = this.trackMat(
@@ -918,16 +939,19 @@ export class GiantFootDirector {
   private pickComplementaryTarget(step1: GiantStepSpec): GiantStepSpec {
     const yaw = step1.yaw;
     // Boot toe points toward local +Z; rotated by rotation.y = yaw:
-    // Forward (toe) unit vector is (sin(yaw), cos(yaw)), right unit vector is (cos(yaw), -sin(yaw)).
+    // Forward (toe) unit vector is (sin(yaw), cos(yaw)).
+    // In right-handed coordinates (+Y up), person's RIGHT vector is fwd x up = (-cos(yaw), sin(yaw))!
     const fwdX = Math.sin(yaw);
     const fwdZ = Math.cos(yaw);
-    const rightX = Math.cos(yaw);
-    const rightZ = -Math.sin(yaw);
+    const rightX = -Math.cos(yaw);
+    const rightZ = Math.sin(yaw);
 
-    // Subtle natural hip-width lateral offset for opposite foot (left vs right)
-    // Keeping it tight makes the two prints read unmistakably as aligned along one line.
+    // Natural hip-width lateral offset:
+    // - If step1 is LEFT (isLeft=true), place RIGHT foot (+1 * right) to its right side.
+    // - If step1 is RIGHT (isLeft=false), place LEFT foot (-1 * right) to its left side.
+    // Inner medial arches then face cleanly inward toward each other like a real pair of boots!
     const hipSign = step1.isLeft ? 1 : -1;
-    const hipOffset = 0.72;
+    const hipOffset = 0.86;
     const baseX = step1.x + rightX * hipSign * hipOffset;
     const baseZ = step1.z + rightZ * hipSign * hipOffset;
 
@@ -1023,7 +1047,10 @@ export class GiantFootDirector {
     fp.cleanupProgress = 0;
     fp.mesh.position.set(step.x, step.surfaceY + 0.016, step.z);
     fp.mesh.rotation.y = step.yaw;
-    fp.mesh.scale.set(step.isLeft ? -1 : 1, 1, 1);
+    if (this.planeGeoLeft && this.planeGeoRight) {
+      fp.mesh.geometry = step.isLeft ? this.planeGeoLeft : this.planeGeoRight;
+    }
+    fp.mesh.scale.set(1, 1, 1);
     fp.mat.opacity = 0.94;
     fp.mesh.visible = true;
 
@@ -1054,7 +1081,12 @@ export class GiantFootDirector {
     const tLift = tHold + GiantFootDirector.STEP_LIFT_SEC;
     const tEnd = GiantFootDirector.STEP_TOTAL_SEC;
 
-    group.scale.set(step.isLeft ? -1 : 1, 1, 1);
+    const pairIdx = group === this.bootGroup ? 0 : 1;
+    if (this.bootPairRight[pairIdx] && this.bootPairLeft[pairIdx]) {
+      this.bootPairRight[pairIdx].visible = !step.isLeft;
+      this.bootPairLeft[pairIdx].visible = step.isLeft;
+    }
+    group.scale.set(1, 1, 1);
 
     if (elapsed < tDesc) {
       const u = elapsed / tDesc;

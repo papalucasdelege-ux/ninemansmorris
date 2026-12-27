@@ -196,6 +196,7 @@ export const SNOW_WHITE_UI: Record<
       mill: 'Mill!',
       capture: 'Capture',
       surprised: 'Oh!',
+      desperate: 'Desperate!',
       win: 'Victory',
       lose: 'Well played',
       draw: 'Draw',
@@ -220,6 +221,7 @@ export const SNOW_WHITE_UI: Record<
       mill: 'Mühle!',
       capture: 'Schlag',
       surprised: 'Oh!',
+      desperate: 'Verzweifelt!',
       win: 'Sieg',
       lose: 'Gut gespielt',
       draw: 'Remis',
@@ -244,6 +246,7 @@ export const SNOW_WHITE_UI: Record<
       mill: 'Moulin !',
       capture: 'Prise',
       surprised: 'Oh !',
+      desperate: 'Désespérée !',
       win: 'Victoire',
       lose: 'Bien joué',
       draw: 'Nulle',
@@ -310,6 +313,11 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, ThreeVaria
       () => 'Grumpy, take a deep breath — the poor wooden board didn’t steal our piece!',
       () => 'Oh, Grumpy, count to ten and put that pickaxe down before we run out of wood!',
       () => 'Easy now, Grumpy! A gentle heart plays a much wiser game than a grumpy swing.',
+    ],
+    desperation: [
+      () => 'Oh my goodness, you’re really cornering us now! My poor heart can barely keep up!',
+      () => 'Mercy, please! Every time I look at the board, I have fewer pieces left to save!',
+      () => 'I don’t think even the Seven Dwarfs can save us from a player as sharp as you!',
     ],
     flyingStart: [
       () => 'Down to three Black pieces — now the dwarfs get to toss them right across the board!',
@@ -388,6 +396,11 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, ThreeVaria
       () => 'Ach, Grumpy, zähl bis zehn und leg die Spitzhacke weg, bevor unser Brett zerbricht!',
       () => 'Immer mit der Ruhe, Grumpy! Mit einem ruhigen Herzen spielt man viel klüger als mit Wut.',
     ],
+    desperation: [
+      () => 'Ach du meine Güte, du drängst uns wirklich in die Enge! Mein armes Herz klopft schon ganz wild!',
+      () => 'Hab doch ein kleines bisschen Erbarmen! Mit jedem Zug bleiben uns weniger Steine übrig!',
+      () => 'Ich fürchte, selbst alle sieben Zwerge können uns gegen so kluge Züge kaum noch retten!',
+    ],
     flyingStart: [
       () => 'Nur noch drei schwarze Steine — jetzt dürfen die Zwerge sie quer übers Brett werfen!',
       () => 'Nur noch drei für uns! Halt deinen Hut fest, gleich fliegen die Steine!',
@@ -464,6 +477,11 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, ThreeVaria
       () => 'Grumpy, prends une grande inspiration — ce pauvre plateau en bois n’y est pour rien !',
       () => 'Oh, Grumpy, compte jusqu’à dix et pose cette pioche avant de fendre tout le plateau !',
       () => 'Tout doux, Grumpy ! Un cœur calme joue bien mieux qu’un coup de colère.',
+    ],
+    desperation: [
+      () => 'Oh mon Dieu, vous nous acculez vraiment maintenant ! Mon pauvre cœur n’en peut plus !',
+      () => 'Un peu de pitié, je vous en prie ! À chaque coup, il nous reste de moins en moins de pions !',
+      () => 'Je crois que même les sept nains ne pourront plus nous sauver face à un joueur aussi redoutable !',
     ],
     flyingStart: [
       () => 'Plus que trois pions noirs — les nains peuvent maintenant les lancer partout !',

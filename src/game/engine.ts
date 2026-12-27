@@ -129,8 +129,8 @@ interface CameraPreset {
 
 const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
   perspective: {
-    position: new THREE.Vector3(0, 9.8, 9.4),
-    target: new THREE.Vector3(0, 0.25, 0.1),
+    position: new THREE.Vector3(0, 10.6, 10.8),
+    target: new THREE.Vector3(0, 0.25, -0.5),
   },
   topdown: {
     position: new THREE.Vector3(0, 14.4, 0.08),
@@ -197,6 +197,7 @@ export class MorrisEngine {
   private millBeamsGroup: THREE.Group | null = null;
   private hintBeamMesh: THREE.Mesh | null = null;
   private coordsGroup: THREE.Group | null = null;
+  private lastCoordStyle: 'wood' | 'floral' | 'trunks' = 'wood';
   private coordFileMats = new Map<string, THREE.MeshBasicMaterial>();
   private coordRankMats = new Map<string, THREE.MeshBasicMaterial>();
   private spokenCoordFiles = new Set<string>();
@@ -332,6 +333,9 @@ export class MorrisEngine {
   private nextStoryMsgId = 1;
   private storyVariantCounters: Partial<Record<SnowWhiteMessageKey, number>> = {};
   private pendingGrumpyAnger = false;
+  private isSnowWhiteDesperate = false;
+  private lastDesperationMoveNum = -99;
+  private pendingDesperationSpeech = false;
 
   // Bound event listeners
   private boundPointerDown: (e: PointerEvent) => void;
@@ -359,7 +363,7 @@ export class MorrisEngine {
     this.difficulty = prefs.difficulty;
     this.woodTheme = 'maple-walnut';
     this.soundEnabled = prefs.soundEnabled;
-    this.showCoordinates = prefs.showCoordinates;
+    this.showCoordinates = true;
     this.showValidTargets = prefs.showValidTargets;
     this.language = prefs.language || 'en';
     this.rules = { ...DEFAULT_PREFS.rules, ...prefs.rules };
@@ -1637,53 +1641,70 @@ export class MorrisEngine {
   private buildCoordinateLabels(scene: THREE.Scene): void {
     const group = new THREE.Group();
     this.coordsGroup = group;
-    const planeGeo = new THREE.PlaneGeometry(0.8, 0.8);
+    // Fit cleanly right inside the flat top of the dark outer frame rail (~0.288 wide)
+    const planeGeo = new THREE.PlaneGeometry(0.58, 0.58);
     planeGeo.rotateX(-Math.PI / 2);
     this.geometries.push(planeGeo);
 
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
     const ranks = ['7', '6', '5', '4', '3', '2', '1'];
-    const labelOffset = BOARD_HALF_SIZE - 0.36;
+    // Centered on the dark outer border rail (BOARD_HALF_SIZE + gap + railWidth/2 ≈ 4.356)
+    const frameGap = 0.032;
+    const railWidth = BOARD_OUTER_HALF_SIZE - BOARD_HALF_SIZE - frameGap;
+    const labelOffset = BOARD_HALF_SIZE + frameGap + railWidth / 2;
+    const railTopY = BOARD_SURFACE_Y - 0.42 + 0.47;
+    const labelY = railTopY + 0.009;
 
     this.coordFileMats.clear();
     this.coordRankMats.clear();
-    const initialOpacity = this.showCoordinates ? 1 : 0;
+    this.lastCoordStyle = 'wood';
+    const initialOpacity = this.showCoordinates ? 0.68 : 0;
 
     for (let c = 0; c < 7; c++) {
       const x = (c - 3) * 1.15;
-      const tex = textureCache.getCoordinateLabelTexture(files[c], false);
+      const tex = textureCache.getCoordinateLabelTexture(files[c], 'wood');
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
         opacity: initialOpacity,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       this.coordFileMats.set(files[c], mat);
       this.extraMaterials.push(mat);
 
       const front = new THREE.Mesh(planeGeo, mat);
-      front.position.set(x, BOARD_SURFACE_Y + 0.014, labelOffset);
+      front.position.set(x, labelY, labelOffset);
+      front.renderOrder = 2;
       const back = new THREE.Mesh(planeGeo, mat);
-      back.position.set(x, BOARD_SURFACE_Y + 0.014, -labelOffset);
+      back.position.set(x, labelY, -labelOffset);
+      back.renderOrder = 2;
       group.add(front, back);
     }
 
     for (let r = 0; r < 7; r++) {
       const z = (r - 3) * 1.15;
-      const tex = textureCache.getCoordinateLabelTexture(ranks[r], false);
+      const tex = textureCache.getCoordinateLabelTexture(ranks[r], 'wood');
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
         opacity: initialOpacity,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       this.coordRankMats.set(ranks[r], mat);
       this.extraMaterials.push(mat);
 
       const left = new THREE.Mesh(planeGeo, mat);
-      left.position.set(-labelOffset, BOARD_SURFACE_Y + 0.014, z);
+      left.position.set(-labelOffset, labelY, z);
+      left.renderOrder = 2;
       const right = new THREE.Mesh(planeGeo, mat);
-      right.position.set(labelOffset, BOARD_SURFACE_Y + 0.014, z);
+      right.position.set(labelOffset, labelY, z);
+      right.renderOrder = 2;
       group.add(left, right);
     }
 
@@ -2513,7 +2534,22 @@ export class MorrisEngine {
           prevState.onBoard[snowWhiteSide] > 3 &&
           nextState.onBoard[snowWhiteSide] === 3 &&
           nextState.rules.allowFlying;
-        if (grumpyStrikes && this.showCharacters && !droppedToFlying) {
+        const gameEndedNow = nextState.winner !== null || nextState.drawReason !== null;
+        const prevDesperate = this.isSnowWhiteDesperate;
+        const nowDesperate = this.computeSnowWhiteDesperate(nextState);
+        const moveNum = nextState.moveHistory.length;
+        const shouldDesperateSpeak =
+          !gameEndedNow &&
+          !droppedToFlying &&
+          nowDesperate &&
+          (!prevDesperate || moveNum - this.lastDesperationMoveNum >= 2);
+        if (shouldDesperateSpeak) {
+          this.lastDesperationMoveNum = moveNum;
+          this.pendingGrumpyAnger = false;
+          this.pendingDesperationSpeech = true;
+          this.pushSnowWhiteMessage('desperation', 'desperate', undefined, notation);
+          this.characterDirector?.setMood('desperate', 4.6);
+        } else if (grumpyStrikes && this.showCharacters && !droppedToFlying) {
           this.pendingGrumpyAnger = true;
         } else {
           this.pushSnowWhiteMessage(
@@ -2557,9 +2593,22 @@ export class MorrisEngine {
         );
       } else {
         this.characterDirector?.triggerOpponentReaction('mill');
-        this.pushSnowWhiteMessage('playerMill', 'surprised', undefined, notation);
+        const nowDesperate = this.computeSnowWhiteDesperate(nextState);
+        const moveNum = nextState.moveHistory.length;
+        if (nowDesperate && moveNum - this.lastDesperationMoveNum >= 2) {
+          this.lastDesperationMoveNum = moveNum;
+          this.pendingDesperationSpeech = true;
+          this.pushSnowWhiteMessage('desperation', 'desperate', undefined, notation);
+          this.characterDirector?.setMood('desperate', 4.6);
+        } else {
+          this.pushSnowWhiteMessage('playerMill', 'surprised', undefined, notation);
+        }
       }
     }
+
+    // Keep Snow White's desperation dance-suppression state continuously synchronized
+    this.isSnowWhiteDesperate = this.computeSnowWhiteDesperate(nextState);
+    this.characterDirector?.setDesperate(this.isSnowWhiteDesperate);
 
     if (
       (nextState.winner !== null || nextState.drawReason !== null) &&
@@ -2606,10 +2655,21 @@ export class MorrisEngine {
     return this.mode === 'pvai' && this.humanSide === 'dark' ? 'light' : 'dark';
   }
 
+  private computeSnowWhiteDesperate(state: GameState): boolean {
+    if (state.winner !== null || state.drawReason !== null) return false;
+    const swSide = this.getSnowWhiteSide();
+    const oppSide: Player = swSide === 'dark' ? 'light' : 'dark';
+    const swTotal = state.unplaced[swSide] + state.onBoard[swSide];
+    const oppTotal = state.unplaced[oppSide] + state.onBoard[oppSide];
+    const deficit = oppTotal - swTotal;
+    return deficit >= 2 || (swTotal <= 4 && oppTotal > swTotal);
+  }
+
   private scheduleAiIfNeeded(): void {
     if (this.gameState.winner !== null || this.gameState.drawReason !== null) {
       this.aiThinking = false;
       this.aiThinkTicksRemaining = 0;
+      this.pendingDesperationSpeech = false;
       return;
     }
     const isAiTurn =
@@ -2617,15 +2677,19 @@ export class MorrisEngine {
     if (isAiTurn) {
       this.aiThinking = true;
       const isOpeningAiMove = this.gameState.moveHistory.length === 0 && !this.gameState.pendingCapture;
+      const holdForSpeech = this.pendingGrumpyAnger || this.pendingDesperationSpeech;
+      this.pendingDesperationSpeech = false;
       this.aiThinkTicksRemaining = this.gameState.pendingCapture
         ? 5
-        : this.pendingGrumpyAnger
-          ? 56
+        : holdForSpeech
+          ? 58
           : isOpeningAiMove
             ? 11
             : 6;
       if (this.gameState.turn === this.getSnowWhiteSide()) {
-        this.characterDirector?.setMood('thinking', 1.2);
+        if (!this.isSnowWhiteDesperate) {
+          this.characterDirector?.setMood('thinking', 1.2);
+        }
       }
     } else {
       this.aiThinking = false;
@@ -2870,7 +2934,7 @@ export class MorrisEngine {
           this.spokenCoordFiles.has(file) ||
           this.moveCoordFiles.has(file) ||
           this.hoverCoordFile === file;
-        const target = this.showCoordinates ? 1 : active ? 0.62 : 0;
+        const target = active ? 0.94 : this.showCoordinates ? 0.68 : 0;
         if (Math.abs(mat.opacity - target) > 0.005) {
           mat.opacity = THREE.MathUtils.damp(mat.opacity, target, 8.5, dt);
           stillFading = true;
@@ -2884,7 +2948,7 @@ export class MorrisEngine {
           this.spokenCoordRanks.has(rank) ||
           this.moveCoordRanks.has(rank) ||
           this.hoverCoordRank === rank;
-        const target = this.showCoordinates ? 1 : active ? 0.62 : 0;
+        const target = active ? 0.94 : this.showCoordinates ? 0.68 : 0;
         if (Math.abs(mat.opacity - target) > 0.005) {
           mat.opacity = THREE.MathUtils.damp(mat.opacity, target, 8.5, dt);
           stillFading = true;
@@ -2903,6 +2967,22 @@ export class MorrisEngine {
       const b = this.gardenBoard.getBlend();
       const mode = this.gardenBoard.getMode();
       const active = b > 0.25;
+      const desiredCoordStyle: 'wood' | 'floral' | 'trunks' = !active
+        ? 'wood'
+        : mode === 'trunks'
+          ? 'trunks'
+          : 'floral';
+      if (desiredCoordStyle !== this.lastCoordStyle) {
+        this.lastCoordStyle = desiredCoordStyle;
+        this.coordFileMats.forEach((mat, file) => {
+          mat.map = textureCache.getCoordinateLabelTexture(file, desiredCoordStyle);
+          mat.needsUpdate = true;
+        });
+        this.coordRankMats.forEach((mat, rank) => {
+          mat.map = textureCache.getCoordinateLabelTexture(rank, desiredCoordStyle);
+          mat.needsUpdate = true;
+        });
+      }
       if (active !== this.lastGardenActive || mode !== this.lastGardenMode) {
         this.lastGardenActive = active;
         this.lastGardenMode = mode;
@@ -2981,7 +3061,7 @@ export class MorrisEngine {
         }
         if (this.coordsGroup) {
           this.coordsGroup.position.y = isTrunks
-            ? THREE.MathUtils.lerp(0, GROUND_Y + 0.022 - BOARD_SURFACE_Y, b)
+            ? THREE.MathUtils.lerp(0, GROUND_Y + 0.032 - (BOARD_SURFACE_Y + 0.059), b)
             : 0;
         }
         for (let i = 0; i < this.hitTargets.length; i++) {
@@ -3085,8 +3165,12 @@ export class MorrisEngine {
     this.calcPlaying = false;
     this.snowWhiteMessages = [];
     this.pendingGrumpyAnger = false;
+    this.isSnowWhiteDesperate = false;
+    this.lastDesperationMoveNum = -99;
+    this.pendingDesperationSpeech = false;
     this.pushSnowWhiteMessage('welcome', 'welcome');
     this.characterDirector?.cancelAllTasks();
+    this.characterDirector?.setDesperate(false);
     this.characterDirector?.setGameEnd('none');
     this.moveCoordFiles.clear();
     this.moveCoordRanks.clear();
@@ -3129,6 +3213,8 @@ export class MorrisEngine {
     this.aiThinking = false;
     this.aiThinkTicksRemaining = 0;
     this.characterDirector?.cancelAllTasks();
+    this.isSnowWhiteDesperate = this.computeSnowWhiteDesperate(this.gameState);
+    this.characterDirector?.setDesperate(this.isSnowWhiteDesperate);
     this.characterDirector?.setGameEnd('none');
     this.pieces.forEach((p) => {
       p.dwarfCarryUntil = 0;
@@ -3145,6 +3231,8 @@ export class MorrisEngine {
     this.selectedNode = null;
     this.hint = null;
     this.characterDirector?.cancelAllTasks();
+    this.isSnowWhiteDesperate = this.computeSnowWhiteDesperate(this.gameState);
+    this.characterDirector?.setDesperate(this.isSnowWhiteDesperate);
     this.pieces.forEach((p) => {
       p.dwarfCarryUntil = 0;
     });
@@ -3580,10 +3668,10 @@ export class MorrisEngine {
       if (show) {
         this.coordsGroup.visible = true;
         this.coordFileMats.forEach((mat) => {
-          mat.opacity = 1;
+          mat.opacity = 0.68;
         });
         this.coordRankMats.forEach((mat) => {
-          mat.opacity = 1;
+          mat.opacity = 0.68;
         });
       }
     }

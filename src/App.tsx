@@ -427,10 +427,18 @@ export default function App() {
                 className="h-9 w-9 shrink-0 rounded-lg border border-[#e3c284]/35 shadow-md sm:h-11 sm:w-11 sm:rounded-xl"
               />
               <div className="flex min-w-0 flex-col">
-                <h1 className="font-display whitespace-nowrap text-2xl font-semibold leading-tight tracking-wide text-[#f6ead3] sm:text-3xl">
-                  {t.title}
-                </h1>
-                <p className="font-display truncate text-sm italic text-[#d9b879] sm:text-[15px]">
+                <div className="flex items-baseline gap-2">
+                  <h1 className="font-display whitespace-nowrap text-2xl font-semibold leading-tight tracking-wide text-[#f6ead3] sm:text-3xl">
+                    {t.title}
+                  </h1>
+                  <span className="font-mono-tabular whitespace-nowrap text-xs font-normal tracking-normal text-[#d9b879]/85 sm:text-sm">
+                    v1.0.0
+                  </span>
+                </div>
+                <p className="truncate text-[11px] leading-snug tracking-wide text-[#cbb593]/90 sm:text-xs">
+                  copyright by Jan Rom 2026
+                </p>
+                <p className="font-display truncate text-xs italic text-[#d9b879] sm:text-sm">
                   {t.storySubtitle}
                 </p>
               </div>

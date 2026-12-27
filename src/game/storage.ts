@@ -23,7 +23,7 @@ export const DEFAULT_PREFS: SavedPreferences = {
   difficulty: 'club',
   woodTheme: 'maple-walnut',
   soundEnabled: true,
-  showCoordinates: false,
+  showCoordinates: true,
   showValidTargets: true,
   language: 'en',
   rules: { ...DEFAULT_RULES },

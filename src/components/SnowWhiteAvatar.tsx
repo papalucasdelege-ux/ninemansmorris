@@ -86,7 +86,7 @@ export function SnowWhitePortrait({
 }: SnowWhiteAvatarProps) {
   const uid = useId().replace(/:/g, '');
   const isHappy = mood === 'mill' || mood === 'win' || mood === 'throwing';
-  const isSurprised = mood === 'surprised';
+  const isSurprised = mood === 'surprised' || mood === 'desperate';
   const isThinking = mood === 'thinking';
   const isLose = mood === 'lose';
 

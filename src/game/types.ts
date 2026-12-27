@@ -189,6 +189,7 @@ export type SnowWhiteMood =
   | 'mill'
   | 'capture'
   | 'surprised'
+  | 'desperate'
   | 'win'
   | 'lose'
   | 'draw';
@@ -205,6 +206,7 @@ export type SnowWhiteMessageKey =
   | 'playerMill'
   | 'playerCapture'
   | 'grumpyAnger'
+  | 'desperation'
   | 'flyingStart'
   | 'win'
   | 'lose'
