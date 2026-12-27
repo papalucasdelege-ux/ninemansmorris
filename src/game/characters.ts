@@ -1,0 +1,8389 @@
+import * as THREE from 'three';
+import { BOARD_SURFACE_Y, NODE_WORLD_POS } from './constants.ts';
+import { woodAudio } from './audio.ts';
+import type { DwarfId, Player, SnowWhiteMood } from './types.ts';
+
+export interface CottageDoorController {
+  isAvailable: () => boolean;
+  setDoorOpen: (open: number) => void;
+  getDoorRoute: () => {
+    approachPos: THREE.Vector3;
+    thresholdPos: THREE.Vector3;
+    insidePos: THREE.Vector3;
+    doorFacingY: number;
+  };
+}
+
+interface ArticulatedRig {
+  root: THREE.Group;
+  body: THREE.Group;
+  head: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  hat?: THREE.Group;
+  homePos: THREE.Vector3;
+  homeRotY: number;
+}
+
+type DwarfIdleAct =
+  | 'signature'
+  | 'watch'
+  | 'cough'
+  | 'yawn'
+  | 'pee'
+  | 'tea'
+  | 'tool'
+  | 'scratch'
+  | 'pipe'
+  | 'beard'
+  | 'sweep'
+  | 'settool'
+  | 'picktool'
+  | 'read'
+  | 'pickaxe-strike';
+
+type SocialSceneKind = 'highfive' | 'circle-dance' | 'sw-dance' | 'beard-chase' | 'broom-bonk';
+
+interface SocialScene {
+  kind: SocialSceneKind;
+  dwarfA: DwarfEntity;
+  dwarfB: DwarfEntity | null;
+  startTime: number;
+  duration: number;
+  centerX: number;
+  centerZ: number;
+  sparkDone: boolean;
+}
+
+interface DwarfEntity extends ArticulatedRig {
+  id: DwarfId;
+  index: number;
+  idlePhase: number;
+  reactionTimer: number;
+  reactionKind: 'none' | 'cheer' | 'surprised' | 'applaud' | 'sneeze';
+  task: DwarfTask | null;
+  taskQueue: DwarfTask[];
+  teaCup: THREE.Group;
+  teaLiquid: THREE.Mesh;
+  leftHandLocal: THREE.Vector3;
+  hatHomePos: THREE.Vector3;
+  hatHomeRot: THREE.Euler;
+  idleAct: DwarfIdleAct;
+  idleActStart: number;
+  idleActDuration: number;
+  idleNextActAt: number;
+  stillUntil: number;
+  lastIdleAct: DwarfIdleAct;
+  coughSoundPlayed: boolean;
+  toolGroup: THREE.Group | null;
+  toolArm: THREE.Group | null;
+  toolHomePos: THREE.Vector3;
+  toolHomeRot: THREE.Euler;
+  toolGroundPos: THREE.Vector3;
+  toolGroundRot: THREE.Euler;
+  toolIsDown: boolean;
+  toolPickUpAt: number;
+  teaPutToolAtStart: boolean;
+  teaPickToolAtEnd: boolean;
+  pipePutToolAtStart: boolean;
+  teaCupEdgePos: THREE.Vector3;
+  teaUseCottage: boolean;
+  peeUseOuthouse: boolean;
+}
+
+interface DwarfTask {
+  kind: 'place' | 'push' | 'carry' | 'escort' | 'throw' | 'catch' | 'capture' | 'cleanup' | 'leaf';
+  startTime: number;
+  duration: number;
+  startPos: THREE.Vector3;
+  pickPos: THREE.Vector3;
+  dropPos: THREE.Vector3;
+  pieceObj: THREE.Object3D | null;
+  pieceBaseY: number;
+  sparkAtLaunchDone?: boolean;
+  sparkAtLandDone?: boolean;
+  coopSide?: -1 | 1;
+  cleanupId?: number;
+  cleanupOnProgress?: (id: number, progress: number) => void;
+  cleanupSoundStep?: number;
+  leafId?: number;
+  leafPicked?: boolean;
+  leafReleased?: boolean;
+  leafOnPickup?: (id: number) => void;
+  leafOnCarry?: (id: number, x: number, y: number, z: number, yaw: number) => void;
+  leafOnRelease?: (id: number, vx: number, vy: number, vz: number) => void;
+}
+
+interface SparkBurst {
+  points: THREE.Points;
+  geo: THREE.BufferGeometry;
+  posArr: Float32Array;
+  velArr: Float32Array;
+  age: number;
+  life: number;
+  active: boolean;
+}
+
+interface BoardCrackMark {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  life: number;
+  baseOpacity: number;
+}
+
+const STEAM_COUNT = 36;
+type SmokeKind = 'tea' | 'pipe' | 'dust';
+
+interface SteamParticle {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  kind: SmokeKind;
+  age: number;
+  life: number;
+  phase: number;
+  driftX: number;
+  driftZ: number;
+  rotSpeed: number;
+  startScale: number;
+  endScale: number;
+  peakOpacity: number;
+  active: boolean;
+}
+
+const DANCE_SPARK_COUNT = 32;
+
+interface DanceSpark {
+  age: number;
+  life: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  active: boolean;
+}
+
+const DUST_MOTE_COUNT = 96;
+
+interface DustMote {
+  age: number;
+  life: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  active: boolean;
+}
+
+const DWARF_ORDER: DwarfId[] = [
+  'doc',
+  'grumpy',
+  'happy',
+  'bashful',
+  'sleepy',
+  'sneezy',
+  'dopey',
+];
+
+const DWARF_HOMES: Record<DwarfId, [number, number, number]> = {
+  doc: [-4.12, 0.24, -5.28],
+  grumpy: [-2.96, 0.24, -5.42],
+  happy: [-1.88, 0.24, -5.5],
+  bashful: [-0.92, 0.24, -5.54],
+  sleepy: [1.14, 0.24, -5.54],
+  sneezy: [2.26, 0.24, -5.45],
+  dopey: [3.38, 0.24, -5.3],
+};
+
+const DWARF_COUGH_PITCH: Record<DwarfId, number> = {
+  doc: 0.92,
+  grumpy: 0.78,
+  happy: 1.06,
+  bashful: 1.18,
+  sleepy: 0.85,
+  sneezy: 1.24,
+  dopey: 1.14,
+};
+
+// Reusable math temporaries (zero allocation inside render loop)
+const _pos = new THREE.Vector3();
+const _target = new THREE.Vector3();
+const _cupRimWorld = new THREE.Vector3();
+const _handWorld = new THREE.Vector3();
+const _mouthWorld = new THREE.Vector3();
+const _groundCupWorld = new THREE.Vector3();
+const _pipeBowlWorld = new THREE.Vector3();
+const _armWorldQuat = new THREE.Quaternion();
+const _headWorldQuat = new THREE.Quaternion();
+const _hatHeldQuat = new THREE.Quaternion();
+const _hatHomeQuat = new THREE.Quaternion();
+const _hatTargetLocalQuat = new THREE.Quaternion();
+const _hatGripEuler = new THREE.Euler(Math.PI * 0.48 + 0.14, 0, 0.42);
+const _hatGripLocalQuat = new THREE.Quaternion().setFromEuler(_hatGripEuler);
+const _hatGripOffset = new THREE.Vector3();
+const _hatHeldWorldPos = new THREE.Vector3();
+const _hatTargetLocalPos = new THREE.Vector3();
+const _cupDrinkEuler = new THREE.Euler();
+const _cupDrinkQuat = new THREE.Quaternion();
+const _cupLipLocal = new THREE.Vector3(0, 0.057, -0.068);
+const _cupLipWorldOffset = new THREE.Vector3();
+const _cupCenterDrink = new THREE.Vector3();
+
+// Exact per-dwarf mouth/lip anchor in d.head local space for accurate tea & pipe placement
+const DWARF_MOUTH_LOCAL: Record<DwarfId, THREE.Vector3> = {
+  doc: new THREE.Vector3(0, 0.088, 0.205),
+  grumpy: new THREE.Vector3(0, 0.082, 0.228),
+  happy: new THREE.Vector3(0, 0.09, 0.222),
+  bashful: new THREE.Vector3(0, 0.08, 0.192),
+  sleepy: new THREE.Vector3(0, 0.078, 0.202),
+  sneezy: new THREE.Vector3(0, 0.084, 0.212),
+  dopey: new THREE.Vector3(0, 0.095, 0.198),
+};
+
+const _armTargetLocal = new THREE.Vector3();
+const _armVecLocal = new THREE.Vector3();
+const _armDirTarget = new THREE.Vector3();
+const _armDirRest = new THREE.Vector3();
+const _armAimQuat = new THREE.Quaternion();
+const _clasp1 = new THREE.Vector3();
+const _clasp2 = new THREE.Vector3();
+const _swHandLeftLocal = new THREE.Vector3(-0.07, -0.41, 0.05);
+const _swHandRightLocal = new THREE.Vector3(0.07, -0.41, 0.05);
+const _dRightHandLocalFallback = new THREE.Vector3(0.068, -0.23, 0.055);
+const _beardTargetLocal = new THREE.Vector3();
+const _beardTargetWorld = new THREE.Vector3();
+const _beardHandLocal = new THREE.Vector3();
+const _broomTipWorld = new THREE.Vector3();
+const _toolGroundBox = new THREE.Box3();
+
+// Exact outer-beard surface coordinates in d.head local space (zero clipping; Dopey excluded as beardless)
+const DWARF_BEARD_LOCAL: Partial<Record<DwarfId, THREE.Vector3>> = {
+  doc: new THREE.Vector3(-0.055, 0.03, 0.312),
+  grumpy: new THREE.Vector3(-0.045, 0.02, 0.44),
+  happy: new THREE.Vector3(0.04, 0.03, 0.35),
+  bashful: new THREE.Vector3(0.015, 0.015, 0.34),
+  sleepy: new THREE.Vector3(0.035, -0.02, 0.395),
+  sneezy: new THREE.Vector3(-0.04, 0.045, 0.358),
+};
+
+// Free arm for beard scratching so primary handheld props stay clear (Dopey excluded)
+const DWARF_BEARD_ARM: Partial<Record<DwarfId, 'left' | 'right'>> = {
+  doc: 'left',
+  grumpy: 'left',
+  happy: 'right',
+  bashful: 'right',
+  sleepy: 'right',
+  sneezy: 'left',
+};
+
+// Back wooden outer rail coordinates (board surface y = 0.36, rail top y = 0.41, width = 0.288 centered at z = -4.356)
+const BOARD_EDGE_RAIL_Z = -4.356;
+const BOARD_EDGE_RAIL_TOP_Y = 0.412;
+const BOARD_EDGE_STAND_Z = -4.96;
+
+// Clean resting orientation when a dwarf sets his tool down on the wooden back edge of the board
+const DWARF_TOOL_GROUND_ROT: Partial<Record<DwarfId, [number, number, number]>> = {
+  doc: [0, 0.25, 0], // lantern stands upright on flat brass base
+  grumpy: [Math.PI * 0.5 - 0.62, Math.PI * 0.5 - 0.14, 0], // pickaxe lies lengthwise along the rail
+  bashful: [Math.PI * 0.5 - 0.45, -Math.PI * 0.4, 0], // daisy wildflower rests gently along the rail
+  sleepy: [Math.PI * 0.5, 0.08, 0], // pillow rests flat inside the rail width
+  sneezy: [Math.PI * 0.5, Math.PI * 0.5, 0], // hay broom lies horizontally along the rail
+  dopey: [0.35, 0.52, 0.24], // glowing crystal sits neatly on its facet
+};
+
+const DWARF_TOOL_GROUND_ORDER: Partial<Record<DwarfId, THREE.EulerOrder>> = {
+  grumpy: 'YXZ',
+  bashful: 'YXZ',
+  sneezy: 'YXZ',
+};
+
+/**
+ * Pure imperative Three.js director for a graceful legless Snow White
+ * (no wings, no halo) and seven individually sculpted, legless hovering Dwarfs.
+ */
+export class CharacterDirector {
+  private readonly group = new THREE.Group();
+  private readonly isMobile: boolean;
+  private readonly enableShadows: boolean;
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+  private readonly textures: THREE.Texture[] = [];
+
+  private snowWhite: ArticulatedRig | null = null;
+  private swBlinkLidL: THREE.Mesh | null = null;
+  private swBlinkLidR: THREE.Mesh | null = null;
+  private swIrisTex: THREE.CanvasTexture | null = null;
+  private swBlushTex: THREE.CanvasTexture | null = null;
+  private dwarfs: DwarfEntity[] = [];
+  private sparks: SparkBurst[] = [];
+
+  private dwarfRotationCursor = 0;
+  private slideStyleCursor = 0;
+  private gameEndState: 'none' | 'win' | 'lose' | 'draw' = 'none';
+  private applauseStartTime = 0;
+  private snowWhiteReaction: SnowWhiteMood = 'welcome';
+  private snowWhiteReactionTimer = 0;
+  private lookTarget = new THREE.Vector3(0, BOARD_SURFACE_Y, 0);
+  private bootDangerTimer = 0;
+  private swFleeActive = false;
+  private swFleeX = 0;
+  private swFleeZ = 0;
+  private dwarfFleeMap = new Map<DwarfId, { x: number; z: number }>();
+  private visible = true;
+  private static readonly PEE_COOLDOWN_MS = 180_000;
+  private peeOccupiedBy: DwarfId | null = null;
+  private peeNextAllowedAtMs = performance.now() + CharacterDirector.PEE_COOLDOWN_MS;
+  private teaOccupiedBy: DwarfId | null = null;
+  private cottageController: CottageDoorController | null = null;
+  private outhouseController: CottageDoorController | null = null;
+  private lastAnimTime = 0;
+  private scratchCursor = 0;
+  private snowWhiteDancing = false;
+  private snowWhiteDanceStart = 0;
+  private snowWhiteDanceDuration = 6.5;
+  private snowWhiteDanceStyle: 0 | 1 = 0;
+  private snowWhiteNextDanceAt = 6.5;
+  private socialScene: SocialScene | null = null;
+  private nextSocialSceneAt = 24.0;
+  private socialKindCursor = 0;
+  private socialPairCursor = 0;
+  private chaseDustCooldown = 0;
+
+  private sparkMat: THREE.PointsMaterial;
+  private watchStrapMat: THREE.Material;
+  private watchBrassMat: THREE.Material;
+  private watchFaceMat: THREE.Material;
+  private cupPorcelainMat: THREE.Material;
+  private teaLiquidMat: THREE.Material;
+
+  // World-space volumetric swirling smoke/steam billboard pool for tea cup, Doc's pipe & broom dust
+  private steamParticles: SteamParticle[] = [];
+  private steamSpawnCooldown = 0;
+
+  // Delicate small golden sparkles orbiting dancers
+  private danceSparkPoints: THREE.Points | null = null;
+  private danceSparkGeo: THREE.BufferGeometry | null = null;
+  private danceSparkPosArr: Float32Array = new Float32Array(DANCE_SPARK_COUNT * 3);
+  private danceSparks: DanceSpark[] = [];
+  private danceSparkCooldown = 0;
+
+  // Tiny warm orange-amber fire sparks when Doc lights his pipe bowl
+  private pipeSparkPoints: THREE.Points | null = null;
+  private pipeSparkGeo: THREE.BufferGeometry | null = null;
+  private pipeSparkMat: THREE.PointsMaterial | null = null;
+  private pipeSparkPosArr: Float32Array = new Float32Array(12 * 3);
+  private pipeSparkVelArr: Float32Array = new Float32Array(12 * 3);
+  private pipeSparkAge = 99;
+  private pipeSparkLife = 0.48;
+
+  // Doc's carved briar pipe, ember glow & tiny matchstick flame
+  private pipeGroup: THREE.Group | null = null;
+  private pipeEmberMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null = null;
+  private pipeEmberMesh: THREE.Mesh | null = null;
+  private pipeFlameMesh: THREE.Mesh | null = null;
+  private pipeSparkDone = false;
+  private pipeSmokeCooldown = 0;
+
+  // Occupied board pieces for collision-free sweeping/raking & Sneezy's movable broom/rake wrapper
+  private occupiedNodes: Array<{ x: number; z: number }> = [];
+  private sneezyBroomGroup: THREE.Group | null = null;
+  private sneezyBroomVisual: THREE.Group | null = null;
+  private sneezyRakeVisual: THREE.Group | null = null;
+  private sneezyBroomBristles: THREE.Mesh | null = null;
+  private sneezyRakeHeadTip: THREE.Object3D | null = null;
+  private gardenActive = false;
+  private gardenMode: 'flowers' | 'pond' | 'veggies' | 'trunks' = 'flowers';
+  private gardenWorkQueued = false;
+  private sweepDustCooldown = 0;
+  private sweepMoteCooldown = 0;
+  private dustMotePoints: THREE.Points | null = null;
+  private dustMoteGeo: THREE.BufferGeometry | null = null;
+  private dustMotePosArr: Float32Array = new Float32Array(DUST_MOTE_COUNT * 3);
+  private dustMotes: DustMote[] = [];
+  private sweepSafeX = 3.35;
+  private sweepSafeZ = -3.35;
+  private sweepSafeY = BOARD_SURFACE_Y + 0.06;
+  private sweepStarted = false;
+  private sweepScrubbingSpot = false;
+  private sweepSpots: Array<{ x: number; z: number }> = [];
+  private sweepLastStrokeSign = 0;
+  private sweepAudioCooldown = 0;
+
+  // Cozy 3-minute seated reading props (carved oak stump seat + leather-bound storybook w/ turning page)
+  private readerOccupiedBy: DwarfId | null = null;
+  private initialReadDone = false;
+  private readingStoolGroup: THREE.Group | null = null;
+  private readingBookGroup: THREE.Group | null = null;
+  private readingLeftWing: THREE.Group | null = null;
+  private readingRightWing: THREE.Group | null = null;
+  private readingPagePivot: THREE.Group | null = null;
+  private bookOnBoardEdge = false;
+  private bookPickedFromEdge = false;
+  private bookRestPos = new THREE.Vector3(-3.3, BOARD_EDGE_RAIL_TOP_Y, BOARD_EDGE_RAIL_Z);
+  private pipeEdgePos = new THREE.Vector3(-3.6, BOARD_EDGE_RAIL_TOP_Y, BOARD_EDGE_RAIL_Z);
+
+  // Grumpy pickaxe strike impact marks & cracks (fade away after 60 seconds)
+  private crackGroup = new THREE.Group();
+  private crackGeo: THREE.PlaneGeometry | null = null;
+  private crackTex: THREE.CanvasTexture | null = null;
+  private boardCracks: BoardCrackMark[] = [];
+  private pickaxeTargetX = 0;
+  private pickaxeTargetZ = 0;
+  private pickaxeStrikeDone = false;
+
+  constructor(scene: THREE.Scene, isMobile: boolean, enableShadows: boolean) {
+    this.isMobile = isMobile;
+    this.enableShadows = enableShadows;
+
+    this.sparkMat = new THREE.PointsMaterial({
+      size: isMobile ? 0.12 : 0.16,
+      sizeAttenuation: true,
+      color: 0xffe494,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.materials.push(this.sparkMat);
+
+    this.watchStrapMat = this.mat(0x2d2118, 0.88);
+    this.watchBrassMat = this.mat(0xd7ae58, 0.42);
+    this.watchFaceMat = this.mat(0xf7f1e1, 0.55);
+    this.cupPorcelainMat = this.mat(0xf7f1e6, 0.48);
+    this.teaLiquidMat = this.mat(0x8c4e1c, 0.35);
+
+    this.buildAngelicSnowWhite();
+    this.buildIndividualDwarfs();
+    this.buildDocPipe();
+    this.buildReadingProps();
+    this.buildSparkPool();
+    this.buildDanceSparkPool();
+    this.buildPipeSparkPool();
+    this.buildDustMotePool();
+    this.buildSteamPool();
+    this.buildCrackResources();
+
+    scene.add(this.group);
+  }
+
+  private mat(
+    color: number,
+    roughness = 0.84,
+    options?: { transparent?: boolean; opacity?: number; emissive?: number; emissiveIntensity?: number; side?: THREE.Side }
+  ): THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial {
+    const common = {
+      color,
+      roughness,
+      metalness: 0.0,
+      transparent: options?.transparent ?? false,
+      opacity: options?.opacity ?? 1.0,
+      emissive: options?.emissive ?? 0x000000,
+      emissiveIntensity: options?.emissiveIntensity ?? 0,
+      side: options?.side ?? THREE.FrontSide,
+    };
+    const m = this.isMobile
+      ? new THREE.MeshStandardMaterial(common)
+      : new THREE.MeshPhysicalMaterial({
+          ...common,
+          clearcoat: 0.0,
+          sheen: 0.0,
+          reflectivity: 0.08,
+        });
+    this.materials.push(m);
+    return m;
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.geometries.push(g);
+    return g;
+  }
+
+  private addShadow(mesh: THREE.Mesh): THREE.Mesh {
+    if (this.enableShadows) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
+    return mesh;
+  }
+
+  private createTaperedCurveTube(
+    curve: THREE.CatmullRomCurve3,
+    tubularSegs: number,
+    radialSegs: number,
+    radiusAt: (u: number) => number,
+    scaleZ = 1
+  ): THREE.BufferGeometry {
+    const geo = new THREE.TubeGeometry(curve, tubularSegs, 1, radialSegs, false);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const center = new THREE.Vector3();
+    const vert = new THREE.Vector3();
+    const stride = radialSegs + 1;
+    for (let i = 0; i <= tubularSegs; i++) {
+      const u = i / tubularSegs;
+      curve.getPointAt(u, center);
+      const r = Math.max(0.0005, radiusAt(u));
+      for (let j = 0; j <= radialSegs; j++) {
+        const idx = i * stride + j;
+        vert.fromBufferAttribute(pos, idx).sub(center);
+        vert.multiplyScalar(r);
+        vert.z *= scaleZ;
+        vert.add(center);
+        pos.setXYZ(idx, vert.x, vert.y, vert.z);
+      }
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
+  }
+
+  private getPrincessIrisTexture(): THREE.CanvasTexture {
+    if (this.swIrisTex) return this.swIrisTex;
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size * 0.5;
+      const cy = size * 0.5;
+      const outerR = size * 0.48;
+
+      // Soft warm espresso-to-amber iris base gradient
+      const bg = ctx.createRadialGradient(cx, cy + 8, outerR * 0.14, cx, cy, outerR);
+      bg.addColorStop(0.0, '#120a07');
+      bg.addColorStop(0.32, '#4a2a16');
+      bg.addColorStop(0.68, '#7c4e2c');
+      bg.addColorStop(0.86, '#3a2012');
+      bg.addColorStop(1.0, '#1a0e09');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Delicate radial iris silk fibers for luminous life
+      for (let i = 0; i < 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(218, 168, 112, 0.28)' : 'rgba(42, 22, 12, 0.34)';
+        ctx.lineWidth = i % 3 === 0 ? 2.4 : 1.3;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * outerR * 0.35, cy + Math.sin(a) * outerR * 0.35);
+        ctx.lineTo(cx + Math.cos(a) * outerR * 0.88, cy + Math.sin(a) * outerR * 0.88);
+        ctx.stroke();
+      }
+
+      // Velvet deep pupil
+      ctx.fillStyle = '#0c0807';
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR * 0.44, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle upper eyelid ambient shadow arc
+      const lidShadow = ctx.createLinearGradient(0, cy - outerR, 0, cy + outerR * 0.15);
+      lidShadow.addColorStop(0, 'rgba(18, 10, 12, 0.56)');
+      lidShadow.addColorStop(1, 'rgba(18, 10, 12, 0)');
+      ctx.fillStyle = lidShadow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Animated-film primary crescent catchlight + delicate lower bounce sparkle
+      ctx.fillStyle = 'rgba(255, 252, 246, 0.96)';
+      ctx.beginPath();
+      ctx.ellipse(cx + outerR * 0.28, cy - outerR * 0.26, outerR * 0.17, outerR * 0.21, 0.32, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 244, 228, 0.72)';
+      ctx.beginPath();
+      ctx.arc(cx - outerR * 0.25, cy + outerR * 0.28, outerR * 0.085, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Warm golden inner bottom iris glow crescent
+      ctx.fillStyle = 'rgba(232, 174, 96, 0.22)';
+      ctx.beginPath();
+      ctx.arc(cx, cy + outerR * 0.16, outerR * 0.56, Math.PI * 0.18, Math.PI * 0.82);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(tex);
+    this.swIrisTex = tex;
+    return tex;
+  }
+
+  private getSoftBlushTexture(): THREE.CanvasTexture {
+    if (this.swBlushTex) return this.swBlushTex;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size * 0.5;
+      const g = ctx.createRadialGradient(cx, cx, 4, cx, cx, cx);
+      g.addColorStop(0.0, 'rgba(230, 122, 128, 0.44)');
+      g.addColorStop(0.55, 'rgba(230, 128, 130, 0.18)');
+      g.addColorStop(1.0, 'rgba(230, 128, 130, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(tex);
+    this.swBlushTex = tex;
+    return tex;
+  }
+
+  // ---- SNOW WHITE (legless, ethereal floating gown, sculpted video-ready princess face, no wings/halo) ----
+
+  private buildAngelicSnowWhite(): void {
+    const root = new THREE.Group();
+    const homePos = new THREE.Vector3(0.1, 0.34, -5.88);
+    root.position.copy(homePos);
+
+    const body = new THREE.Group();
+    root.add(body);
+
+    const skinMat = this.mat(0xf8e2cf, 0.74);
+    const gownIvoryMat = this.mat(0xf3ebd9, 0.82);
+    const gownGoldMat = this.mat(0xd7b362, 0.78);
+    const bodiceNavyMat = this.mat(0x213561, 0.84);
+    const crimsonMat = this.mat(0x9e2932, 0.8);
+    const laceMat = this.mat(0xf7f2e8, 0.86, { side: THREE.DoubleSide });
+    const hairMat = this.mat(0x161519, 0.78);
+    const eyeMat = this.mat(0x191311, 0.4);
+    const cheekMat = this.mat(0xe69894, 0.88);
+    const lipMat = this.mat(0xb84045, 0.75);
+
+    const segs = this.isMobile ? 20 : 32;
+
+    // 1) Graceful tapering floating bell-skirt (NO legs, NO shoes — ends in sculpted teardrop point!)
+    const gownPts = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.22, 0.06),
+      new THREE.Vector2(0.42, 0.22),
+      new THREE.Vector2(0.55, 0.42),
+      new THREE.Vector2(0.52, 0.62),
+      new THREE.Vector2(0.36, 0.86),
+      new THREE.Vector2(0.21, 1.06),
+      new THREE.Vector2(0.0, 1.06),
+    ];
+    const gownGeo = this.trackGeo(new THREE.LatheGeometry(gownPts, segs));
+    const gown = this.addShadow(new THREE.Mesh(gownGeo, gownGoldMat));
+    body.add(gown);
+
+    // 2) Flowing gossamer outer drape veil strictly outside the golden bell-skirt
+    const veilPts = [
+      new THREE.Vector2(0.16, 0.03),
+      new THREE.Vector2(0.29, 0.09),
+      new THREE.Vector2(0.49, 0.24),
+      new THREE.Vector2(0.62, 0.44),
+      new THREE.Vector2(0.59, 0.64),
+      new THREE.Vector2(0.43, 0.87),
+      new THREE.Vector2(0.245, 1.05),
+    ];
+    const veilGeo = this.trackGeo(
+      new THREE.LatheGeometry(veilPts, segs, Math.PI * 0.15, Math.PI * 1.7)
+    );
+    const veilMat = this.mat(0xf7efe0, 0.78, {
+      transparent: true,
+      opacity: 0.44,
+      side: THREE.DoubleSide,
+    });
+    const veil = new THREE.Mesh(veilGeo, veilMat);
+    veil.rotation.y = Math.PI;
+    body.add(veil);
+
+    // Golden sash ribbon cinching the high angelic waist + sculpted oval brooch clasp
+    const sashGeo = this.trackGeo(new THREE.TorusGeometry(0.225, 0.028, 10, segs));
+    const sash = new THREE.Mesh(sashGeo, gownIvoryMat);
+    sash.rotation.x = Math.PI / 2;
+    sash.position.y = 1.05;
+    body.add(sash);
+
+    const brooch = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.036, 10, 8)), gownGoldMat);
+    brooch.scale.set(1.2, 0.9, 0.52);
+    brooch.position.set(0, 1.05, 0.242);
+    body.add(brooch);
+
+    // Subtle delicate scalloped hem ring encircling the golden skirt flare
+    const hemTrim = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.422, 0.016, 8, segs)),
+      gownIvoryMat
+    );
+    hemTrim.rotation.x = Math.PI / 2;
+    hemTrim.position.y = 0.22;
+    body.add(hemTrim);
+
+    // 3) Slender sculpted royal-navy bodice
+    const bodicePts = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.215, 0.0),
+      new THREE.Vector2(0.25, 0.24),
+      new THREE.Vector2(0.195, 0.42),
+      new THREE.Vector2(0.0, 0.42),
+    ];
+    const bodiceGeo = this.trackGeo(new THREE.LatheGeometry(bodicePts, segs));
+    const bodice = this.addShadow(new THREE.Mesh(bodiceGeo, bodiceNavyMat));
+    bodice.position.y = 1.04;
+    body.add(bodice);
+
+    // Delicate V-trim sitting cleanly on the front bodice surface + crimson center jewel
+    const trimGeo = this.trackGeo(new THREE.BoxGeometry(0.032, 0.34, 0.022));
+    const trimL = new THREE.Mesh(trimGeo, gownGoldMat);
+    trimL.position.set(-0.068, 1.24, 0.236);
+    trimL.rotation.set(-0.08, 0, 0.28);
+    const trimR = trimL.clone();
+    trimR.position.x = 0.068;
+    trimR.rotation.set(-0.08, 0, -0.28);
+    const neckJewel = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.026, 0)), crimsonMat);
+    neckJewel.scale.set(0.85, 1.25, 0.55);
+    neckJewel.position.set(0, 1.32, 0.238);
+    body.add(trimL, trimR, neckJewel);
+
+    // 4) Sculpted scalloped collar framing neck & shoulders
+    const collarGeo = this.trackGeo(
+      new THREE.CylinderGeometry(0.29, 0.16, 0.19, segs, 1, true, Math.PI * 0.45, Math.PI * 1.1)
+    );
+    const collar = new THREE.Mesh(collarGeo, laceMat);
+    collar.position.set(0, 1.48, -0.02);
+    collar.rotation.y = Math.PI;
+    body.add(collar);
+
+    // 6) Slender graceful arms with puffed shoulders and flowing flared bell-cuffs
+    const makeAngelArm = (side: -1 | 1): THREE.Group => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.25, 1.38, 0);
+
+      const puffGeo = this.trackGeo(new THREE.SphereGeometry(0.105, 14, 12));
+      const puff = this.addShadow(new THREE.Mesh(puffGeo, bodiceNavyMat));
+      pivot.add(puff);
+
+      const slashGeo = this.trackGeo(new THREE.SphereGeometry(0.044, 8, 8));
+      const slashFront = new THREE.Mesh(slashGeo, crimsonMat);
+      slashFront.scale.set(0.75, 1.28, 0.6);
+      slashFront.position.set(side * 0.038, 0.015, 0.078);
+      const slashSide = new THREE.Mesh(slashGeo, crimsonMat);
+      slashSide.scale.set(0.6, 1.22, 0.72);
+      slashSide.position.set(side * 0.088, 0.015, 0.015);
+      const puffBand = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.056, 0.01, 6, 14)), gownGoldMat);
+      puffBand.rotation.x = Math.PI / 2;
+      puffBand.position.set(side * 0.025, -0.065, 0.028);
+      pivot.add(slashFront, slashSide, puffBand);
+
+      // Delicate tapering forearm with flared bell-cuff oriented directly downward
+      const sleevePts = [
+        new THREE.Vector2(0.09, -0.34),
+        new THREE.Vector2(0.058, -0.16),
+        new THREE.Vector2(0.042, 0.0),
+      ];
+      const cuffGeo = this.trackGeo(new THREE.LatheGeometry(sleevePts, 14));
+      const cuff = new THREE.Mesh(cuffGeo, laceMat);
+      cuff.position.set(side * 0.025, -0.06, 0.03);
+      cuff.rotation.z = side * 0.16;
+      pivot.add(cuff);
+
+      const handGeo = this.trackGeo(new THREE.SphereGeometry(0.046, 10, 8));
+      const hand = new THREE.Mesh(handGeo, skinMat);
+      hand.scale.set(0.9, 1.15, 0.78);
+      hand.position.set(side * 0.07, -0.41, 0.05);
+      pivot.add(hand);
+
+      return pivot;
+    };
+
+    const leftArm = makeAngelArm(-1);
+    const rightArm = makeAngelArm(1);
+    body.add(leftArm, rightArm);
+
+    // 7) Video-ready sculpted princess head, graceful swan neck, multi-layer eyes, Cupid's bow lips, raven waves & pleated bow
+    const head = new THREE.Group();
+    head.position.set(0, 1.48, 0);
+    body.add(head);
+
+    const neck = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.055, 0.072, 0.15, 16)),
+      skinMat
+    );
+    neck.position.set(0, 0.036, -0.004);
+    head.add(neck);
+
+    // High-resolution anatomically sculpted heart-shaped princess skull (recessed sockets, soft cheekbones, tapered chin, slender temples)
+    const headSegW = this.isMobile ? 28 : 48;
+    const headSegH = this.isMobile ? 22 : 36;
+    const headGeo = this.trackGeo(new THREE.SphereGeometry(0.215, headSegW, headSegH));
+    {
+      const pos = headGeo.attributes.position as THREE.BufferAttribute;
+      const smooth = (edge0: number, edge1: number, x: number) => {
+        const k = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return k * k * (3 - 2 * k);
+      };
+      for (let i = 0; i < pos.count; i++) {
+        let vx = pos.getX(i);
+        let vy = pos.getY(i);
+        let vz = pos.getZ(i);
+        const nx = vx / 0.215;
+        const ny = vy / 0.215;
+        const nz = vz / 0.215;
+
+        // Youthful, soft heart-oval princess proportions (sweeter, less elongated)
+        vx *= 0.935;
+        vy *= 1.055;
+        vz *= 0.955;
+
+        // Soft heart-shaped jawline taper into a delicate rounded maiden chin
+        if (ny < 0.0) {
+          const jawT = smooth(-0.06, -0.94, ny);
+          vx *= 1.0 - 0.185 * jawT;
+          const chinMask =
+            smooth(-0.56, -0.94, ny) *
+            smooth(0.18, 0.86, nz) *
+            (1.0 - smooth(0.0, 0.44, Math.abs(nx)));
+          vz += 0.011 * chinMask;
+          vy -= 0.008 * chinMask;
+          // Clean under-jaw tuck for graceful profile
+          const underJaw = smooth(-0.74, -1.0, ny) * smooth(0.05, 0.65, nz);
+          vz -= 0.009 * underJaw;
+        }
+
+        // Fuller, higher youthful apple cheeks for a warm, tender smile silhouette
+        const cheekL = Math.exp(-(((nx + 0.45) ** 2) / 0.085 + ((ny + 0.11) ** 2) / 0.075));
+        const cheekR = Math.exp(-(((nx - 0.45) ** 2) / 0.085 + ((ny + 0.11) ** 2) / 0.075));
+        const cheekMask = (cheekL + cheekR) * smooth(0.22, 0.72, nz);
+        vz += 0.016 * cheekMask;
+        vx += Math.sign(vx) * 0.005 * cheekMask;
+
+        // Soft orbital sockets so larger almond eyes & lids nestle naturally
+        const eyeL = Math.exp(-(((nx + 0.35) ** 2) / 0.05 + ((ny - 0.04) ** 2) / 0.05));
+        const eyeR = Math.exp(-(((nx - 0.35) ** 2) / 0.05 + ((ny - 0.04) ** 2) / 0.05));
+        const socketMask = (eyeL + eyeR) * smooth(0.45, 0.84, nz);
+        vz -= 0.019 * socketMask;
+
+        // Delicate nasal-bridge dip between eyes (avoids flat mask profile)
+        const bridgeDip =
+          Math.exp(-((nx ** 2) / 0.018 + ((ny - 0.07) ** 2) / 0.02)) * smooth(0.65, 0.95, nz);
+        vz -= 0.005 * bridgeDip;
+
+        // Soft upper-brow arch fullness & slightly tapered temples
+        const browMask =
+          Math.exp(-(((ny - 0.23) ** 2) / 0.022)) *
+          (1.0 - smooth(0.24, 0.72, Math.abs(nx))) *
+          smooth(0.42, 0.85, nz);
+        vz += 0.0075 * browMask;
+        const templeMask =
+          smooth(0.55, 0.92, Math.abs(nx)) *
+          smooth(0.08, 0.56, ny) *
+          smooth(0.05, 0.5, nz);
+        vx -= Math.sign(vx) * 0.0085 * templeMask;
+
+        // Soft lip-bed volume & subtle center philtrum dimple right above Cupid's bow
+        const muzzleMask =
+          Math.exp(-(((ny + 0.36) ** 2) / 0.055 + (nx ** 2) / 0.085)) * smooth(0.5, 0.9, nz);
+        vz += 0.014 * muzzleMask;
+        const philtrum =
+          Math.exp(-((nx ** 2) / 0.006 + ((ny + 0.25) ** 2) / 0.012)) * smooth(0.75, 0.96, nz);
+        vz -= 0.003 * philtrum;
+
+        pos.setXYZ(i, vx, vy, vz);
+      }
+      pos.needsUpdate = true;
+      headGeo.computeVertexNormals();
+    }
+    const porcelainSkinMat = this.mat(0xfce7d6, 0.58);
+    const blushTipMat = this.mat(0xf4c4b5, 0.62);
+    const skull = this.addShadow(new THREE.Mesh(headGeo, porcelainSkinMat));
+    skull.position.y = 0.24;
+    head.add(skull);
+
+    // Petite sculpted ears & luminous ivory pearl stud drops peeking gracefully beneath bob curls
+    const pearlMat = this.mat(0xfdf8ee, 0.18, { emissive: 0xfff5e4, emissiveIntensity: 0.08 });
+    const earGeo = this.trackGeo(new THREE.SphereGeometry(0.032, 12, 10));
+    const pearlGeo = this.trackGeo(new THREE.SphereGeometry(0.011, 10, 8));
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(earGeo, porcelainSkinMat);
+      ear.scale.set(0.48, 1.25, 0.78);
+      ear.position.set(side * 0.174, 0.222, -0.012);
+      ear.rotation.set(0.08, side * 0.22, side * -0.14);
+      const pearl = new THREE.Mesh(pearlGeo, pearlMat);
+      pearl.position.set(side * 0.179, 0.168, 0.006);
+      head.add(ear, pearl);
+    }
+
+    // Lush silk-sheen raven hair crown, rounded nape roll, widow's peak bangs & layered S-curved bob curls
+    const silkHairMat = this.mat(0x131117, 0.44);
+    const hairCrownGeo = this.trackGeo(new THREE.SphereGeometry(0.24, this.isMobile ? 18 : 28, this.isMobile ? 14 : 22));
+    const crown = this.addShadow(new THREE.Mesh(hairCrownGeo, silkHairMat));
+    crown.scale.set(1.02, 0.98, 1.03);
+    crown.position.set(0, 0.278, -0.056);
+    head.add(crown);
+
+    // Rounded full nape bob roll hugging behind the jawline cleanly above the flared lace collar
+    const napeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.185, 0.125, -0.04),
+      new THREE.Vector3(-0.11, 0.078, -0.175),
+      new THREE.Vector3(0.0, 0.068, -0.21),
+      new THREE.Vector3(0.11, 0.078, -0.175),
+      new THREE.Vector3(0.185, 0.125, -0.04),
+    ]);
+    const napeRoll = this.addShadow(
+      new THREE.Mesh(
+        this.createTaperedCurveTube(napeCurve, 22, 10, (u) => 0.062 + Math.sin(u * Math.PI) * 0.028, 0.92),
+        silkHairMat
+      )
+    );
+    head.add(napeRoll);
+
+    // Delicate center widow's peak tip right at forehead hairline
+    const peak = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.036, 0.048, 8)), silkHairMat);
+    peak.rotation.set(Math.PI - 0.18, 0, 0);
+    peak.scale.set(1.1, 1.0, 0.45);
+    peak.position.set(0, 0.388, 0.16);
+    head.add(peak);
+
+    // Feathered swept curtain bangs + layered glossy S-curved side bob waves framing cheeks cleanly
+    for (const side of [-1, 1]) {
+      const bangCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.006, 0.398, 0.158),
+        new THREE.Vector3(side * 0.072, 0.376, 0.168),
+        new THREE.Vector3(side * 0.135, 0.332, 0.138),
+        new THREE.Vector3(side * 0.172, 0.268, 0.072),
+      ]);
+      head.add(
+        new THREE.Mesh(
+          this.createTaperedCurveTube(bangCurve, 16, 8, (u) => 0.018 + Math.sin(u * Math.PI) * 0.022, 0.68),
+          silkHairMat
+        )
+      );
+
+      // Primary lush outer S-curved bob lock sweeping down past cheek and curling inward at jaw
+      const waveOuterCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.168, 0.315, 0.02),
+        new THREE.Vector3(side * 0.195, 0.225, 0.035),
+        new THREE.Vector3(side * 0.188, 0.145, 0.06),
+        new THREE.Vector3(side * 0.142, 0.095, 0.042),
+      ]);
+      head.add(
+        this.addShadow(
+          new THREE.Mesh(
+            this.createTaperedCurveTube(waveOuterCurve, 18, 10, (u) => 0.048 + Math.sin(u * Math.PI) * 0.024, 0.88),
+            silkHairMat
+          )
+        )
+      );
+
+      // Secondary back side curl for full layered animation-film volume
+      const waveBackCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.165, 0.295, -0.07),
+        new THREE.Vector3(side * 0.205, 0.20, -0.06),
+        new THREE.Vector3(side * 0.196, 0.112, -0.032),
+        new THREE.Vector3(side * 0.155, 0.085, -0.055),
+      ]);
+      head.add(
+        this.addShadow(
+          new THREE.Mesh(
+            this.createTaperedCurveTube(waveBackCurve, 16, 9, (u) => 0.052 + Math.sin(u * Math.PI) * 0.022, 0.92),
+            silkHairMat
+          )
+        )
+      );
+    }
+
+    // Iconic satin crimson ribbon headband & sculpted folded silk bow with pinched pleats
+    const satinCrimsonMat = this.mat(0xa81d2c, 0.44);
+    const band = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.218, 0.021, 10, 32, Math.PI * 1.14)),
+      satinCrimsonMat
+    );
+    band.position.set(0, 0.312, 0.014);
+    band.rotation.set(Math.PI * 0.34, 0, -Math.PI * 0.07);
+    head.add(band);
+
+    for (const side of [-1, 1]) {
+      const loopCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.502, 0.098),
+        new THREE.Vector3(side * 0.068, 0.534, 0.088),
+        new THREE.Vector3(side * 0.116, 0.505, 0.072),
+        new THREE.Vector3(side * 0.068, 0.478, 0.084),
+        new THREE.Vector3(0, 0.494, 0.096),
+      ]);
+      const loop = new THREE.Mesh(
+        this.createTaperedCurveTube(loopCurve, 22, 8, (u) => 0.016 + Math.sin(u * Math.PI) * 0.019, 0.65),
+        satinCrimsonMat
+      );
+      head.add(loop);
+
+      // Soft ribbon tail hint cascading diagonally over the headband
+      const pleatCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.016, 0.495, 0.104),
+        new THREE.Vector3(side * 0.062, 0.498, 0.095),
+      ]);
+      head.add(
+        new THREE.Mesh(
+          this.createTaperedCurveTube(pleatCurve, 8, 6, () => 0.009, 0.55),
+          crimsonMat
+        )
+      );
+    }
+    const bowKnot = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.028, 12, 10)),
+      satinCrimsonMat
+    );
+    bowKnot.scale.set(0.95, 1.15, 0.85);
+    bowKnot.position.set(0, 0.499, 0.102);
+    head.add(bowKnot);
+
+    // Petite sculpted princess nose: slender delicate bridge into soft upturned button tip & blended nostrils
+    const noseBridgeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.254, 0.197),
+      new THREE.Vector3(0, 0.232, 0.207),
+      new THREE.Vector3(0, 0.212, 0.222),
+      new THREE.Vector3(0, 0.202, 0.213),
+    ]);
+    const noseBridge = new THREE.Mesh(
+      this.createTaperedCurveTube(
+        noseBridgeCurve,
+        16,
+        10,
+        (u) => (u < 0.7 ? 0.0068 + u * 0.0065 : 0.0115 - (u - 0.7) * 0.014),
+        1.02
+      ),
+      porcelainSkinMat
+    );
+    head.add(noseBridge);
+
+    const noseTip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.0138, 14, 12)), blushTipMat);
+    noseTip.scale.set(1.16, 0.84, 0.94);
+    noseTip.position.set(0, 0.208, 0.224);
+    head.add(noseTip);
+
+    // Subtle soft highlight sheen on nose tip
+    const noseGlint = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.0038, 8, 6)),
+      this.mat(0xfff5ec, 0.25, { emissive: 0xfff5ec, emissiveIntensity: 0.18 })
+    );
+    noseGlint.scale.set(1.3, 0.85, 0.6);
+    noseGlint.position.set(0.002, 0.212, 0.236);
+    head.add(noseGlint);
+
+    const nostrilGeo = this.trackGeo(new THREE.SphereGeometry(0.0082, 10, 8));
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(nostrilGeo, porcelainSkinMat);
+      wing.scale.set(1.05, 0.65, 0.85);
+      wing.position.set(side * 0.012, 0.203, 0.212);
+      head.add(wing);
+    }
+
+    // Larger, warmer storybook princess eyes: sclera, espresso-amber iris, glossy cornea lens, crease, animated lids & gentle brows
+    const scleraMat = this.mat(0xfdfaf6, 0.18);
+    const irisMat = new THREE.MeshBasicMaterial({ map: this.getPrincessIrisTexture() });
+    this.materials.push(irisMat);
+    const corneaMat = this.isMobile
+      ? this.mat(0xffffff, 0.12, { transparent: true, opacity: 0.16 })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          roughness: 0.06,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0.2,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+        });
+    if (!this.isMobile) this.materials.push(corneaMat);
+    const lashMat = this.mat(0x130e10, 0.52);
+    const creaseMat = this.mat(0xc99680, 0.82);
+    const blushPlaneMat = new THREE.MeshBasicMaterial({
+      map: this.getSoftBlushTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.96,
+    });
+    this.materials.push(blushPlaneMat);
+
+    const scleraGeo = this.trackGeo(new THREE.SphereGeometry(0.0355, 20, 14));
+    const irisGeo = this.trackGeo(new THREE.CircleGeometry(0.0252, 24));
+    const corneaGeo = this.trackGeo(new THREE.SphereGeometry(0.027, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.36));
+    corneaGeo.rotateX(Math.PI / 2);
+    const lidGeo = this.trackGeo(new THREE.SphereGeometry(0.0385, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.44));
+    const blushGeo = this.trackGeo(new THREE.PlaneGeometry(0.105, 0.072));
+    const lids: THREE.Mesh[] = [];
+
+    for (const side of [-1, 1]) {
+      const eyeGroup = new THREE.Group();
+      // Slightly wider & lower classic youthful eye placement
+      eyeGroup.position.set(side * 0.068, 0.244, 0.181);
+      eyeGroup.rotation.y = side * 0.16;
+
+      // Almond porcelain eyeball nestled inside sculpted orbital socket
+      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
+      sclera.scale.set(1.12, 0.92, 0.62);
+      eyeGroup.add(sclera);
+
+      // Rich hand-painted espresso-amber iris disc + dual catchlights
+      const iris = new THREE.Mesh(irisGeo, irisMat);
+      iris.position.set(0, -0.001, 0.0225);
+      iris.scale.set(0.96, 1.04, 1.0);
+      eyeGroup.add(iris);
+
+      // Glossy transparent cornea dome for lively light reflections
+      const cornea = new THREE.Mesh(corneaGeo, corneaMat);
+      cornea.position.set(0, -0.001, 0.011);
+      eyeGroup.add(cornea);
+
+      // Soft porcelain upper eyelid shell (gently animated for lifelike blinking)
+      const lid = new THREE.Mesh(lidGeo, porcelainSkinMat);
+      lid.scale.set(1.14, 0.94, 0.68);
+      lid.rotation.x = 0.28;
+      eyeGroup.add(lid);
+      lids.push(lid);
+
+      // Soft upper eyelid crease arc above each eye
+      const creaseCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-side * 0.03, 0.026, 0.014),
+        new THREE.Vector3(0, 0.036, 0.021),
+        new THREE.Vector3(side * 0.031, 0.026, 0.014),
+      ]);
+      eyeGroup.add(
+        new THREE.Mesh(
+          this.createTaperedCurveTube(creaseCurve, 12, 5, (u) => 0.0011 + Math.sin(u * Math.PI) * 0.0014, 0.65),
+          creaseMat
+        )
+      );
+
+      // Delicate velvety arched upper eyelash line with soft outer flare
+      const lashCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-side * 0.036, 0.004, 0.016),
+        new THREE.Vector3(-side * 0.012, 0.024, 0.023),
+        new THREE.Vector3(side * 0.017, 0.022, 0.023),
+        new THREE.Vector3(side * 0.038, 0.008, 0.015),
+        new THREE.Vector3(side * 0.047, 0.017, 0.011),
+      ]);
+      eyeGroup.add(
+        new THREE.Mesh(
+          this.createTaperedCurveTube(lashCurve, 16, 6, (u) => 0.0021 + Math.sin(u * Math.PI) * 0.0034, 0.72),
+          lashMat
+        )
+      );
+
+      // Whisper-thin lower outer lash hint
+      const lowLashCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-side * 0.026, -0.019, 0.015),
+        new THREE.Vector3(side * 0.007, -0.023, 0.02),
+        new THREE.Vector3(side * 0.034, -0.013, 0.014),
+      ]);
+      eyeGroup.add(
+        new THREE.Mesh(
+          this.createTaperedCurveTube(lowLashCurve, 12, 5, (u) => 0.0009 + Math.sin(u * Math.PI) * 0.001, 0.7),
+          lashMat
+        )
+      );
+
+      head.add(eyeGroup);
+
+      // Softer, sweeter rounded princess eyebrow arch (gentle innocent expression)
+      const browCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.027, 0.302, 0.195),
+        new THREE.Vector3(side * 0.058, 0.315, 0.197),
+        new THREE.Vector3(side * 0.089, 0.312, 0.188),
+        new THREE.Vector3(side * 0.118, 0.296, 0.168),
+      ]);
+      head.add(
+        new THREE.Mesh(
+          this.createTaperedCurveTube(
+            browCurve,
+            14,
+            6,
+            (u) => 0.0044 * (1 - u * 0.62) * (0.65 + 0.35 * Math.sin(Math.min(1, u * 1.55) * Math.PI * 0.5)),
+            0.62
+          ),
+          silkHairMat
+        )
+      );
+
+      // Luminous airbrushed rosy apple-cheek blush
+      const blush = new THREE.Mesh(blushGeo, blushPlaneMat);
+      blush.position.set(side * 0.098, 0.199, 0.184);
+      blush.rotation.set(0.12, side * 0.42, 0);
+      head.add(blush);
+    }
+    this.swBlinkLidL = lids[0] ?? null;
+    this.swBlinkLidR = lids[1] ?? null;
+
+    // Sweeter petite rosebud Cupid's bow lips with soft satin clearcoat sheen & gentle upturned smile
+    const roseLipMat = this.isMobile
+      ? this.mat(0xc02c3d, 0.34)
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xc02c3d,
+          roughness: 0.28,
+          metalness: 0.0,
+          clearcoat: 0.38,
+          clearcoatRoughness: 0.26,
+        });
+    if (!this.isMobile) this.materials.push(roseLipMat);
+    const lipCreaseMat = this.mat(0x52121a, 0.62);
+
+    const upperLipCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.036, 0.155, 0.194),
+      new THREE.Vector3(-0.018, 0.161, 0.205),
+      new THREE.Vector3(-0.0085, 0.165, 0.208),
+      new THREE.Vector3(0, 0.159, 0.209),
+      new THREE.Vector3(0.0085, 0.165, 0.208),
+      new THREE.Vector3(0.018, 0.161, 0.205),
+      new THREE.Vector3(0.036, 0.155, 0.194),
+    ]);
+    head.add(
+      new THREE.Mesh(
+        this.createTaperedCurveTube(upperLipCurve, 22, 8, (u) => 0.002 + Math.sin(u * Math.PI) * 0.0072, 0.8),
+        roseLipMat
+      )
+    );
+
+    const lowerLipCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.034, 0.153, 0.193),
+      new THREE.Vector3(-0.016, 0.145, 0.206),
+      new THREE.Vector3(0, 0.142, 0.21),
+      new THREE.Vector3(0.016, 0.145, 0.206),
+      new THREE.Vector3(0.034, 0.153, 0.193),
+    ]);
+    head.add(
+      new THREE.Mesh(
+        this.createTaperedCurveTube(lowerLipCurve, 20, 8, (u) => 0.002 + Math.sin(u * Math.PI) * 0.0098, 0.88),
+        roseLipMat
+      )
+    );
+
+    // Velvet smile parting crease with soft upturned outer corners
+    const smileCreaseCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.037, 0.156, 0.194),
+      new THREE.Vector3(-0.016, 0.152, 0.21),
+      new THREE.Vector3(0, 0.152, 0.212),
+      new THREE.Vector3(0.016, 0.152, 0.21),
+      new THREE.Vector3(0.037, 0.156, 0.194),
+    ]);
+    head.add(
+      new THREE.Mesh(
+        this.createTaperedCurveTube(smileCreaseCurve, 16, 5, (u) => 0.001 + Math.sin(u * Math.PI) * 0.0017, 0.7),
+        lipCreaseMat
+      )
+    );
+
+    // Tiny satin specular lip highlight dot on lower lip center
+    const lipGlint = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.0052, 8, 6)),
+      this.mat(0xffd6dc, 0.18, { emissive: 0xffd6dc, emissiveIntensity: 0.3 })
+    );
+    lipGlint.scale.set(1.85, 0.65, 0.5);
+    lipGlint.position.set(0.003, 0.145, 0.218);
+    head.add(lipGlint);
+
+    this.group.add(root);
+    this.snowWhite = {
+      root,
+      body,
+      head,
+      leftArm,
+      rightArm,
+      homePos,
+      homeRotY: 0,
+    };
+  }
+
+  // ---- SEVEN INDIVIDUALLY SCULPTED, LEGLESS HOVERING DWARFS ----
+
+  private buildIndividualDwarfs(): void {
+    DWARF_ORDER.forEach((id, idx) => {
+      const rig = this.createDwarfById(id);
+      const home = DWARF_HOMES[id];
+      const homePos = new THREE.Vector3(home[0], home[1], home[2]);
+      rig.root.position.copy(homePos);
+      rig.homePos.copy(homePos);
+
+      const { cup: teaCup, liquid: teaLiquid } = this.createTeaCup();
+      teaCup.visible = false;
+      // Parent tea cup to this.group so it can sit steadily on the ground once finished
+      this.group.add(teaCup);
+
+      const hatHomePos = rig.hat ? rig.hat.position.clone() : new THREE.Vector3();
+      const hatHomeRot = rig.hat ? rig.hat.rotation.clone() : new THREE.Euler();
+      const leftHandLocal =
+        rig.leftArm.userData.handLocal instanceof THREE.Vector3
+          ? rig.leftArm.userData.handLocal.clone()
+          : new THREE.Vector3(-0.068, -0.23, 0.055);
+
+      const toolGroup =
+        rig.root.userData.toolGroup instanceof THREE.Group ? rig.root.userData.toolGroup : null;
+      const toolArm =
+        rig.root.userData.toolArm instanceof THREE.Group ? rig.root.userData.toolArm : null;
+      const toolHomePos = toolGroup ? toolGroup.position.clone() : new THREE.Vector3();
+      const toolHomeRot = toolGroup ? toolGroup.rotation.clone() : new THREE.Euler();
+      const rotTuple = DWARF_TOOL_GROUND_ROT[id] ?? [0, 0, 0];
+      const rotOrder = DWARF_TOOL_GROUND_ORDER[id] ?? 'XYZ';
+      const toolGroundRot = new THREE.Euler(rotTuple[0], rotTuple[1], rotTuple[2], rotOrder);
+      // Top of the dark wooden back outer rail (centered at z = -4.356, top y = 0.412)
+      const clampedX = THREE.MathUtils.clamp(homePos.x, -3.95, 3.95);
+      const toolGroundPos = new THREE.Vector3(clampedX, BOARD_EDGE_RAIL_TOP_Y, BOARD_EDGE_RAIL_Z);
+
+      this.group.add(rig.root);
+      this.dwarfs.push({
+        ...rig,
+        id,
+        index: idx,
+        idlePhase: idx * 0.93,
+        reactionTimer: 0,
+        reactionKind: 'none',
+        task: null,
+        taskQueue: [],
+        teaCup,
+        teaLiquid,
+        leftHandLocal,
+        hatHomePos,
+        hatHomeRot,
+        idleAct: 'signature',
+        idleActStart: 0,
+        idleActDuration: 0,
+        // Only 1–2 dwarfs start holding still (~1–1.7 min); the other 5 stay lively and active
+        idleNextActAt: [11, 19, 27, 68, 105, 5, 15][idx % 7],
+        stillUntil: [0, 0, 0, 68, 105, 0, 0][idx % 7],
+        lastIdleAct: 'signature',
+        coughSoundPlayed: false,
+        toolGroup,
+        toolArm,
+        toolHomePos,
+        toolHomeRot,
+        toolGroundPos,
+        toolGroundRot,
+        toolIsDown: false,
+        toolPickUpAt: 0,
+        teaPutToolAtStart: false,
+        teaPickToolAtEnd: false,
+        pipePutToolAtStart: false,
+        teaCupEdgePos: new THREE.Vector3(clampedX + 0.34, BOARD_EDGE_RAIL_TOP_Y + 0.058, BOARD_EDGE_RAIL_Z),
+        teaUseCottage: false,
+        peeUseOuthouse: false,
+      });
+    });
+  }
+
+  private buildDocPipe(): void {
+    const pipe = new THREE.Group();
+    const briarMat = this.mat(0x52311b, 0.72);
+    const stemMat = this.mat(0x1f1916, 0.5);
+    const brassMat = this.watchBrassMat;
+
+    // Curved mouthpiece stem sticking from Doc's mouth forward along +Z
+    const stem = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.011, 0.014, 0.17, 8)),
+      stemMat
+    );
+    stem.rotation.x = Math.PI * 0.5 + 0.18;
+    stem.position.set(0, -0.016, 0.082);
+
+    // Brass collar band where stem meets wooden bowl
+    const band = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.022, 8)),
+      brassMat
+    );
+    band.rotation.x = Math.PI * 0.5 + 0.18;
+    band.position.set(0, -0.026, 0.155);
+
+    // Carved briar pipe bowl
+    const bowl = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.036, 0.024, 0.082, 12)),
+      briarMat
+    );
+    bowl.position.set(0, 0.008, 0.185);
+
+    // Glowing tobacco ember disc inside bowl
+    this.pipeEmberMat = this.mat(0x3a2417, 0.9, { emissive: 0xff5a12, emissiveIntensity: 0 });
+    this.pipeEmberMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.008, 10)),
+      this.pipeEmberMat
+    );
+    this.pipeEmberMesh.position.set(0, 0.048, 0.185);
+
+    // Tiny glowing matchstick flame visible only while Doc lights the pipe
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xffcf56,
+      transparent: true,
+      opacity: 0.94,
+    });
+    this.materials.push(flameMat);
+    this.pipeFlameMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.ConeGeometry(0.024, 0.072, 8)),
+      flameMat
+    );
+    this.pipeFlameMesh.position.set(0, 0.095, 0.185);
+    this.pipeFlameMesh.visible = false;
+
+    pipe.add(stem, band, bowl, this.pipeEmberMesh, this.pipeFlameMesh);
+    pipe.visible = false;
+    this.pipeGroup = pipe;
+    this.group.add(pipe);
+  }
+
+  private hideDocPipe(): void {
+    if (this.pipeGroup) this.pipeGroup.visible = false;
+    if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+    if (this.pipeEmberMat) this.pipeEmberMat.emissiveIntensity = 0;
+    this.pipeSparkDone = false;
+  }
+
+  private placeDocPipeOnBoardEdge(restX: number): void {
+    if (!this.pipeGroup) return;
+    this.pipeGroup.visible = true;
+    this.pipeGroup.rotation.set(0, Math.PI * 0.5 - 0.18, 0);
+    this.pipeGroup.position.set(restX, BOARD_EDGE_RAIL_TOP_Y + 0.08, BOARD_EDGE_RAIL_Z);
+    this.pipeGroup.updateMatrixWorld(true);
+    _toolGroundBox.setFromObject(this.pipeGroup);
+    if (Number.isFinite(_toolGroundBox.min.y)) {
+      const cx = (_toolGroundBox.min.x + _toolGroundBox.max.x) * 0.5;
+      const cz = (_toolGroundBox.min.z + _toolGroundBox.max.z) * 0.5;
+      this.pipeGroup.position.x += restX - cx;
+      this.pipeGroup.position.z += BOARD_EDGE_RAIL_Z - cz;
+      this.pipeGroup.position.y += BOARD_EDGE_RAIL_TOP_Y - _toolGroundBox.min.y;
+      this.pipeEdgePos.copy(this.pipeGroup.position);
+    } else {
+      this.pipeGroup.position.set(restX, BOARD_EDGE_RAIL_TOP_Y + 0.036, BOARD_EDGE_RAIL_Z);
+      this.pipeEdgePos.copy(this.pipeGroup.position);
+    }
+  }
+
+  private buildReadingProps(): void {
+    // Low carved oak log reading stump (bottom flush on floor y = 0, top at y = 0.19)
+    const stool = new THREE.Group();
+    const barkMat = this.mat(0x523926, 0.94);
+    const ringTopMat = this.mat(0x9a7549, 0.88);
+    const log = this.addShadow(
+      new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.31, 0.34, 0.19, 14)), barkMat)
+    );
+    log.position.y = 0.095;
+    const cutTop = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.285, 0.285, 0.012, 14)),
+      ringTopMat
+    );
+    cutTop.position.y = 0.192;
+    stool.add(log, cutTop);
+    stool.visible = false;
+    this.readingStoolGroup = stool;
+    this.group.add(stool);
+
+    // Cached hand-drawn parchment page texture with serif lines, drop-cap & warm margin vignette
+    const pageCanvas = document.createElement('canvas');
+    pageCanvas.width = 128;
+    pageCanvas.height = 96;
+    const pCtx = pageCanvas.getContext('2d');
+    if (pCtx) {
+      const grad = pCtx.createLinearGradient(0, 0, 128, 0);
+      grad.addColorStop(0, '#e8dab8');
+      grad.addColorStop(0.18, '#f6edd5');
+      grad.addColorStop(0.84, '#f6edd5');
+      grad.addColorStop(1, '#e1d1aa');
+      pCtx.fillStyle = grad;
+      pCtx.fillRect(0, 0, 128, 96);
+      // Decorative crimson/gold border & illuminated drop cap
+      pCtx.strokeStyle = 'rgba(138, 92, 48, 0.45)';
+      pCtx.lineWidth = 2;
+      pCtx.strokeRect(8, 7, 112, 82);
+      pCtx.fillStyle = '#8b2f28';
+      pCtx.fillRect(15, 14, 18, 18);
+      pCtx.fillStyle = '#e5bf69';
+      pCtx.font = 'bold 14px Georgia, serif';
+      pCtx.fillText('O', 19, 28);
+      // Tiny printed storybook text lines
+      pCtx.fillStyle = '#4a3525';
+      for (let row = 0; row < 10; row++) {
+        const y = 18 + row * 7;
+        const xStart = row < 3 ? 38 : 16;
+        const lineW = row === 9 ? 62 : 94 - ((row * 7) % 14);
+        pCtx.fillRect(xStart, y, lineW, 2.2);
+      }
+    }
+    const pageTex = new THREE.CanvasTexture(pageCanvas);
+    pageTex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(pageTex);
+
+    const coverMat = this.mat(0x5c2420, 0.78);
+    const goldMat = this.mat(0xd4ad5a, 0.42);
+    const pageMat = this.isMobile
+      ? new THREE.MeshStandardMaterial({ map: pageTex, roughness: 0.9, metalness: 0.0, side: THREE.DoubleSide })
+      : new THREE.MeshPhysicalMaterial({ map: pageTex, roughness: 0.88, metalness: 0.0, side: THREE.DoubleSide });
+    this.materials.push(pageMat);
+    const pageEdgeMat = this.mat(0xe6d6b0, 0.92);
+
+    // Open leather-bound storybook hinged around a central spine
+    const book = new THREE.Group();
+    const spine = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.036, 0.022, 0.28)),
+      coverMat
+    );
+    const spineBand = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.04, 0.012, 0.026)),
+      goldMat
+    );
+    spineBand.position.set(0, 0.002, 0);
+
+    // Left board + page stack
+    const leftWing = new THREE.Group();
+    leftWing.rotation.z = -0.26;
+    const leftCover = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.21, 0.014, 0.28)),
+      coverMat
+    );
+    leftCover.position.set(-0.105, -0.004, 0);
+    const leftPages = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.19, 0.022, 0.255)),
+      pageEdgeMat
+    );
+    leftPages.position.set(-0.1, 0.013, 0);
+    const leftFace = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.188, 0.25)),
+      pageMat
+    );
+    leftFace.rotation.x = -Math.PI * 0.5;
+    leftFace.position.set(-0.1, 0.0255, 0);
+    leftWing.add(leftCover, leftPages, leftFace);
+
+    // Right board + page stack
+    const rightWing = new THREE.Group();
+    rightWing.rotation.z = 0.26;
+    const rightCover = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.21, 0.014, 0.28)),
+      coverMat
+    );
+    rightCover.position.set(0.105, -0.004, 0);
+    const rightPages = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.19, 0.022, 0.255)),
+      pageEdgeMat
+    );
+    rightPages.position.set(0.1, 0.013, 0);
+    const rightFace = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.188, 0.25)),
+      pageMat
+    );
+    rightFace.rotation.x = -Math.PI * 0.5;
+    rightFace.position.set(0.1, 0.0255, 0);
+    rightWing.add(rightCover, rightPages, rightFace);
+
+    // Animated parchment page leaf hinged cleanly on the center spine
+    const pagePivot = new THREE.Group();
+    pagePivot.position.set(0, 0.026, 0);
+    const turningLeaf = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.182, 0.246)),
+      pageMat
+    );
+    turningLeaf.rotation.x = -Math.PI * 0.5;
+    turningLeaf.position.set(0.092, 0.002, 0);
+    pagePivot.add(turningLeaf);
+
+    book.add(spine, spineBand, leftWing, rightWing, pagePivot);
+    book.visible = false;
+    this.readingBookGroup = book;
+    this.readingLeftWing = leftWing;
+    this.readingRightWing = rightWing;
+    this.readingPagePivot = pagePivot;
+    this.group.add(book);
+  }
+
+  private placeReadingBookOnBoardEdge(d: DwarfEntity): void {
+    if (this.readingStoolGroup) this.readingStoolGroup.visible = false;
+    const restX = THREE.MathUtils.clamp(d.homePos.x, -3.75, 3.75);
+    this.bookRestPos.set(restX, 0.412, -4.356);
+    if (this.readingBookGroup) {
+      this.readingBookGroup.visible = true;
+      this.readingBookGroup.scale.setScalar(1);
+      this.readingBookGroup.rotation.set(0, 0.16, 0);
+      if (this.readingLeftWing) this.readingLeftWing.rotation.z = -0.035;
+      if (this.readingRightWing) this.readingRightWing.rotation.z = 0.035;
+      if (this.readingPagePivot) this.readingPagePivot.rotation.z = 0.06;
+      this.readingBookGroup.position.set(this.bookRestPos.x, 0.52, this.bookRestPos.z);
+      this.readingBookGroup.updateMatrixWorld(true);
+      _toolGroundBox.setFromObject(this.readingBookGroup);
+      if (Number.isFinite(_toolGroundBox.min.y)) {
+        this.readingBookGroup.position.y += 0.412 - _toolGroundBox.min.y;
+        this.bookRestPos.y = this.readingBookGroup.position.y;
+      }
+    }
+    this.bookOnBoardEdge = true;
+    this.bookPickedFromEdge = false;
+    if (this.readerOccupiedBy === d.id) this.readerOccupiedBy = null;
+    if (d.toolGroup && !d.toolIsDown) d.toolGroup.visible = true;
+  }
+
+  private hideReadingBook(d?: DwarfEntity, keepOnEdge = false): void {
+    if (this.readingStoolGroup) this.readingStoolGroup.visible = false;
+    if (keepOnEdge && d) {
+      this.placeReadingBookOnBoardEdge(d);
+      return;
+    }
+    if (this.readingBookGroup) this.readingBookGroup.visible = false;
+    this.bookOnBoardEdge = false;
+    this.bookPickedFromEdge = false;
+    if (d) {
+      if (this.readerOccupiedBy === d.id) this.readerOccupiedBy = null;
+      if (d.toolGroup && !d.toolIsDown) d.toolGroup.visible = true;
+    } else if (this.readerOccupiedBy) {
+      const prev = this.dwarfs.find((dw) => dw.id === this.readerOccupiedBy);
+      if (prev && prev.toolGroup && !prev.toolIsDown) prev.toolGroup.visible = true;
+      this.readerOccupiedBy = null;
+    }
+  }
+
+  private createTeaCup(): { cup: THREE.Group; liquid: THREE.Mesh } {
+    const cup = new THREE.Group();
+    const body = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.072, 0.052, 0.115, 12)),
+      this.cupPorcelainMat
+    );
+    const rim = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.07, 0.0085, 6, 14)),
+      this.cupPorcelainMat
+    );
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.057;
+    const handle = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.036, 0.0095, 6, 10, Math.PI * 1.25)),
+      this.cupPorcelainMat
+    );
+    handle.position.set(0.068, 0.0, 0.0);
+    handle.rotation.z = -Math.PI * 0.62;
+    const liquid = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 12)),
+      this.teaLiquidMat
+    );
+    liquid.position.y = 0.044;
+    cup.add(body, rim, handle, liquid);
+    return { cup, liquid };
+  }
+
+  private createSimpleArm(
+    side: -1 | 1,
+    anchor: [number, number, number],
+    tunicMat: THREE.Material,
+    skinMat: THREE.Material,
+    sleeveRadius: number,
+    sleeveLen: number
+  ): THREE.Group {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * anchor[0], anchor[1], anchor[2]);
+
+    const sleeveGeo = this.trackGeo(
+      new THREE.CylinderGeometry(sleeveRadius, sleeveRadius * 0.88, sleeveLen, 10)
+    );
+    const sleeve = this.addShadow(new THREE.Mesh(sleeveGeo, tunicMat));
+    sleeve.position.set(side * 0.035, -sleeveLen * 0.4, 0.025);
+    sleeve.rotation.z = side * 0.22;
+    pivot.add(sleeve);
+
+    const handGeo = this.trackGeo(new THREE.SphereGeometry(sleeveRadius * 0.92, 10, 8));
+    const hand = new THREE.Mesh(handGeo, skinMat);
+    hand.position.set(side * 0.068, -sleeveLen * 0.86, 0.055);
+    pivot.add(hand);
+    pivot.userData.handLocal = hand.position.clone();
+    pivot.userData.handRadius = sleeveRadius * 0.92;
+
+    // Tiny wristwatch on every dwarf's left forearm for the watch-check idle act
+    if (side === -1) {
+      const watchGroup = new THREE.Group();
+      watchGroup.position.set(side * 0.056, -sleeveLen * 0.72, 0.044);
+      watchGroup.rotation.z = side * 0.22;
+
+      const strap = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(sleeveRadius * 0.94, sleeveRadius * 0.14, 6, 14)),
+        this.watchStrapMat
+      );
+      strap.rotation.x = Math.PI / 2;
+
+      const bezel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(sleeveRadius * 0.44, sleeveRadius * 0.44, 0.018, 10)),
+        this.watchBrassMat
+      );
+      bezel.rotation.x = Math.PI / 2;
+      bezel.position.set(0, 0, sleeveRadius * 0.92);
+
+      const face = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(sleeveRadius * 0.34, sleeveRadius * 0.34, 0.02, 10)),
+        this.watchFaceMat
+      );
+      face.rotation.x = Math.PI / 2;
+      face.position.set(0, 0, sleeveRadius * 0.94);
+
+      watchGroup.add(strap, bezel, face);
+      pivot.add(watchGroup);
+    }
+
+    return pivot;
+  }
+
+  private createDwarfById(id: DwarfId): ArticulatedRig {
+    const root = new THREE.Group();
+    const body = new THREE.Group();
+    root.add(body);
+
+    const head = new THREE.Group();
+    const hat = new THREE.Group();
+    const eyeMat = this.mat(0x171412, 0.48);
+    const beltMat = this.mat(0x261d17, 0.9);
+    const woodPropMat = this.mat(0x614833, 0.88);
+    const segs = this.isMobile ? 14 : 22;
+
+    if (id === 'doc') {
+      // DOC — Tall, upright, scholarly robe silhouette, twin-forked neat beard, domed beret, gold spectacles & lantern
+      const tunicMat = this.mat(0x732837, 0.85);
+      const hatMat = this.mat(0x8c3944, 0.84);
+      const skinMat = this.mat(0xedc9af, 0.82);
+      const beardMat = this.mat(0xebe5da, 0.9);
+      const specMat = this.mat(0xd7b160, 0.52);
+
+      // Tall slender hovering robe (no legs)
+      const robePts = [
+        new THREE.Vector2(0, 0),
+        new THREE.Vector2(0.18, 0.06),
+        new THREE.Vector2(0.28, 0.34),
+        new THREE.Vector2(0.26, 0.62),
+        new THREE.Vector2(0.2, 0.78),
+        new THREE.Vector2(0, 0.78),
+      ];
+      body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+      // Scholarly vest sash + gold pin buckle & high rim collar
+      const sash = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.275, 0.282, 0.075, segs)), beltMat);
+      sash.position.y = 0.44;
+      const docBuckle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.082, 0.068, 0.028)), specMat);
+      docBuckle.position.set(0, 0.44, 0.28);
+      const collar = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.178, 0.032, 8, 18)), beardMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 0.755;
+      body.add(sash, docBuckle, collar);
+
+      const leftArm = this.createSimpleArm(-1, [0.24, 0.7, 0], tunicMat, skinMat, 0.066, 0.3);
+      const rightArm = this.createSimpleArm(1, [0.24, 0.7, 0], tunicMat, skinMat, 0.066, 0.3);
+      // Warm glowing octagonal lantern with brass roof cap & base trim
+      const lamp = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.055, 0.062, 0.13, 6)),
+        this.mat(0xffdf7d, 0.45, { emissive: 0xffc64d, emissiveIntensity: 0.42 })
+      );
+      lamp.position.set(0.075, -0.355, 0.08);
+      const lampCap = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.072, 0.046, 6)), specMat);
+      lampCap.position.set(0.075, -0.275, 0.08);
+      const lampBase = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.068, 0.07, 0.018, 6)), specMat);
+      lampBase.position.set(0.075, -0.422, 0.08);
+      const docTool = new THREE.Group();
+      docTool.add(lamp, lampCap, lampBase);
+      rightArm.add(docTool);
+      root.userData.toolGroup = docTool;
+      root.userData.toolArm = rightArm;
+      body.add(leftArm, rightArm);
+
+      // Oval dignified head
+      head.position.set(0, 0.8, 0);
+      const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.215, 16, 14)), skinMat));
+      face.scale.set(0.92, 1.08, 0.96);
+      face.position.y = 0.17;
+      head.add(face);
+
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.058, 10, 8)), this.mat(0xd99f89, 0.82));
+      nose.scale.set(0.9, 1.0, 1.25);
+      nose.position.set(0, 0.16, 0.21);
+      head.add(nose);
+
+      // Double connected gold-rimmed spectacles + wise white eyebrows above rims
+      const rimGeo = this.trackGeo(new THREE.TorusGeometry(0.046, 0.009, 6, 16));
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.023, 8, 8)), eyeMat);
+        eye.position.set(s * 0.074, 0.23, 0.192);
+        const rim = new THREE.Mesh(rimGeo, specMat);
+        rim.position.set(s * 0.074, 0.23, 0.218);
+        const brow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.072, 0.02, 0.02)), beardMat);
+        brow.position.set(s * 0.076, 0.295, 0.198);
+        brow.rotation.z = s * -0.1;
+        head.add(eye, rim, brow);
+      }
+      const bridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.01, 0.01)), specMat);
+      bridge.position.set(0, 0.235, 0.224);
+      head.add(bridge);
+
+      // Sculpted forked twin-pointed beard draped cleanly in front of collar (zero collar clipping)
+      for (const s of [-1, 1]) {
+        const tuft = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.088, 0.25, 8)), beardMat));
+        tuft.rotation.set(Math.PI - 0.34, 0, s * -0.14);
+        tuft.scale.set(1.0, 1.0, 0.62);
+        tuft.position.set(s * 0.055, 0.038, 0.242);
+        head.add(tuft);
+        const stache = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.058, 8, 8)), beardMat);
+        stache.scale.set(1.2, 0.55, 0.6);
+        stache.position.set(s * 0.06, 0.115, 0.218);
+        head.add(stache);
+      }
+
+      // Silver-white side & back scholarly hair fringe tucked cleanly inside beret
+      const docHairBack = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.185, 12, 10)), beardMat);
+      docHairBack.scale.set(0.95, 0.72, 0.85);
+      docHairBack.position.set(0, 0.24, -0.05);
+      head.add(docHairBack);
+      for (const s of [-1, 1]) {
+        const tuft = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.082, 8, 8)), beardMat);
+        tuft.scale.set(0.75, 0.95, 1.0);
+        tuft.position.set(s * 0.155, 0.23, -0.035);
+        head.add(tuft);
+      }
+
+      // Rounded scholar velvet beret cap cleanly seated above the skull
+      hat.position.set(0, 0.35, -0.015);
+      hat.rotation.z = 0.11;
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.212, 0.036, 8, 18)), hatMat);
+      brim.rotation.x = Math.PI / 2;
+      const dome = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.246, 16, 12)), hatMat));
+      dome.scale.set(1.04, 0.6, 1.0);
+      dome.position.y = 0.09;
+      hat.add(brim, dome);
+      head.add(hat);
+      body.add(head);
+
+      return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+    }
+
+    if (id === 'grumpy') {
+      // GRUMPY — Broad, chunky, square-shouldered barrel robe, massive jagged beard, heavy V-brows, flat-creased cap & pickaxe
+      const tunicMat = this.mat(0x913226, 0.88);
+      const hatMat = this.mat(0x5a251f, 0.88);
+      const skinMat = this.mat(0xe7bca2, 0.85);
+      const beardMat = this.mat(0xd7d1c7, 0.94);
+
+      // Broad squat barrel hovering robe
+      const robePts = [
+        new THREE.Vector2(0, 0),
+        new THREE.Vector2(0.27, 0.05),
+        new THREE.Vector2(0.37, 0.28),
+        new THREE.Vector2(0.35, 0.56),
+        new THREE.Vector2(0.28, 0.66),
+        new THREE.Vector2(0, 0.66),
+      ];
+      body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+      // Heavy squared leather apron, wide belt & forged brass buckle
+      const belt = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.365, 0.372, 0.1, segs)), beltMat);
+      belt.position.y = 0.32;
+      const gBuckle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.115, 0.088, 0.032)), this.watchBrassMat);
+      gBuckle.position.set(0, 0.32, 0.372);
+      body.add(belt, gBuckle);
+
+      const leftArm = this.createSimpleArm(-1, [0.33, 0.58, 0], tunicMat, skinMat, 0.088, 0.29);
+      const rightArm = this.createSimpleArm(1, [0.33, 0.58, 0], tunicMat, skinMat, 0.088, 0.29);
+      // Signature carved pickaxe with forged steel tapered spikes on both ends
+      const steelMat = this.mat(0x61666e, 0.72);
+      const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8)), woodPropMat);
+      shaft.position.set(0.09, -0.1, 0.15);
+      shaft.rotation.x = 0.62;
+      const headBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.052, 0.055)), steelMat);
+      headBar.position.set(0.09, 0.125, 0.312);
+      headBar.rotation.x = 0.62;
+      const grumpyTool = new THREE.Group();
+      const spikeGeo = this.trackGeo(new THREE.ConeGeometry(0.032, 0.11, 6));
+      for (const s of [-1, 1]) {
+        const spike = new THREE.Mesh(spikeGeo, steelMat);
+        spike.position.set(0.09 + s * 0.165, 0.125, 0.312);
+        spike.rotation.set(0.62, 0, s * -Math.PI * 0.5);
+        grumpyTool.add(spike);
+      }
+      grumpyTool.add(shaft, headBar);
+      rightArm.add(grumpyTool);
+      root.userData.toolGroup = grumpyTool;
+      root.userData.toolArm = rightArm;
+      body.add(leftArm, rightArm);
+
+      // Broad stubborn head
+      head.position.set(0, 0.68, 0);
+      const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.235, 16, 12)), skinMat));
+      face.scale.set(1.06, 0.96, 1.0);
+      face.position.y = 0.16;
+      head.add(face);
+
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), this.mat(0xd38f7c, 0.84));
+      nose.scale.set(1.12, 0.9, 1.15);
+      nose.position.set(0, 0.15, 0.23);
+      head.add(nose);
+
+      // Fierce thick V-angled brows sitting clearly outside face surface
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.026, 8, 8)), eyeMat);
+        eye.position.set(s * 0.082, 0.215, 0.218);
+        const brow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.036, 0.04)), beardMat);
+        brow.position.set(s * 0.082, 0.262, 0.228);
+        brow.rotation.z = s * -0.36;
+        head.add(eye, brow);
+      }
+
+      // Massive multi-lobe bushy beard tilted cleanly forward clear of barrel chest & shoulders
+      const mainBeard = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.25, 0.36, 10)), beardMat));
+      mainBeard.rotation.x = Math.PI - 0.5;
+      mainBeard.scale.set(1.06, 0.96, 0.52);
+      mainBeard.position.set(0, 0.04, 0.3);
+      head.add(mainBeard);
+      for (const s of [-1, 1]) {
+        const sideTuft = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.105, 0.21, 7)), beardMat);
+        sideTuft.rotation.set(Math.PI - 0.42, 0, s * 0.32);
+        sideTuft.scale.set(0.95, 0.95, 0.55);
+        sideTuft.position.set(s * 0.165, 0.065, 0.235);
+        head.add(sideTuft);
+      }
+
+      // Rugged short-cropped iron-grey hair hidden cleanly under miner cap until lifted
+      const grumpyHairMat = this.mat(0x6a6660, 0.94);
+      const grumpyHair = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.205, 14, 10)), grumpyHairMat);
+      grumpyHair.scale.set(1.06, 0.72, 0.96);
+      grumpyHair.position.set(0, 0.268, -0.025);
+      head.add(grumpyHair);
+
+      // Squat miner cap raised and widened so the skull never clips the brim or cone
+      hat.position.set(0, 0.325, -0.015);
+      hat.rotation.z = -0.08;
+      hat.rotation.x = 0.03;
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.255, 0.052, 8, 20)), hatMat);
+      brim.rotation.x = Math.PI / 2;
+      const cone = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.252, 0.35, 14)), hatMat));
+      cone.position.y = 0.175;
+      hat.add(brim, cone);
+      head.add(hat);
+      body.add(head);
+
+      return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+    }
+
+    if (id === 'happy') {
+      // HAPPY — Round plump pear-shaped silhouette, rosy smiling cheeks, cloud-puff scalloped beard & curled mustache, jaunty pom cap
+      const tunicMat = this.mat(0xb2822c, 0.84);
+      const hatMat = this.mat(0x825e21, 0.84);
+      const skinMat = this.mat(0xf2ccb0, 0.82);
+      const beardMat = this.mat(0xf2ede4, 0.9);
+      const cheekMat = this.mat(0xe3847f, 0.86);
+
+      // Jolly spherical pot-bellied hovering robe
+      const robePts = [
+        new THREE.Vector2(0, 0),
+        new THREE.Vector2(0.22, 0.06),
+        new THREE.Vector2(0.39, 0.32),
+        new THREE.Vector2(0.36, 0.52),
+        new THREE.Vector2(0.22, 0.68),
+        new THREE.Vector2(0, 0.68),
+      ];
+      body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+      const belt = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.382, 0.382, 0.075, segs)), beltMat);
+      belt.position.y = 0.33;
+      const hBuckle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.105, 0.08, 0.03)), this.watchBrassMat);
+      hBuckle.position.set(0, 0.33, 0.386);
+      const btnGeo = this.trackGeo(new THREE.SphereGeometry(0.026, 8, 8));
+      const hBtn1 = new THREE.Mesh(btnGeo, beardMat);
+      hBtn1.position.set(0, 0.45, 0.352);
+      const hBtn2 = new THREE.Mesh(btnGeo, beardMat);
+      hBtn2.position.set(0, 0.55, 0.318);
+      body.add(belt, hBuckle, hBtn1, hBtn2);
+
+      const leftArm = this.createSimpleArm(-1, [0.32, 0.6, 0], tunicMat, skinMat, 0.078, 0.27);
+      const rightArm = this.createSimpleArm(1, [0.32, 0.6, 0], tunicMat, skinMat, 0.078, 0.27);
+      body.add(leftArm, rightArm);
+
+      head.position.set(0, 0.7, 0);
+      const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.23, 18, 14)), skinMat));
+      face.scale.set(1.04, 1.0, 1.0);
+      face.position.y = 0.17;
+      head.add(face);
+
+      // Bright plump button nose & joyful rosy cheeks
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.072, 10, 8)), this.mat(0xe09184, 0.8));
+      nose.position.set(0, 0.165, 0.225);
+      head.add(nose);
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.025, 8, 8)), eyeMat);
+        eye.position.set(s * 0.078, 0.225, 0.215);
+        const cheek = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.055, 8, 8)), cheekMat);
+        cheek.position.set(s * 0.135, 0.16, 0.18);
+        cheek.scale.set(1.0, 0.8, 0.55);
+        head.add(eye, cheek);
+      }
+
+      // Cloud-puff rounded triple-lobe beard proudly forward of the pot-belly & vest buttons
+      const centerPuff = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.145, 10, 8)), beardMat);
+      centerPuff.position.set(0, 0.032, 0.238);
+      centerPuff.scale.set(1.18, 0.86, 0.64);
+      head.add(centerPuff);
+      for (const s of [-1, 1]) {
+        const sidePuff = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.105, 10, 8)), beardMat);
+        sidePuff.position.set(s * 0.132, 0.062, 0.205);
+        sidePuff.scale.set(1.0, 0.9, 0.72);
+        const stache = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.06, 8, 8)), beardMat);
+        stache.position.set(s * 0.075, 0.122, 0.228);
+        stache.rotation.z = s * 0.35;
+        stache.scale.set(1.25, 0.55, 0.6);
+        head.add(sidePuff, stache);
+      }
+
+      // Cheery fluffy snowy-white hair cap hidden cleanly under jaunty cap until lifted
+      const happyHair = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.2, 14, 10)), beardMat);
+      happyHair.scale.set(1.04, 0.74, 0.96);
+      happyHair.position.set(0, 0.275, -0.025);
+      head.add(happyHair);
+
+      // Short jaunty peaked cap widened & raised cleanly above skull with centered pom-pom
+      hat.position.set(0, 0.335, -0.015);
+      hat.rotation.z = 0.09;
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.244, 0.048, 8, 20)), hatMat);
+      brim.rotation.x = Math.PI / 2;
+      const cone = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.236, 0.36, 14)), hatMat));
+      cone.position.y = 0.18;
+      const pom = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.078, 10, 8)), beardMat);
+      pom.position.set(0, 0.365, 0);
+      hat.add(brim, cone, pom);
+      head.add(hat);
+      body.add(head);
+
+      return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+    }
+
+    if (id === 'bashful') {
+      // BASHFUL — Slender shy teardrop silhouette, swept-side soft beard, curved modest hood cap, rosy cheeks & tiny wildflower!
+      const tunicMat = this.mat(0x567048, 0.86);
+      const hatMat = this.mat(0x3e5434, 0.86);
+      const skinMat = this.mat(0xf2d1b8, 0.84);
+      const beardMat = this.mat(0xe7e0d6, 0.92);
+
+      // Slender hovering teardrop robe (smallest dwarf)
+      const robePts = [
+        new THREE.Vector2(0, 0),
+        new THREE.Vector2(0.14, 0.04),
+        new THREE.Vector2(0.26, 0.28),
+        new THREE.Vector2(0.23, 0.52),
+        new THREE.Vector2(0.16, 0.64),
+        new THREE.Vector2(0, 0.64),
+      ];
+      body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+      const belt = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.245, 0.252, 0.065, segs)), beltMat);
+      belt.position.y = 0.3;
+      const bBuckle = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.032, 0.008, 6, 12)), this.watchBrassMat);
+      bBuckle.position.set(0, 0.3, 0.255);
+      body.add(belt, bBuckle);
+
+      const leftArm = this.createSimpleArm(-1, [0.22, 0.56, 0], tunicMat, skinMat, 0.06, 0.25);
+      const rightArm = this.createSimpleArm(1, [0.22, 0.56, 0], tunicMat, skinMat, 0.06, 0.25);
+      // Tiny carved daisy wildflower (5 cream petals + golden heart) held cleanly in left hand
+      const stem = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.22, 6)), this.mat(0x4f783b, 0.85));
+      stem.position.set(-0.072, -0.19, 0.095);
+      stem.rotation.x = 0.45;
+      const center = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.034, 8, 8)), this.mat(0xf3d46b, 0.72));
+      center.position.set(-0.072, -0.09, 0.143);
+      const petalWhiteMat = this.mat(0xfbf7ee, 0.82);
+      const petalGeo = this.trackGeo(new THREE.SphereGeometry(0.024, 6, 6));
+      const bashfulTool = new THREE.Group();
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * Math.PI * 2;
+        const pMesh = new THREE.Mesh(petalGeo, petalWhiteMat);
+        pMesh.position.set(
+          -0.072 + Math.cos(ang) * 0.04,
+          -0.09 + Math.sin(ang) * 0.04,
+          0.143
+        );
+        pMesh.scale.set(1.0, 1.0, 0.45);
+        bashfulTool.add(pMesh);
+      }
+      bashfulTool.add(stem, center);
+      leftArm.add(bashfulTool);
+      root.userData.toolGroup = bashfulTool;
+      root.userData.toolArm = leftArm;
+      body.add(leftArm, rightArm);
+
+      head.position.set(0, 0.66, 0);
+      const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.2, 16, 12)), skinMat));
+      face.scale.set(0.95, 1.0, 0.96);
+      face.position.y = 0.15;
+      head.add(face);
+
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.056, 10, 8)), this.mat(0xe09f8e, 0.84));
+      nose.position.set(0, 0.145, 0.195);
+      head.add(nose);
+
+      const blushMat = this.mat(0xe6888a, 0.86);
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.023, 8, 8)), eyeMat);
+        eye.position.set(s * 0.068, 0.195, 0.181);
+        const brow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.015, 0.018)), beardMat);
+        brow.position.set(s * 0.068, 0.246, 0.182);
+        brow.rotation.z = s * 0.22;
+        const blush = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.048, 8, 8)), blushMat);
+        blush.position.set(s * 0.11, 0.14, 0.16);
+        blush.scale.set(1.1, 0.72, 0.42);
+        head.add(eye, brow, blush);
+      }
+
+      // Billowing soft beard swept modestly to one side, tilted forward cleanly clear of chest
+      const beard = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.18, 0.28, 10)), beardMat));
+      beard.rotation.set(Math.PI - 0.34, 0, -0.22);
+      beard.scale.set(0.98, 0.96, 0.56);
+      beard.position.set(-0.04, 0.025, 0.215);
+      head.add(beard);
+
+      // Soft warm chestnut-auburn hair tucked neatly beneath Bashful's drooping cap
+      const bashfulHairMat = this.mat(0x7c4e30, 0.92);
+      const bashfulHair = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.178, 12, 10)), bashfulHairMat);
+      bashfulHair.scale.set(0.95, 0.72, 0.94);
+      bashfulHair.position.set(0, 0.24, -0.02);
+      head.add(bashfulHair);
+
+      // Soft curved drooping hood cap with closed crown dome & rounded tail tip
+      hat.position.set(0, 0.288, -0.01);
+      hat.rotation.set(0.08, 0, -0.09);
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.212, 0.044, 8, 18)), hatMat);
+      brim.rotation.x = Math.PI / 2;
+      const capDome = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.2, 14, 10)), hatMat));
+      capDome.scale.set(1.0, 0.72, 1.0);
+      capDome.position.y = 0.02;
+      const capCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.04, 0),
+        new THREE.Vector3(-0.05, 0.22, -0.03),
+        new THREE.Vector3(-0.18, 0.34, -0.08),
+        new THREE.Vector3(-0.28, 0.28, -0.1),
+      ]);
+      const capTube = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(capCurve, 14, 0.122, 10, false)), hatMat));
+      const capTip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.12, 10, 8)), hatMat);
+      capTip.position.set(-0.28, 0.28, -0.1);
+      hat.add(brim, capDome, capTube, capTip);
+      head.add(hat);
+      body.add(head);
+
+      return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+    }
+
+    if (id === 'sleepy') {
+      // SLEEPY — Slouched melting bell robe, cozy shawl, drooping half-closed eyelids, long trailing nightcap + fluffy pillow!
+      const tunicMat = this.mat(0x3a6370, 0.88);
+      const hatMat = this.mat(0x2a4b55, 0.88);
+      const skinMat = this.mat(0xe7c3aa, 0.86);
+      const beardMat = this.mat(0xddd7cc, 0.94);
+
+      // Relaxed wide melting bell hovering robe
+      const robePts = [
+        new THREE.Vector2(0, 0),
+        new THREE.Vector2(0.26, 0.05),
+        new THREE.Vector2(0.35, 0.22),
+        new THREE.Vector2(0.29, 0.48),
+        new THREE.Vector2(0.21, 0.65),
+        new THREE.Vector2(0, 0.65),
+      ];
+      body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+      // Cozy draped shawl slimmed slightly around neck so the long beard cascades cleanly over it
+      const shawl = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.205, 0.046, 8, 16)), this.mat(0x4c7c8c, 0.9));
+      shawl.rotation.x = Math.PI / 2;
+      shawl.position.y = 0.625;
+      const robeHem = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.295, 0.018, 8, segs)), this.mat(0x4c7c8c, 0.9));
+      robeHem.rotation.x = Math.PI / 2;
+      robeHem.position.y = 0.095;
+      body.add(shawl, robeHem);
+
+      const leftArm = this.createSimpleArm(-1, [0.27, 0.56, 0], tunicMat, skinMat, 0.072, 0.27);
+      const rightArm = this.createSimpleArm(1, [0.27, 0.56, 0], tunicMat, skinMat, 0.072, 0.27);
+      // Tiny fluffy bedtime pillow with blue piping seam tucked cleanly under left arm
+      const pillow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.16, 0.12)), this.mat(0xf2ede3, 0.95));
+      pillow.position.set(-0.175, -0.18, 0.09);
+      pillow.rotation.z = 0.22;
+      const pillowPatch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.06, 0.008)), this.mat(0x4c7c8c, 0.9));
+      pillowPatch.position.set(-0.175, -0.18, 0.152);
+      pillowPatch.rotation.z = 0.22;
+      const sleepyTool = new THREE.Group();
+      sleepyTool.add(pillow, pillowPatch);
+      leftArm.add(sleepyTool);
+      root.userData.toolGroup = sleepyTool;
+      root.userData.toolArm = leftArm;
+      body.add(leftArm, rightArm);
+
+      head.position.set(0, 0.67, 0);
+      const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.215, 16, 12)), skinMat));
+      face.scale.set(0.98, 1.0, 0.96);
+      face.position.y = 0.15;
+      head.add(face);
+
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.064, 10, 8)), this.mat(0xd59784, 0.84));
+      nose.position.set(0, 0.14, 0.205);
+      head.add(nose);
+
+      // Half-closed sleepy eyelids with crisp lash lines outside lid curvature
+      for (const s of [-1, 1]) {
+        const lid = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.036, 8, 8)), skinMat);
+        lid.position.set(s * 0.072, 0.202, 0.19);
+        lid.scale.set(1.1, 0.55, 0.6);
+        const line = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.056, 0.012, 0.012)), eyeMat);
+        line.position.set(s * 0.072, 0.19, 0.213);
+        head.add(lid, line);
+      }
+
+      // Extra-long drooping ribbon beard draped cleanly in front of shawl & robe (zero shawl clipping)
+      const beard = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.185, 0.42, 10)), beardMat));
+      beard.rotation.x = Math.PI - 0.42;
+      beard.scale.set(0.98, 0.96, 0.52);
+      beard.position.set(0, -0.015, 0.3);
+      head.add(beard);
+
+      // Tousled ash-brown bedhead hair tucked cleanly inside Sleepy's nightcap
+      const sleepyHairMat = this.mat(0x8e8072, 0.94);
+      const sleepyHair = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.19, 12, 10)), sleepyHairMat);
+      sleepyHair.scale.set(0.97, 0.72, 0.94);
+      sleepyHair.position.set(0, 0.252, -0.025);
+      head.add(sleepyHair);
+
+      // Long trailing curling nightcap with enclosed dome crown & snug pom-pom
+      hat.position.set(0, 0.308, -0.015);
+      hat.rotation.z = 0.11;
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.228, 0.048, 8, 18)), hatMat);
+      brim.rotation.x = Math.PI / 2;
+      const capDome = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.212, 14, 10)), hatMat));
+      capDome.scale.set(1.0, 0.72, 1.0);
+      capDome.position.y = 0.02;
+      const tailCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.03, 0),
+        new THREE.Vector3(0.1, 0.18, -0.02),
+        new THREE.Vector3(0.28, 0.22, -0.06),
+        new THREE.Vector3(0.4, 0.06, -0.08),
+      ]);
+      const tail = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(tailCurve, 16, 0.1, 10, false)), hatMat));
+      const pom = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.095, 10, 8)), beardMat);
+      pom.position.set(0.405, 0.048, -0.08);
+      hat.add(brim, capDome, tail, pom);
+      head.add(hat);
+      body.add(head);
+
+      return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+    }
+
+    if (id === 'sneezy') {
+      // SNEEZY — Lean flared triangle cloak-robe, neck scarf, bright sniffly red nose, ruffled swept-back beard, handkerchief & twig broom
+      const tunicMat = this.mat(0x6b4770, 0.86);
+      const hatMat = this.mat(0x4e3353, 0.86);
+      const skinMat = this.mat(0xefcab1, 0.84);
+      const beardMat = this.mat(0xeae4db, 0.92);
+
+      // Crisp flared triangular cloak hovering robe
+      const robePts = [
+        new THREE.Vector2(0, 0),
+        new THREE.Vector2(0.19, 0.05),
+        new THREE.Vector2(0.32, 0.18),
+        new THREE.Vector2(0.25, 0.48),
+        new THREE.Vector2(0.19, 0.69),
+        new THREE.Vector2(0, 0.69),
+      ];
+      body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+      // Cozy wrapped scarf around neck + twin hanging front tails
+      const scarfMat = this.mat(0xc9626b, 0.88);
+      const scarf = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.192, 0.04, 8, 16)), scarfMat);
+      scarf.rotation.x = Math.PI / 2;
+      scarf.position.y = 0.665;
+      const tailL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.18, 0.025)), scarfMat);
+      tailL.position.set(0.125, 0.555, 0.205);
+      tailL.rotation.z = -0.14;
+      const tailR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.14, 0.025)), scarfMat);
+      tailR.position.set(0.165, 0.585, 0.188);
+      tailR.rotation.z = -0.26;
+      body.add(scarf, tailL, tailR);
+
+      const leftArm = this.createSimpleArm(-1, [0.24, 0.6, 0], tunicMat, skinMat, 0.064, 0.27);
+      // Tiny white handkerchief clutched cleanly in left hand
+      const hanky = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.12, 0.12, 0.025)), this.mat(0xf5f2eb, 0.92));
+      hanky.position.set(-0.075, -0.245, 0.085);
+      hanky.rotation.set(0.3, 0.2, 0.4);
+      leftArm.add(hanky);
+
+      const rightArm = this.createSimpleArm(1, [0.24, 0.6, 0], tunicMat, skinMat, 0.064, 0.27);
+      // Old-fashioned broad stitched hay/straw broom aligned cleanly on handle pivot
+      const broomPivot = new THREE.Group();
+      broomPivot.position.set(0.115, -0.15, 0.08);
+      broomPivot.rotation.z = -0.16;
+
+      const handle = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.021, 0.026, 0.74, 8)),
+        woodPropMat
+      );
+      handle.position.set(0, 0.02, 0);
+
+      // Cached procedural vertical hay/straw bristle texture for authentic stalk detail
+      const hayCanvas = document.createElement('canvas');
+      hayCanvas.width = 64;
+      hayCanvas.height = 64;
+      const hCtx = hayCanvas.getContext('2d');
+      if (hCtx) {
+        hCtx.fillStyle = '#c8a354';
+        hCtx.fillRect(0, 0, 64, 64);
+        for (let i = 0; i < 64; i += 2) {
+          const shade = i % 6 === 0 ? '#a67f34' : i % 4 === 0 ? '#dfbe70' : '#bc9445';
+          hCtx.fillStyle = shade;
+          hCtx.fillRect(i, 0, 1.5, 64);
+        }
+        // Subtle darker wear near the sweeping bottom edge
+        const wearGrad = hCtx.createLinearGradient(0, 38, 0, 64);
+        wearGrad.addColorStop(0, 'rgba(72, 48, 22, 0)');
+        wearGrad.addColorStop(1, 'rgba(72, 48, 22, 0.34)');
+        hCtx.fillStyle = wearGrad;
+        hCtx.fillRect(0, 38, 64, 26);
+      }
+      const hayTex = new THREE.CanvasTexture(hayCanvas);
+      hayTex.colorSpace = THREE.SRGBColorSpace;
+      this.textures.push(hayTex);
+      const hayMainMat = this.isMobile
+        ? new THREE.MeshStandardMaterial({ map: hayTex, roughness: 0.96, metalness: 0.0 })
+        : new THREE.MeshPhysicalMaterial({ map: hayTex, roughness: 0.94, metalness: 0.0, sheen: 0.2, sheenColor: new THREE.Color(0xe6cf93) });
+      this.materials.push(hayMainMat);
+      const haySideMat = this.mat(0xb89042, 0.96);
+      const hempMat = this.mat(0x6c4827, 0.95);
+
+      // Double twine shoulder wraps binding the gathered hay onto the handle tip
+      const neckWrapTop = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.056, 0.015, 7, 14)),
+        hempMat
+      );
+      neckWrapTop.position.set(0, -0.255, 0);
+      neckWrapTop.rotation.x = Math.PI * 0.5;
+      neckWrapTop.scale.set(1.25, 0.72, 1.0);
+
+      const neckWrapBot = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.068, 0.014, 7, 14)),
+        hempMat
+      );
+      neckWrapBot.position.set(0, -0.285, 0);
+      neckWrapBot.rotation.x = Math.PI * 0.5;
+      neckWrapBot.scale.set(1.32, 0.68, 1.0);
+
+      // Broad flattened main golden hay fan (~0.49m wide x ~0.14m thick)
+      const bristles = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.052, 0.165, 0.28, 14)),
+        hayMainMat
+      );
+      bristles.position.set(0, -0.40, 0);
+      bristles.scale.set(1.48, 1.0, 0.44);
+
+      // Flared outer left & right straw sheaves for an authentic hand-bundled antique fan silhouette
+      const tuftGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.072, 0.26, 8));
+      const tuftL = new THREE.Mesh(tuftGeo, haySideMat);
+      tuftL.position.set(-0.145, -0.395, 0);
+      tuftL.rotation.z = -0.26;
+      tuftL.scale.set(1.12, 1.0, 0.48);
+
+      const tuftR = new THREE.Mesh(tuftGeo, haySideMat);
+      tuftR.position.set(0.145, -0.395, 0);
+      tuftR.rotation.z = 0.26;
+      tuftR.scale.set(1.12, 1.0, 0.48);
+
+      // Two horizontal stitched cord rows holding the wide hay fan flat like a classic farm broom
+      const stitchRowUpper = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.295, 0.016, 0.082)),
+        hempMat
+      );
+      stitchRowUpper.position.set(0, -0.345, 0);
+
+      const stitchRowLower = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.395, 0.016, 0.098)),
+        hempMat
+      );
+      stitchRowLower.position.set(0, -0.425, 0);
+
+      const broomVisual = new THREE.Group();
+      broomVisual.add(
+        handle,
+        neckWrapTop,
+        neckWrapBot,
+        bristles,
+        tuftL,
+        tuftR,
+        stitchRowUpper,
+        stitchRowLower
+      );
+
+      // Detailed heirloom wooden-and-forged-iron garden rake (swapped in during flower/veggie modes)
+      const rakeVisual = new THREE.Group();
+      rakeVisual.visible = false;
+
+      // Turned ash-wood shaft with ergonomic swell, tapered collar neck & rounded pommel knob
+      const ashCanvas = document.createElement('canvas');
+      ashCanvas.width = 64;
+      ashCanvas.height = 128;
+      const aCtx = ashCanvas.getContext('2d');
+      if (aCtx) {
+        aCtx.fillStyle = '#9b7448';
+        aCtx.fillRect(0, 0, 64, 128);
+        for (let x = 0; x < 64; x += 2) {
+          const wave = Math.sin(x * 0.45) * 14;
+          aCtx.fillStyle = x % 4 === 0 ? '#7d5932' : '#b28959';
+          aCtx.globalAlpha = 0.34;
+          aCtx.fillRect(x, 0, 1.5, 128);
+          aCtx.fillStyle = '#5f4022';
+          aCtx.globalAlpha = 0.14;
+          aCtx.fillRect((x + wave + 64) % 64, 0, 1, 128);
+        }
+        aCtx.globalAlpha = 1.0;
+        // Darker hand-worn patina mid-shaft
+        const gripGrad = aCtx.createLinearGradient(0, 32, 0, 96);
+        gripGrad.addColorStop(0, 'rgba(42,26,12,0)');
+        gripGrad.addColorStop(0.5, 'rgba(42,26,12,0.18)');
+        gripGrad.addColorStop(1, 'rgba(42,26,12,0)');
+        aCtx.fillStyle = gripGrad;
+        aCtx.fillRect(0, 32, 64, 64);
+      }
+      const ashTex = new THREE.CanvasTexture(ashCanvas);
+      ashTex.colorSpace = THREE.SRGBColorSpace;
+      ashTex.wrapS = THREE.RepeatWrapping;
+      ashTex.wrapT = THREE.RepeatWrapping;
+      this.textures.push(ashTex);
+      const ashWoodMat = new THREE.MeshStandardMaterial({
+        map: ashTex,
+        roughness: 0.72,
+        metalness: 0.02,
+      });
+      this.materials.push(ashWoodMat);
+
+      const forgedIronMat = this.isMobile
+        ? new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: 0.52, metalness: 0.78 })
+        : new THREE.MeshPhysicalMaterial({
+            color: 0x3b3e42,
+            roughness: 0.44,
+            metalness: 0.84,
+            clearcoat: 0.15,
+            clearcoatRoughness: 0.55,
+          });
+      this.materials.push(forgedIronMat);
+      const wornSteelTipMat = new THREE.MeshStandardMaterial({
+        color: 0x8c9298,
+        roughness: 0.34,
+        metalness: 0.88,
+      });
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: 0xc99c46,
+        roughness: 0.36,
+        metalness: 0.85,
+      });
+      const leatherMat = new THREE.MeshStandardMaterial({
+        color: 0x4f301b,
+        roughness: 0.86,
+        metalness: 0.04,
+      });
+      this.materials.push(wornSteelTipMat, brassMat, leatherMat);
+
+      const shaftPts = [
+        new THREE.Vector2(0.0, -0.34),
+        new THREE.Vector2(0.024, -0.34),
+        new THREE.Vector2(0.026, -0.22),
+        new THREE.Vector2(0.024, 0.05),
+        new THREE.Vector2(0.028, 0.24),
+        new THREE.Vector2(0.025, 0.36),
+        new THREE.Vector2(0.032, 0.41),
+        new THREE.Vector2(0.027, 0.445),
+        new THREE.Vector2(0.0, 0.455),
+      ];
+      const rakeShaft = new THREE.Mesh(
+        this.trackGeo(new THREE.LatheGeometry(shaftPts, 10)),
+        ashWoodMat
+      );
+      rakeVisual.add(rakeShaft);
+
+      // Upper brass grip ferrule + leather hanging loop at the pommel
+      const gripBand = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.0285, 0.0285, 0.032, 10)),
+        brassMat
+      );
+      gripBand.position.set(0, 0.34, 0);
+      const loopCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.018, 0.425, 0),
+        new THREE.Vector3(-0.046, 0.47, 0.012),
+        new THREE.Vector3(0, 0.515, 0.018),
+        new THREE.Vector3(0.046, 0.47, 0.012),
+        new THREE.Vector3(0.018, 0.425, 0),
+      ]);
+      const hangLoop = new THREE.Mesh(
+        this.trackGeo(new THREE.TubeGeometry(loopCurve, 12, 0.0045, 6, false)),
+        leatherMat
+      );
+      rakeVisual.add(gripBand, hangLoop);
+
+      // Stepped forged-iron socket ferrule + mounting collar + 4 brass/copper rivet studs
+      const ferruleUpper = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.032, 0.035, 0.11, 10)),
+        forgedIronMat
+      );
+      ferruleUpper.position.set(0, -0.34, 0);
+      const ferruleLip = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.036, 0.0085, 7, 14)),
+        forgedIronMat
+      );
+      ferruleLip.rotation.x = Math.PI / 2;
+      ferruleLip.position.set(0, -0.285, 0);
+      const collarRing = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.038, 0.009, 7, 14)),
+        forgedIronMat
+      );
+      collarRing.rotation.x = Math.PI / 2;
+      collarRing.position.set(0, -0.388, 0);
+      rakeVisual.add(ferruleUpper, ferruleLip, collarRing);
+
+      const rivetGeo = this.trackGeo(new THREE.SphereGeometry(0.0072, 6, 5));
+      for (const ry of [-0.31, -0.365]) {
+        for (const side of [-1, 1]) {
+          const rivet = new THREE.Mesh(rivetGeo, brassMat);
+          rivet.position.set(side * 0.033, ry, 0);
+          rakeVisual.add(rivet);
+        }
+      }
+
+      // Twin forged-iron curved Y-brace swan-neck struts spanning collar -> crossbar shoulders
+      for (const side of [-1, 1]) {
+        const braceCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.025, -0.32, 0),
+          new THREE.Vector3(side * 0.088, -0.348, 0.012),
+          new THREE.Vector3(side * 0.165, -0.402, 0.022),
+          new THREE.Vector3(side * 0.205, -0.432, 0.028),
+        ]);
+        const brace = new THREE.Mesh(
+          this.trackGeo(new THREE.TubeGeometry(braceCurve, 10, 0.0095, 7, false)),
+          forgedIronMat
+        );
+        rakeVisual.add(brace);
+
+        // Small triangular gusset pin connecting brace to crossbar
+        const pin = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.022, 6)),
+          brassMat
+        );
+        pin.rotation.x = Math.PI / 2;
+        pin.position.set(side * 0.205, -0.434, 0.036);
+        rakeVisual.add(pin);
+      }
+
+      // Curved central swan-neck tang connecting socket to forged crossbar boss
+      const neckCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.39, 0),
+        new THREE.Vector3(0, -0.415, 0.015),
+        new THREE.Vector3(0, -0.438, 0.032),
+      ]);
+      const neckTang = new THREE.Mesh(
+        this.trackGeo(new THREE.TubeGeometry(neckCurve, 6, 0.014, 8, false)),
+        forgedIronMat
+      );
+      rakeVisual.add(neckTang);
+
+      // Heavy beveled forged-iron crossbar head (0.56m wide) + wooden stiffening spine + end caps
+      const headWidth = 0.56;
+      const headY = -0.438;
+      const headZ = 0.034;
+      const crossBar = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(headWidth, 0.034, 0.028)),
+        forgedIronMat
+      );
+      crossBar.position.set(0, headY, headZ);
+
+      const spineTrim = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(headWidth - 0.06, 0.014, 0.034)),
+        ashWoodMat
+      );
+      spineTrim.position.set(0, headY + 0.012, headZ);
+
+      const centerBoss = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.062, 0.044, 0.038)),
+        forgedIronMat
+      );
+      centerBoss.position.set(0, headY, headZ);
+      rakeVisual.add(crossBar, spineTrim, centerBoss);
+
+      const capGeo = this.trackGeo(new THREE.CylinderGeometry(0.019, 0.019, 0.034, 8));
+      for (const side of [-1, 1]) {
+        const cap = new THREE.Mesh(capGeo, forgedIronMat);
+        cap.rotation.z = Math.PI / 2;
+        cap.position.set(side * (headWidth * 0.5), headY, headZ);
+        const capBolt = new THREE.Mesh(rivetGeo, brassMat);
+        capBolt.position.set(side * (headWidth * 0.5 + 0.014), headY, headZ);
+        rakeVisual.add(cap, capBolt);
+      }
+
+      // 11 individually curved tapering forged-iron tines with worn steel ground tips!
+      const tineCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, -0.042, 0.016),
+        new THREE.Vector3(0, -0.088, 0.01),
+        new THREE.Vector3(0, -0.118, -0.014),
+      ]);
+      const tineGeo = this.trackGeo(new THREE.TubeGeometry(tineCurve, 8, 0.0085, 6, false));
+      const tineShoulderGeo = this.trackGeo(new THREE.BoxGeometry(0.02, 0.022, 0.024));
+      const tineTipGeo = this.trackGeo(new THREE.ConeGeometry(0.0088, 0.026, 6));
+      const tineCount = 11;
+      for (let ti = 0; ti < tineCount; ti++) {
+        const tx = ((ti / (tineCount - 1)) - 0.5) * (headWidth - 0.056);
+        const tine = new THREE.Mesh(tineGeo, forgedIronMat);
+        tine.position.set(tx, headY - 0.006, headZ + 0.004);
+        const shoulder = new THREE.Mesh(tineShoulderGeo, forgedIronMat);
+        shoulder.position.set(tx, headY - 0.012, headZ + 0.008);
+        const tip = new THREE.Mesh(tineTipGeo, wornSteelTipMat);
+        tip.position.set(tx, headY - 0.128, headZ - 0.018);
+        tip.rotation.x = Math.PI + 0.52;
+        rakeVisual.add(tine, shoulder, tip);
+      }
+
+      const rakeHeadTip = new THREE.Object3D();
+      rakeHeadTip.position.set(0, headY - 0.12, headZ);
+      rakeVisual.add(rakeHeadTip);
+
+      broomPivot.add(broomVisual, rakeVisual);
+
+      const sneezyBroom = new THREE.Group();
+      sneezyBroom.add(broomPivot);
+      rightArm.add(sneezyBroom);
+      this.sneezyBroomGroup = sneezyBroom;
+      this.sneezyBroomVisual = broomVisual;
+      this.sneezyRakeVisual = rakeVisual;
+      this.sneezyBroomBristles = bristles;
+      this.sneezyRakeHeadTip = rakeHeadTip;
+      root.userData.toolGroup = sneezyBroom;
+      root.userData.toolArm = rightArm;
+      body.add(leftArm, rightArm);
+
+      head.position.set(0, 0.72, 0);
+      const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.21, 16, 12)), skinMat));
+      face.scale.set(0.95, 1.04, 0.96);
+      face.position.y = 0.16;
+      head.add(face);
+
+      // Iconic prominent upturned red sniffly nose!
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.082, 12, 10)), this.mat(0xc95652, 0.72));
+      nose.position.set(0, 0.16, 0.218);
+      nose.scale.set(0.95, 1.0, 1.25);
+      head.add(nose);
+
+      const sniffCheekMat = this.mat(0xe08e8a, 0.86);
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.024, 8, 8)), eyeMat);
+        eye.position.set(s * 0.072, 0.22, 0.188);
+        const cheek = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.044, 8, 8)), sniffCheekMat);
+        cheek.position.set(s * 0.115, 0.155, 0.172);
+        cheek.scale.set(1.0, 0.68, 0.42);
+        head.add(eye, cheek);
+      }
+
+      // Ruffled beard flared cleanly forward in front of neck scarf (zero scarf clipping)
+      const beard = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.205, 0.26, 9)), beardMat));
+      beard.rotation.set(Math.PI - 0.38, 0, 0);
+      beard.scale.set(1.06, 0.98, 0.54);
+      beard.position.set(0, 0.052, 0.248);
+      head.add(beard);
+
+      // Warm ginger-copper tousled hair hidden cleanly under Sneezy's pointed cap
+      const sneezyHairMat = this.mat(0xaa5528, 0.9);
+      const sneezyHair = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.188, 12, 10)), sneezyHairMat);
+      sneezyHair.scale.set(0.95, 0.74, 0.94);
+      sneezyHair.position.set(0, 0.266, -0.022);
+      head.add(sneezyHair);
+
+      // Jaunty angled pointed cap raised cleanly above skull so brim never clips back/side
+      hat.position.set(0, 0.325, -0.015);
+      hat.rotation.set(-0.12, 0, -0.1);
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.222, 0.046, 8, 18)), hatMat);
+      brim.rotation.x = Math.PI / 2;
+      const cone = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.216, 0.48, 12)), hatMat));
+      cone.position.y = 0.23;
+      hat.add(brim, cone);
+      head.add(hat);
+      body.add(head);
+
+      return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+    }
+
+    // DOPEY — Oversized baggy bell tunic, beardless youthful face, HUGE flared ears, giant floppy S-curved cap & glowing gem!
+    const tunicMat = this.mat(0x476f4a, 0.86);
+    const hatMat = this.mat(0x735280, 0.85);
+    const skinMat = this.mat(0xf2cfb4, 0.82);
+
+    // Playful oversized billowing tunic robe
+    const robePts = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.24, 0.05),
+      new THREE.Vector2(0.35, 0.2),
+      new THREE.Vector2(0.2, 0.44),
+      new THREE.Vector2(0.21, 0.66),
+      new THREE.Vector2(0, 0.66),
+    ];
+    body.add(this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(robePts, segs)), tunicMat)));
+
+    const belt = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.215, 0.218, 0.075, segs)), beltMat);
+    belt.position.y = 0.43;
+    const dBuckle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.09, 0.072, 0.028)), this.watchBrassMat);
+    dBuckle.position.set(0, 0.43, 0.222);
+    const dBtnGeo = this.trackGeo(new THREE.SphereGeometry(0.025, 8, 8));
+    const dBtn1 = new THREE.Mesh(dBtnGeo, woodPropMat);
+    dBtn1.position.set(0, 0.52, 0.21);
+    const dBtn2 = new THREE.Mesh(dBtnGeo, woodPropMat);
+    dBtn2.position.set(0, 0.6, 0.208);
+    body.add(belt, dBuckle, dBtn1, dBtn2);
+
+    // Slightly oversized flapping sleeves
+    const leftArm = this.createSimpleArm(-1, [0.23, 0.6, 0], tunicMat, skinMat, 0.082, 0.3);
+    const rightArm = this.createSimpleArm(1, [0.23, 0.6, 0], tunicMat, skinMat, 0.082, 0.3);
+    // Glowing little crystal gem cradled cleanly in right hand
+    const gem = new THREE.Mesh(
+      this.trackGeo(new THREE.OctahedronGeometry(0.068, 0)),
+      this.mat(0x7ee8fa, 0.3, { emissive: 0x4bc5e8, emissiveIntensity: 0.45 })
+    );
+    gem.position.set(0.078, -0.29, 0.095);
+    const dopeyTool = new THREE.Group();
+    dopeyTool.add(gem);
+    rightArm.add(dopeyTool);
+    root.userData.toolGroup = dopeyTool;
+    root.userData.toolArm = rightArm;
+    body.add(leftArm, rightArm);
+
+    head.position.set(0, 0.68, 0);
+    const face = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.215, 16, 14)), skinMat));
+    face.scale.set(0.92, 1.05, 0.94);
+    face.position.y = 0.16;
+    head.add(face);
+
+    const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.056, 10, 8)), this.mat(0xe09f8d, 0.82));
+    nose.position.set(0, 0.16, 0.205);
+    head.add(nose);
+
+    // Beardless joyful tiny grin clearing chin surface cleanly
+    const grin = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.044, 0.01, 6, 12, Math.PI)),
+      this.mat(0xb84c4c, 0.78)
+    );
+    grin.position.set(0, 0.095, 0.198);
+    grin.rotation.z = Math.PI;
+    head.add(grin);
+
+    // HUGE adorable comical flared ears with soft inner hollows below the hat brim!
+    const earInnerMat = this.mat(0xdc9d90, 0.88);
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.028, 8, 8)), eyeMat);
+      eye.position.set(s * 0.072, 0.215, 0.19);
+      const earOuter = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.115, 12, 10)), skinMat));
+      earOuter.position.set(s * 0.255, 0.14, -0.01);
+      earOuter.scale.set(0.56, 0.96, 0.42);
+      earOuter.rotation.z = s * -0.22;
+      const earInner = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.068, 8, 8)), earInnerMat);
+      earInner.position.set(s * 0.258, 0.135, 0.028);
+      earInner.scale.set(0.45, 0.78, 0.25);
+      earInner.rotation.z = s * -0.22;
+      head.add(eye, earOuter, earInner);
+    }
+
+    // Extra-tall goofy S-curved floppy wizard-gnome cap with closed crown dome & cap tip
+    hat.position.set(0, 0.325, -0.015);
+    hat.rotation.z = 0.08;
+    const brim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.215, 0.046, 8, 18)), hatMat);
+    brim.rotation.x = Math.PI / 2;
+    const capDome = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.2, 14, 10)), hatMat));
+    capDome.scale.set(1.0, 0.72, 1.0);
+    capDome.position.y = 0.02;
+    const capCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.03, 0),
+      new THREE.Vector3(0.04, 0.28, -0.04),
+      new THREE.Vector3(-0.08, 0.48, -0.14),
+      new THREE.Vector3(0.08, 0.56, -0.28),
+    ]);
+    const capTube = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(capCurve, 18, 0.118, 10, false)), hatMat));
+    const tip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.112, 10, 8)), hatMat);
+    tip.position.set(0.08, 0.56, -0.28);
+    hat.add(brim, capDome, capTube, tip);
+    head.add(hat);
+    body.add(head);
+
+    return { root, body, head, leftArm, rightArm, hat, homePos: new THREE.Vector3(), homeRotY: 0 };
+  }
+
+  private buildSparkPool(): void {
+    const count = 24;
+    for (let i = 0; i < 4; i++) {
+      const posArr = new Float32Array(count * 3);
+      const velArr = new Float32Array(count * 3);
+      const geo = this.trackGeo(new THREE.BufferGeometry());
+      geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+      const points = new THREE.Points(geo, this.sparkMat);
+      points.visible = false;
+      this.group.add(points);
+      this.sparks.push({
+        points,
+        geo,
+        posArr,
+        velArr,
+        age: 0,
+        life: 0.75,
+        active: false,
+      });
+    }
+  }
+
+  private spawnSpark(origin: THREE.Vector3, count = 24): void {
+    const burst = this.sparks.find((s) => !s.active) ?? this.sparks[0];
+    burst.active = true;
+    burst.age = 0;
+    burst.life = 0.7;
+    burst.points.visible = true;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 0.65 + Math.random() * 1.4;
+      const b = i * 3;
+      burst.posArr[b] = origin.x;
+      burst.posArr[b + 1] = origin.y + 0.15;
+      burst.posArr[b + 2] = origin.z;
+      burst.velArr[b] = Math.cos(ang) * spd;
+      burst.velArr[b + 1] = 1.2 + Math.random() * 1.9;
+      burst.velArr[b + 2] = Math.sin(ang) * spd;
+    }
+    (burst.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private buildDanceSparkPool(): void {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size * 0.5;
+      const g = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx * 0.92);
+      g.addColorStop(0.0, 'rgba(255, 250, 224, 1.0)');
+      g.addColorStop(0.28, 'rgba(255, 224, 128, 0.86)');
+      g.addColorStop(0.65, 'rgba(255, 198, 86, 0.22)');
+      g.addColorStop(1.0, 'rgba(255, 198, 86, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+      // Tiny crisp 4-point star flare
+      ctx.fillStyle = 'rgba(255, 252, 236, 0.85)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cx, cx * 0.72, cx * 0.09, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx, cx, cx * 0.09, cx * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(tex);
+
+    const mat = new THREE.PointsMaterial({
+      size: this.isMobile ? 0.068 : 0.088,
+      sizeAttenuation: true,
+      map: tex,
+      color: 0xffe696,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.materials.push(mat);
+
+    for (let i = 0; i < DANCE_SPARK_COUNT; i++) {
+      this.danceSparkPosArr[i * 3 + 1] = -999;
+      this.danceSparks.push({ age: 0, life: 0.9, vx: 0, vy: 0, vz: 0, active: false });
+    }
+
+    const geo = this.trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(this.danceSparkPosArr, 3));
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.renderOrder = 14;
+    this.danceSparkGeo = geo;
+    this.danceSparkPoints = pts;
+    this.group.add(pts);
+  }
+
+  private spawnDanceSparkAround(origin: THREE.Vector3, radius = 0.62): void {
+    const idx = this.danceSparks.findIndex((s) => !s.active);
+    if (idx === -1) return;
+    const s = this.danceSparks[idx];
+    const ang = Math.random() * Math.PI * 2;
+    const r = radius * (0.55 + Math.random() * 0.65);
+    s.active = true;
+    s.age = 0;
+    s.life = 0.65 + Math.random() * 0.55;
+    s.vx = -Math.sin(ang) * 0.28 + (Math.random() - 0.5) * 0.16;
+    s.vy = 0.42 + Math.random() * 0.48;
+    s.vz = Math.cos(ang) * 0.28 + (Math.random() - 0.5) * 0.16;
+    const b = idx * 3;
+    this.danceSparkPosArr[b] = origin.x + Math.cos(ang) * r;
+    this.danceSparkPosArr[b + 1] = origin.y + 0.18 + Math.random() * 0.95;
+    this.danceSparkPosArr[b + 2] = origin.z + Math.sin(ang) * r;
+  }
+
+  private updateDanceSparks(dt: number): void {
+    if (!this.danceSparkGeo || !this.danceSparkPoints) return;
+
+    let anyDancer = false;
+    this.danceSparkCooldown -= dt;
+    const shouldEmit = this.danceSparkCooldown <= 0;
+
+    if (this.snowWhiteDancing && this.snowWhite) {
+      anyDancer = true;
+      if (shouldEmit) {
+        this.spawnDanceSparkAround(this.snowWhite.root.position, 0.72);
+        this.spawnDanceSparkAround(this.snowWhite.root.position, 0.58);
+      }
+    }
+
+    const social = this.socialScene;
+    if (social && social.kind === 'circle-dance' && social.dwarfB) {
+      anyDancer = true;
+      if (shouldEmit) {
+        this.spawnDanceSparkAround(social.dwarfA.root.position, 0.5);
+        this.spawnDanceSparkAround(social.dwarfB.root.position, 0.5);
+      }
+    } else if (social && social.kind === 'sw-dance' && this.snowWhite) {
+      anyDancer = true;
+      if (shouldEmit) {
+        this.spawnDanceSparkAround(this.snowWhite.root.position, 0.68);
+        this.spawnDanceSparkAround(social.dwarfA.root.position, 0.48);
+      }
+    }
+
+    if (shouldEmit && anyDancer) {
+      this.danceSparkCooldown = 0.085;
+    }
+
+    let changed = false;
+    for (let i = 0; i < DANCE_SPARK_COUNT; i++) {
+      const s = this.danceSparks[i];
+      if (!s.active) continue;
+      changed = true;
+      s.age += dt;
+      const b = i * 3;
+      if (s.age >= s.life) {
+        s.active = false;
+        this.danceSparkPosArr[b + 1] = -999;
+        continue;
+      }
+      const drag = 1 - Math.min(0.9, dt * 1.4);
+      s.vx *= drag;
+      s.vz *= drag;
+      this.danceSparkPosArr[b] += s.vx * dt;
+      this.danceSparkPosArr[b + 1] += s.vy * dt;
+      this.danceSparkPosArr[b + 2] += s.vz * dt;
+    }
+    if (changed || shouldEmit) {
+      (this.danceSparkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
+  private buildPipeSparkPool(): void {
+    const mat = new THREE.PointsMaterial({
+      size: this.isMobile ? 0.042 : 0.056,
+      sizeAttenuation: true,
+      color: 0xff9438,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.materials.push(mat);
+    this.pipeSparkMat = mat;
+
+    for (let i = 0; i < 12; i++) {
+      this.pipeSparkPosArr[i * 3 + 1] = -999;
+    }
+    const geo = this.trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pipeSparkPosArr, 3));
+    const pts = new THREE.Points(geo, mat);
+    pts.visible = false;
+    pts.frustumCulled = false;
+    pts.renderOrder = 15;
+    this.pipeSparkGeo = geo;
+    this.pipeSparkPoints = pts;
+    this.group.add(pts);
+  }
+
+  private spawnPipeFireSparks(origin: THREE.Vector3): void {
+    if (!this.pipeSparkPoints || !this.pipeSparkGeo || !this.pipeSparkMat) return;
+    this.pipeSparkAge = 0;
+    this.pipeSparkLife = 0.48;
+    this.pipeSparkPoints.visible = true;
+    this.pipeSparkMat.opacity = 1;
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const spd = 0.14 + Math.random() * 0.24;
+      const b = i * 3;
+      this.pipeSparkPosArr[b] = origin.x + (Math.random() - 0.5) * 0.018;
+      this.pipeSparkPosArr[b + 1] = origin.y + 0.01;
+      this.pipeSparkPosArr[b + 2] = origin.z + (Math.random() - 0.5) * 0.018;
+      this.pipeSparkVelArr[b] = Math.cos(ang) * spd;
+      this.pipeSparkVelArr[b + 1] = 0.34 + Math.random() * 0.46;
+      this.pipeSparkVelArr[b + 2] = Math.sin(ang) * spd;
+    }
+    (this.pipeSparkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private updatePipeFireSparks(dt: number): void {
+    if (!this.pipeSparkPoints || !this.pipeSparkGeo || !this.pipeSparkMat) return;
+    if (this.pipeSparkAge >= this.pipeSparkLife) return;
+    this.pipeSparkAge += dt;
+    if (this.pipeSparkAge >= this.pipeSparkLife) {
+      this.pipeSparkPoints.visible = false;
+      this.pipeSparkMat.opacity = 0;
+      return;
+    }
+    const u = this.pipeSparkAge / this.pipeSparkLife;
+    this.pipeSparkMat.opacity = Math.max(0, (1 - u) * (1 - u * 0.4));
+    for (let i = 0; i < 12; i++) {
+      const b = i * 3;
+      this.pipeSparkVelArr[b + 1] -= 1.45 * dt;
+      this.pipeSparkPosArr[b] += this.pipeSparkVelArr[b] * dt;
+      this.pipeSparkPosArr[b + 1] += this.pipeSparkVelArr[b + 1] * dt;
+      this.pipeSparkPosArr[b + 2] += this.pipeSparkVelArr[b + 2] * dt;
+    }
+    (this.pipeSparkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private buildDustMotePool(): void {
+    const size = 32;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size * 0.5;
+      const g = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx * 0.9);
+      g.addColorStop(0.0, 'rgba(232, 212, 174, 0.92)');
+      g.addColorStop(0.55, 'rgba(214, 194, 156, 0.48)');
+      g.addColorStop(1.0, 'rgba(214, 194, 156, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(tex);
+
+    const mat = new THREE.PointsMaterial({
+      size: this.isMobile ? 0.068 : 0.086,
+      sizeAttenuation: true,
+      map: tex,
+      color: 0xead8b5,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    this.materials.push(mat);
+
+    for (let i = 0; i < DUST_MOTE_COUNT; i++) {
+      this.dustMotePosArr[i * 3 + 1] = -999;
+      this.dustMotes.push({ age: 0, life: 1.0, vx: 0, vy: 0, vz: 0, active: false });
+    }
+    const geo = this.trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(this.dustMotePosArr, 3));
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.renderOrder = 13;
+    this.dustMoteGeo = geo;
+    this.dustMotePoints = pts;
+    this.group.add(pts);
+  }
+
+  private spawnDustMotes(origin: THREE.Vector3, count = 2, burst = false): void {
+    let spawned = 0;
+    for (let i = 0; i < DUST_MOTE_COUNT && spawned < count; i++) {
+      const m = this.dustMotes[i];
+      if (m.active) continue;
+      m.active = true;
+      m.age = 0;
+      m.life = burst ? 1.0 + Math.random() * 0.75 : 0.95 + Math.random() * 0.6;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = burst ? 0.45 + Math.random() * 0.8 : 0.16 + Math.random() * 0.28;
+      m.vx = Math.cos(ang) * spd;
+      m.vy = burst ? 0.25 + Math.random() * 0.9 : 0.22 + Math.random() * 0.34;
+      m.vz = Math.sin(ang) * spd;
+      const spread = burst ? 0.22 : 0.18;
+      const b = i * 3;
+      this.dustMotePosArr[b] = origin.x + (Math.random() - 0.5) * spread;
+      this.dustMotePosArr[b + 1] = origin.y + (Math.random() - 0.2) * (burst ? 0.16 : 0.05);
+      this.dustMotePosArr[b + 2] = origin.z + (Math.random() - 0.5) * spread;
+      spawned++;
+    }
+  }
+
+  private updateDustMotes(dt: number): void {
+    if (!this.dustMoteGeo || !this.dustMotePoints) return;
+    let changed = false;
+    for (let i = 0; i < DUST_MOTE_COUNT; i++) {
+      const m = this.dustMotes[i];
+      if (!m.active) continue;
+      changed = true;
+      m.age += dt;
+      const b = i * 3;
+      if (m.age >= m.life) {
+        m.active = false;
+        this.dustMotePosArr[b + 1] = -999;
+        continue;
+      }
+      const drag = 1 - Math.min(0.9, dt * 1.85);
+      m.vx *= drag;
+      m.vz *= drag;
+      m.vy -= 0.42 * dt;
+      m.vy *= 1 - Math.min(0.5, dt * 0.6);
+      this.dustMotePosArr[b] += m.vx * dt;
+      this.dustMotePosArr[b + 1] = Math.max(0.02, this.dustMotePosArr[b + 1] + m.vy * dt);
+      this.dustMotePosArr[b + 2] += m.vz * dt;
+    }
+    if (changed) {
+      (this.dustMoteGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
+  private buildCrackResources(): void {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size * 0.5;
+      const cy = size * 0.5;
+
+      // Soft warm bruised halo around the gouge
+      const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, 46);
+      halo.addColorStop(0, 'rgba(30, 18, 10, 0.72)');
+      halo.addColorStop(0.45, 'rgba(58, 36, 20, 0.34)');
+      halo.addColorStop(1, 'rgba(58, 36, 20, 0.0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Radiating jagged wood cracks with faint pale splinter rims
+      const branches = [
+        { ang: 0.18, len: 108, w: 3.4 },
+        { ang: 1.04, len: 86, w: 2.8 },
+        { ang: 1.92, len: 102, w: 3.2 },
+        { ang: 2.88, len: 74, w: 2.5 },
+        { ang: 3.74, len: 112, w: 3.6 },
+        { ang: 4.62, len: 82, w: 2.6 },
+        { ang: 5.42, len: 96, w: 3.0 },
+      ];
+      for (let i = 0; i < branches.length; i++) {
+        const b = branches[i];
+        const pts: Array<[number, number]> = [[cx, cy]];
+        let rx = cx;
+        let ry = cy;
+        let curAng = b.ang;
+        const steps = 6;
+        for (let s = 1; s <= steps; s++) {
+          const stepLen = b.len / steps;
+          curAng += (Math.sin(i * 4.1 + s * 2.7) * 0.32);
+          rx += Math.cos(curAng) * stepLen;
+          ry += Math.sin(curAng) * stepLen;
+          pts.push([rx, ry]);
+        }
+
+        // Subtle lighter torn-wood rim for readability on both light & dark wood
+        ctx.strokeStyle = 'rgba(218, 190, 146, 0.42)';
+        ctx.lineWidth = b.w + 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let s = 1; s < pts.length; s++) ctx.lineTo(pts[s][0], pts[s][1]);
+        ctx.stroke();
+
+        // Deep dark split crack line
+        ctx.strokeStyle = 'rgba(20, 11, 6, 0.94)';
+        ctx.lineWidth = b.w;
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let s = 1; s < pts.length; s++) ctx.lineTo(pts[s][0], pts[s][1]);
+        ctx.stroke();
+
+        // Fine offshoot hairline crack
+        if (i % 2 === 0 && pts.length > 3) {
+          const fork = pts[3];
+          const fAng = curAng + (i % 4 === 0 ? 0.65 : -0.65);
+          ctx.strokeStyle = 'rgba(24, 14, 8, 0.78)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(fork[0], fork[1]);
+          ctx.lineTo(fork[0] + Math.cos(fAng) * 26, fork[1] + Math.sin(fAng) * 26);
+          ctx.stroke();
+        }
+      }
+
+      // Sharp central chisel-shaped pickaxe impact dent
+      ctx.fillStyle = 'rgba(14, 7, 3, 0.96)';
+      ctx.beginPath();
+      ctx.moveTo(cx - 19, cy - 3);
+      ctx.lineTo(cx, cy - 9);
+      ctx.lineTo(cx + 19, cy + 2);
+      ctx.lineTo(cx + 2, cy + 9);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tiny scattered wood splinter chips
+      const chips: Array<[number, number, number, number]> = [
+        [cx + 34, cy - 22, 6, 3],
+        [cx - 38, cy + 16, 7, 3],
+        [cx + 18, cy + 36, 5, 2.5],
+        [cx - 24, cy - 38, 6, 2.5],
+      ];
+      ctx.fillStyle = 'rgba(38, 22, 12, 0.85)';
+      for (const [mx, my, mw, mh] of chips) {
+        ctx.fillRect(mx, my, mw, mh);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(tex);
+    this.crackTex = tex;
+    this.crackGeo = this.trackGeo(new THREE.PlaneGeometry(1.0, 1.0));
+    this.crackGroup.name = 'PickaxeCracks';
+    this.group.add(this.crackGroup);
+  }
+
+  private spawnBoardCrackCluster(x: number, z: number): void {
+    if (!this.crackGeo || !this.crackTex) return;
+    const makeMark = (mx: number, mz: number, scale: number, baseOpacity: number) => {
+      // Keep active crack count bounded during long matches
+      if (this.boardCracks.length >= 24) {
+        const oldest = this.boardCracks.shift();
+        if (oldest) {
+          this.crackGroup.remove(oldest.mesh);
+          oldest.mat.dispose();
+        }
+      }
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.crackTex,
+        transparent: true,
+        opacity: baseOpacity,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const mesh = new THREE.Mesh(this.crackGeo!, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = Math.random() * Math.PI * 2;
+      mesh.position.set(mx, BOARD_SURFACE_Y + 0.008, mz);
+      mesh.scale.set(scale, scale, 1);
+      mesh.renderOrder = 4;
+      this.crackGroup.add(mesh);
+      this.boardCracks.push({
+        mesh,
+        mat,
+        age: 0,
+        life: 60.0, // Fades away cleanly after exactly 1 minute
+        baseOpacity,
+      });
+    };
+
+    // Primary sharp pickaxe impact mark + 2 nearby smaller splinter cracks
+    makeMark(x, z, 0.96 + Math.random() * 0.16, 0.92);
+    for (let i = 0; i < 2; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const dist = 0.3 + Math.random() * 0.24;
+      const sx = THREE.MathUtils.clamp(x + Math.cos(a) * dist, -3.75, 3.75);
+      const sz = THREE.MathUtils.clamp(z + Math.sin(a) * dist, -3.75, 3.75);
+      makeMark(sx, sz, 0.38 + Math.random() * 0.18, 0.78);
+    }
+  }
+
+  private updateBoardCracks(dt: number): void {
+    for (let i = this.boardCracks.length - 1; i >= 0; i--) {
+      const c = this.boardCracks[i];
+      c.age += dt;
+      if (c.age >= c.life) {
+        this.crackGroup.remove(c.mesh);
+        c.mat.dispose();
+        this.boardCracks.splice(i, 1);
+        continue;
+      }
+      // Hold crisp for 40s, then fade gently to invisible over the last 20s (60s total)
+      if (c.age > 40.0) {
+        const fade = 1 - (c.age - 40.0) / 20.0;
+        c.mat.opacity = Math.max(0, c.baseOpacity * fade * fade);
+      } else {
+        c.mat.opacity = c.baseOpacity;
+      }
+    }
+  }
+
+  private clearBoardCracks(): void {
+    for (let i = 0; i < this.boardCracks.length; i++) {
+      const c = this.boardCracks[i];
+      this.crackGroup.remove(c.mesh);
+      c.mat.dispose();
+    }
+    this.boardCracks.length = 0;
+  }
+
+  private pickRandomOpenBoardSpot(): [number, number] {
+    let bestX = -1.1;
+    let bestZ = -0.8;
+    let bestDist = -1;
+    for (let attempt = 0; attempt < 26; attempt++) {
+      const rx = (Math.random() * 2 - 1) * 3.15;
+      const rz = (Math.random() * 2 - 1) * 3.15;
+      let minD = 99;
+      for (let i = 0; i < this.occupiedNodes.length; i++) {
+        const occ = this.occupiedNodes[i];
+        const d = Math.hypot(rx - occ.x, rz - occ.z);
+        if (d < minD) minD = d;
+      }
+      if (minD >= 0.78) {
+        return [rx, rz];
+      }
+      if (minD > bestDist) {
+        bestDist = minD;
+        bestX = rx;
+        bestZ = rz;
+      }
+    }
+    return [bestX, bestZ];
+  }
+
+  private dispatchPickaxeStrike(): void {
+    if (this.gameEndState !== 'none') return;
+    const grumpy = this.dwarfs.find((d) => d.id === 'grumpy');
+    if (!grumpy || grumpy.task || !grumpy.root.visible) return;
+    if (this.isDwarfInSocialScene(grumpy)) {
+      this.cancelSocialScene();
+    }
+    if (grumpy.idleAct === 'pee') this.releasePeeOccupant(grumpy.id);
+    if (grumpy.idleAct === 'tea') this.releaseTeaOccupant(grumpy.id);
+    if (grumpy.idleAct === 'read') this.hideReadingBook(grumpy, true);
+    grumpy.teaCup.visible = false;
+    this.resetDwarfHat(grumpy);
+    this.resetDwarfArmScales(grumpy);
+    if (grumpy.toolIsDown) this.resetDwarfTool(grumpy);
+
+    const [tx, tz] = this.pickRandomOpenBoardSpot();
+    this.pickaxeTargetX = tx;
+    this.pickaxeTargetZ = tz;
+    this.pickaxeStrikeDone = false;
+
+    grumpy.stillUntil = 0;
+    grumpy.reactionKind = 'none';
+    grumpy.reactionTimer = 0;
+    grumpy.idleAct = 'pickaxe-strike';
+    grumpy.lastIdleAct = 'pickaxe-strike';
+    grumpy.idleActStart = this.lastAnimTime;
+    grumpy.idleActDuration = 2.65;
+  }
+
+  private buildSteamPool(): void {
+    // Soft multi-lobe volumetric smoke puff texture (cached once for all sprites)
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const lobes: Array<[number, number, number, number]> = [
+        [64, 64, 44, 0.42],
+        [46, 54, 30, 0.28],
+        [82, 58, 28, 0.26],
+        [56, 78, 30, 0.24],
+        [76, 76, 26, 0.22],
+      ];
+      for (const [cx, cy, r, a] of lobes) {
+        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+        g.addColorStop(0.0, `rgba(255, 252, 246, ${a})`);
+        g.addColorStop(0.5, `rgba(226, 224, 222, ${a * 0.48})`);
+        g.addColorStop(1.0, 'rgba(216, 214, 212, 0.0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(tex);
+
+    for (let i = 0; i < STEAM_COUNT; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        color: 0xf4f2ee,
+      });
+      this.materials.push(mat);
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 12;
+      this.group.add(sprite);
+      this.steamParticles.push({
+        sprite,
+        mat,
+        kind: 'tea',
+        age: 0,
+        life: 1.8,
+        phase: Math.random() * Math.PI * 2,
+        driftX: 0,
+        driftZ: 0,
+        rotSpeed: 0,
+        startScale: 0.08,
+        endScale: 0.46,
+        peakOpacity: 0.48,
+        active: false,
+      });
+    }
+  }
+
+  private clearSteam(): void {
+    for (let i = 0; i < this.steamParticles.length; i++) {
+      const p = this.steamParticles[i];
+      p.active = false;
+      p.sprite.visible = false;
+      p.mat.opacity = 0;
+    }
+  }
+
+  private spawnSteamWisp(origin: THREE.Vector3, kind: SmokeKind = 'tea'): void {
+    const p = this.steamParticles.find((s) => !s.active);
+    if (!p) return;
+    p.active = true;
+    p.kind = kind;
+    p.age = 0;
+    p.phase = Math.random() * Math.PI * 2;
+    p.rotSpeed = (Math.random() - 0.5) * 1.65;
+    p.sprite.visible = true;
+    p.sprite.position.set(
+      origin.x + (Math.random() - 0.5) * (kind === 'pipe' ? 0.025 : 0.045),
+      origin.y,
+      origin.z + (Math.random() - 0.5) * (kind === 'pipe' ? 0.025 : 0.045)
+    );
+    p.mat.rotation = Math.random() * Math.PI * 2;
+
+    if (kind === 'pipe') {
+      // Rich curling blue-cream tobacco smoke expanding naturally into translucent plumes
+      p.life = 2.0 + Math.random() * 0.9;
+      p.driftX = (Math.random() - 0.5) * 0.22;
+      p.driftZ = (Math.random() - 0.5) * 0.22;
+      p.startScale = 0.075;
+      p.endScale = 0.58 + Math.random() * 0.16;
+      p.peakOpacity = 0.56;
+      p.mat.color.setHex(0xd8dee6);
+    } else if (kind === 'dust') {
+      // Visible warm wood/hay dust clouds under Sneezy's broom and around broom bonks
+      p.life = 1.05 + Math.random() * 0.55;
+      p.driftX = (Math.random() - 0.5) * 0.36;
+      p.driftZ = (Math.random() - 0.5) * 0.36;
+      p.startScale = 0.11;
+      p.endScale = 0.44 + Math.random() * 0.1;
+      p.peakOpacity = 0.44;
+      p.mat.color.setHex(0xe2cfad);
+    } else {
+      // Delicate misty warm tea steam rising smoothly
+      p.life = 1.6 + Math.random() * 0.7;
+      p.driftX = (Math.random() - 0.5) * 0.15;
+      p.driftZ = (Math.random() - 0.5) * 0.15;
+      p.startScale = 0.065;
+      p.endScale = 0.44 + Math.random() * 0.1;
+      p.peakOpacity = 0.42;
+      p.mat.color.setHex(0xfbf6ee);
+    }
+    p.sprite.scale.set(p.startScale, p.startScale, 1);
+    p.mat.opacity = 0;
+  }
+
+  private updateSteam(t: number, dt: number): void {
+    if (this.steamParticles.length === 0) return;
+
+    // Emit rising delicate steam wisps from the active tea cup rim
+    const teaDwarf = this.teaOccupiedBy
+      ? this.dwarfs.find(
+          (d) =>
+            d.id === this.teaOccupiedBy &&
+            d.teaCup.visible &&
+            d.teaLiquid.visible &&
+            d.root.visible
+        )
+      : undefined;
+
+    if (teaDwarf) {
+      this.steamSpawnCooldown -= dt;
+      if (this.steamSpawnCooldown <= 0) {
+        this.steamSpawnCooldown = 0.14;
+        teaDwarf.teaCup.localToWorld(_cupRimWorld.set(0, 0.068, 0));
+        this.spawnSteamWisp(_cupRimWorld, 'tea');
+      }
+    }
+
+    // Emit lush curling smoke puffs from Doc's pipe bowl while lit & puffing
+    if (this.pipeGroup?.visible && this.pipeEmberMat && this.pipeEmberMat.emissiveIntensity > 0.15) {
+      this.pipeSmokeCooldown -= dt;
+      if (this.pipeSmokeCooldown <= 0) {
+        const puffBoost = this.pipeEmberMat.emissiveIntensity > 1.25;
+        this.pipeSmokeCooldown = puffBoost ? 0.1 : 0.24;
+        this.pipeGroup.localToWorld(_pipeBowlWorld.set(0, 0.065, 0.185));
+        this.spawnSteamWisp(_pipeBowlWorld, 'pipe');
+      }
+    }
+
+    for (let i = 0; i < this.steamParticles.length; i++) {
+      const p = this.steamParticles[i];
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        p.sprite.visible = false;
+        p.mat.opacity = 0;
+        continue;
+      }
+      const u = p.age / p.life;
+      const curlAmp = p.kind === 'pipe' ? 0.24 : p.kind === 'dust' ? 0.12 : 0.18;
+      const riseSpd = p.kind === 'dust' ? 0.16 * (1 - u * 0.6) : 0.42 + u * 0.22;
+
+      p.sprite.position.x += (p.driftX + Math.sin(t * 2.3 + p.phase + u * 3.0) * curlAmp) * dt;
+      p.sprite.position.y += riseSpd * dt;
+      p.sprite.position.z += (p.driftZ + Math.cos(t * 1.9 + p.phase + u * 2.6) * (curlAmp * 0.8)) * dt;
+
+      // Smooth volumetric expansion & gentle curl rotation
+      const easeOut = 1 - (1 - u) * (1 - u);
+      const sc = THREE.MathUtils.lerp(p.startScale, p.endScale, easeOut);
+      p.sprite.scale.set(sc, sc * (p.kind === 'dust' ? 0.72 : 1.0), 1);
+      p.mat.rotation += p.rotSpeed * dt;
+
+      // Natural bell-curve opacity (quick soft fade-in, long airy fade-out)
+      const fadeIn = Math.min(1, u / 0.18);
+      const fadeOut = Math.pow(1 - u, 1.55);
+      p.mat.opacity = p.peakOpacity * fadeIn * fadeOut;
+    }
+  }
+
+  public setVisible(show: boolean): void {
+    this.visible = show;
+    this.group.visible = show;
+  }
+
+  public triggerGiantBootWarning(
+    bootX: number,
+    bootZ: number,
+    dangerRadius = 4.35,
+    holdSec = 4.4
+  ): void {
+    this.setMood('surprised', Math.min(holdSec, 3.4));
+    this.bootDangerTimer = Math.max(this.bootDangerTimer, holdSec);
+    this.swFleeActive = false;
+    this.dwarfFleeMap.clear();
+
+    const escapeFrom = (
+      px: number,
+      pz: number,
+      fallbackAngle: number,
+      safeDist: number
+    ): { x: number; z: number } => {
+      let dx = px - bootX;
+      let dz = pz - bootZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.08) {
+        dx = Math.cos(fallbackAngle);
+        dz = Math.sin(fallbackAngle);
+      } else {
+        dx /= dist;
+        dz /= dist;
+      }
+      const targetX = THREE.MathUtils.clamp(bootX + dx * safeDist, -8.2, 8.2);
+      const targetZ = THREE.MathUtils.clamp(
+        Math.min(pz - 0.6, bootZ + dz * safeDist),
+        -9.6,
+        -4.9
+      );
+      return { x: targetX, z: targetZ };
+    };
+
+    if (this.snowWhite) {
+      const sw = this.snowWhite;
+      const dNow = Math.hypot(sw.root.position.x - bootX, sw.root.position.z - bootZ);
+      const dHome = Math.hypot(sw.homePos.x - bootX, sw.homePos.z - bootZ);
+      if (dNow < dangerRadius || dHome < dangerRadius) {
+        const esc = escapeFrom(
+          sw.root.position.x,
+          sw.root.position.z,
+          -Math.PI * 0.5,
+          dangerRadius + 1.8
+        );
+        this.swFleeX = esc.x;
+        this.swFleeZ = esc.z;
+        this.swFleeActive = true;
+        this.snowWhiteDancing = false;
+      }
+    }
+
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const d = this.dwarfs[i];
+      const dNow = Math.hypot(d.root.position.x - bootX, d.root.position.z - bootZ);
+      const dHome = Math.hypot(d.homePos.x - bootX, d.homePos.z - bootZ);
+      if (dNow < dangerRadius || dHome < dangerRadius) {
+        const angle = (i / Math.max(1, this.dwarfs.length) - 0.5) * 1.9 - Math.PI * 0.5;
+        const esc = escapeFrom(
+          d.root.position.x,
+          d.root.position.z,
+          angle,
+          dangerRadius + 1.65 + (i % 3) * 0.45
+        );
+        this.dwarfFleeMap.set(d.id, esc);
+        d.reactionKind = 'surprised';
+        d.reactionTimer = Math.max(d.reactionTimer, holdSec);
+      }
+    }
+  }
+
+  public setMood(mood: SnowWhiteMood, duration = 2.6): void {
+    this.snowWhiteReaction = mood;
+    this.snowWhiteReactionTimer = duration;
+    if (mood !== 'welcome' && this.socialScene?.kind === 'sw-dance') {
+      this.cancelSocialScene();
+    }
+    // When Snow White ponders a move, 1–2 idle dwarfs pull off their hats & scratch their heads
+    if (mood === 'thinking' && this.gameEndState === 'none' && this.dwarfs.length > 0) {
+      let triggered = 0;
+      const count = this.dwarfs.length;
+      for (let i = 0; i < count && triggered < 1; i++) {
+        const d = this.dwarfs[(this.scratchCursor + i) % count];
+        if (
+          !d.task &&
+          !this.isDwarfInSocialScene(d) &&
+          d.idleAct === 'signature' &&
+          d.reactionKind === 'none' &&
+          d.hat &&
+          this.lastAnimTime >= d.stillUntil
+        ) {
+          d.idleAct = 'scratch';
+          d.lastIdleAct = 'scratch';
+          d.idleActStart = this.lastAnimTime;
+          d.idleActDuration = 3.2;
+          triggered++;
+        }
+      }
+      this.scratchCursor = (this.scratchCursor + 1) % count;
+    }
+  }
+
+  public setGameEnd(state: 'none' | 'win' | 'lose' | 'draw'): void {
+    this.gameEndState = state;
+    if (state !== 'none') {
+      this.cancelSocialScene();
+    }
+    if (state === 'win') {
+      this.setMood('win', 999);
+      this.dwarfs.forEach((d) => {
+        d.reactionKind = 'cheer';
+        d.reactionTimer = 999;
+      });
+      if (this.snowWhite) {
+        this.spawnSpark(new THREE.Vector3(this.snowWhite.homePos.x, 1.5, this.snowWhite.homePos.z));
+      }
+    } else if (state === 'lose') {
+      this.setMood('lose', 999);
+      this.applauseStartTime = this.lastAnimTime;
+      this.dwarfs.forEach((d) => {
+        d.reactionKind = 'applaud';
+        d.reactionTimer = 999;
+      });
+    } else if (state === 'draw') {
+      this.setMood('draw', 999);
+      this.applauseStartTime = this.lastAnimTime;
+      this.dwarfs.forEach((d) => {
+        d.reactionKind = 'applaud';
+        d.reactionTimer = 999;
+      });
+    } else {
+      this.setMood('welcome', 2.0);
+      this.resetSocialArmScales();
+      this.dwarfs.forEach((d) => {
+        d.reactionKind = 'none';
+        d.reactionTimer = 0;
+      });
+    }
+  }
+
+  public lookAtBoardPos(pos: THREE.Vector3): void {
+    this.lookTarget.copy(pos);
+  }
+
+  public pickNextDwarfId(): DwarfId {
+    const d = this.dwarfs[this.dwarfRotationCursor % this.dwarfs.length];
+    this.dwarfRotationCursor++;
+    return d.id;
+  }
+
+  private resetDwarfHat(d: DwarfEntity): void {
+    if (!d.hat) return;
+    d.hat.position.copy(d.hatHomePos);
+    d.hat.rotation.copy(d.hatHomeRot);
+  }
+
+  private isDwarfInSocialScene(d: DwarfEntity): boolean {
+    const s = this.socialScene;
+    return s !== null && (s.dwarfA.id === d.id || s.dwarfB?.id === d.id);
+  }
+
+  private resetSocialArmScales(): void {
+    if (this.snowWhite) {
+      this.snowWhite.leftArm.scale.set(1, 1, 1);
+      this.snowWhite.rightArm.scale.set(1, 1, 1);
+    }
+    for (const d of this.dwarfs) {
+      d.leftArm.scale.set(1, 1, 1);
+      d.rightArm.scale.set(1, 1, 1);
+    }
+  }
+
+  private aimArmToWorldPoint(
+    arm: THREE.Group,
+    targetWorld: THREE.Vector3,
+    handLocal: THREE.Vector3,
+    blend: number
+  ): void {
+    const parent = arm.parent;
+    if (!parent || blend <= 0.001) return;
+    parent.updateMatrixWorld(true);
+    _armTargetLocal.copy(targetWorld);
+    parent.worldToLocal(_armTargetLocal);
+    _armVecLocal.copy(_armTargetLocal).sub(arm.position);
+    const dist = _armVecLocal.length();
+    const restLen = Math.max(0.05, handLocal.length());
+    if (dist < 0.001) return;
+    _armDirTarget.copy(_armVecLocal).divideScalar(dist);
+    _armDirRest.copy(handLocal).divideScalar(restLen);
+    _armAimQuat.setFromUnitVectors(_armDirRest, _armDirTarget);
+    const targetScale = THREE.MathUtils.clamp(dist / restLen, 0.92, 1.85);
+    if (blend >= 0.999) {
+      arm.quaternion.copy(_armAimQuat);
+      arm.scale.set(1, targetScale, 1);
+    } else {
+      arm.quaternion.slerp(_armAimQuat, blend);
+      const s = THREE.MathUtils.lerp(1, targetScale, blend);
+      arm.scale.set(1, s, 1);
+    }
+  }
+
+  private cancelSocialScene(): void {
+    if (!this.socialScene) return;
+    if (this.socialScene.dwarfB) {
+      this.resetDwarfHat(this.socialScene.dwarfB);
+    }
+    this.resetSocialArmScales();
+    this.socialScene = null;
+    this.nextSocialSceneAt = this.lastAnimTime + 28.0 + Math.random() * 24.0;
+  }
+
+  public setOccupiedNodes(board: ReadonlyArray<Player | null>): void {
+    this.occupiedNodes.length = 0;
+    for (let i = 0; i < board.length && i < NODE_WORLD_POS.length; i++) {
+      if (board[i] !== null) {
+        this.occupiedNodes.push({ x: NODE_WORLD_POS[i][0], z: NODE_WORLD_POS[i][1] });
+      }
+    }
+  }
+
+  private resetSneezyBroomOffset(): void {
+    if (this.sneezyBroomGroup && this.sneezyBroomGroup.parent !== this.group) {
+      this.sneezyBroomGroup.position.y = 0;
+    }
+    this.sweepStarted = false;
+    this.sweepScrubbingSpot = false;
+    this.sweepLastStrokeSign = 0;
+    this.sweepAudioCooldown = 0;
+  }
+
+  private resetDwarfTool(d: DwarfEntity): void {
+    if (!d.toolGroup || !d.toolArm) return;
+    if (d.toolGroup.parent !== d.toolArm) {
+      d.toolArm.add(d.toolGroup);
+    }
+    d.toolGroup.position.copy(d.toolHomePos);
+    d.toolGroup.rotation.copy(d.toolHomeRot);
+    d.toolGroup.visible = true;
+    d.toolIsDown = false;
+    if (d.id === 'sneezy') {
+      this.resetSneezyBroomOffset();
+    }
+  }
+
+  private getBoardEdgeToolX(d: DwarfEntity): number {
+    let x = THREE.MathUtils.clamp(d.homePos.x, -3.95, 3.95);
+    if (this.bookOnBoardEdge && Math.abs(x - this.bookRestPos.x) < 0.48) {
+      const shiftDir = x <= this.bookRestPos.x ? -1 : 1;
+      x = THREE.MathUtils.clamp(this.bookRestPos.x + shiftDir * 0.54, -3.95, 3.95);
+    }
+    return x;
+  }
+
+  private getBoardEdgeCompanionX(toolX: number, d: DwarfEntity): number {
+    const gap = d.id === 'sneezy' ? 0.46 : 0.34;
+    const preferredDir = toolX > 3.35 ? -1 : 1;
+    let cx = THREE.MathUtils.clamp(toolX + preferredDir * gap, -4.05, 4.05);
+    if (this.bookOnBoardEdge && Math.abs(cx - this.bookRestPos.x) < 0.36) {
+      const alt = THREE.MathUtils.clamp(toolX - preferredDir * gap, -4.05, 4.05);
+      if (Math.abs(alt - this.bookRestPos.x) >= Math.abs(cx - this.bookRestPos.x)) {
+        cx = alt;
+      }
+    }
+    return cx;
+  }
+
+  private placeToolFlushOnBoardSide(d: DwarfEntity): void {
+    if (!d.toolGroup) return;
+    if (d.id === 'sneezy') {
+      this.resetSneezyBroomOffset();
+    }
+    const edgeX = this.getBoardEdgeToolX(d);
+    d.toolGroundPos.set(edgeX, BOARD_EDGE_RAIL_TOP_Y, BOARD_EDGE_RAIL_Z);
+    this.group.add(d.toolGroup);
+    d.toolGroup.rotation.copy(d.toolGroundRot);
+    d.toolGroup.position.set(edgeX, BOARD_EDGE_RAIL_TOP_Y + 0.25, BOARD_EDGE_RAIL_Z);
+    d.toolGroup.updateMatrixWorld(true);
+    _toolGroundBox.setFromObject(d.toolGroup);
+    if (Number.isFinite(_toolGroundBox.min.y)) {
+      const cx = (_toolGroundBox.min.x + _toolGroundBox.max.x) * 0.5;
+      const cz = (_toolGroundBox.min.z + _toolGroundBox.max.z) * 0.5;
+      d.toolGroup.position.x += edgeX - cx;
+      d.toolGroup.position.z += BOARD_EDGE_RAIL_Z - cz;
+      d.toolGroup.position.y += BOARD_EDGE_RAIL_TOP_Y - _toolGroundBox.min.y;
+    } else {
+      d.toolGroup.position.y = BOARD_EDGE_RAIL_TOP_Y + 0.05;
+    }
+  }
+
+  private resetDwarfArmScales(d: DwarfEntity): void {
+    d.leftArm.scale.set(1, 1, 1);
+    d.rightArm.scale.set(1, 1, 1);
+  }
+
+  public setCottageDoorController(controller: CottageDoorController | null): void {
+    this.cottageController = controller;
+  }
+
+  public setOuthouseDoorController(controller: CottageDoorController | null): void {
+    this.outhouseController = controller;
+  }
+
+  private releaseTeaOccupant(dwarfId?: DwarfId): void {
+    if (dwarfId === undefined || this.teaOccupiedBy === dwarfId) {
+      this.teaOccupiedBy = null;
+      this.cottageController?.setDoorOpen(0);
+    }
+  }
+
+  private releasePeeOccupant(dwarfId?: DwarfId): void {
+    if (dwarfId === undefined || this.peeOccupiedBy === dwarfId) {
+      this.peeOccupiedBy = null;
+      this.outhouseController?.setDoorOpen(0);
+    }
+  }
+
+  public cancelAllTasks(): void {
+    this.releasePeeOccupant();
+    this.releaseTeaOccupant();
+    this.snowWhiteDancing = false;
+    this.cancelSocialScene();
+    this.hideDocPipe();
+    this.hideReadingBook();
+    this.clearSteam();
+    this.clearBoardCracks();
+    this.resetSneezyBroomOffset();
+    for (const d of this.dwarfs) {
+      d.task = null;
+      d.taskQueue.length = 0;
+      d.teaCup.visible = false;
+      this.resetDwarfHat(d);
+      this.resetDwarfTool(d);
+      this.resetDwarfArmScales(d);
+      d.idleAct = 'signature';
+      const initAct = [11, 19, 27, 68, 105, 6, 15][d.index % 7];
+      const initStill = [0, 0, 0, 68, 105, 0, 0][d.index % 7];
+      d.stillUntil = initStill > 0 ? this.lastAnimTime + initStill : 0;
+      d.idleNextActAt = this.lastAnimTime + initAct;
+      d.coughSoundPlayed = false;
+      d.root.visible = true;
+      d.root.position.copy(d.homePos);
+      d.root.rotation.set(0, d.homeRotY, 0);
+      d.body.rotation.set(0, 0, 0);
+      d.body.position.set(0, 0, 0);
+    }
+  }
+
+  /**
+   * Cooperative New Game choreography: all 7 dwarfs work simultaneously to
+   * carry every starting piece (White & Black) into its side reserve position.
+   * Returns total setup duration in milliseconds so piece sync can wait cleanly.
+   */
+  /**
+   * Dispatches up to 4 dwarfs (prioritizing Sneezy with his broom/rake) to rush
+   * to giant muddy footprints, sweep/scrub away mud clods, tap/repair boards,
+   * and restore the clearing and gameboard.
+   */
+  public dispatchGiantCleanup(
+    targets: Array<{ id: number; x: number; z: number; surfaceY: number; onBoard: boolean }>,
+    onProgress: (id: number, progress: number) => void
+  ): void {
+    if (targets.length === 0 || this.dwarfs.length === 0) return;
+    const now = performance.now() / 1000;
+    this.cancelSocialScene();
+    this.setMood('surprised', 2.8);
+
+    // Put Sneezy first so he leads the sweeping crew with his broom/rake!
+    const preferredOrder = ['sneezy', 'dopey', 'happy', 'grumpy', 'doc', 'bashful', 'sleepy'];
+    const pool = [...this.dwarfs].sort(
+      (a, b) => preferredOrder.indexOf(a.id) - preferredOrder.indexOf(b.id)
+    );
+
+    const isSingleColossal = targets.length === 1;
+    const perTargetSlots = isSingleColossal
+      ? Math.min(6, pool.length)
+      : Math.max(1, Math.floor(Math.min(6, pool.length) / targets.length));
+    const assignedTargets: Array<{
+      target: (typeof targets)[number];
+      slotIdx: number;
+      totalSlots: number;
+    }> = [];
+    for (let t = 0; t < targets.length; t++) {
+      for (let s = 0; s < perTargetSlots; s++) {
+        assignedTargets.push({
+          target: targets[t],
+          slotIdx: s,
+          totalSlots: perTargetSlots,
+        });
+      }
+    }
+
+    const usedIds = new Set<DwarfId>();
+    assignedTargets.forEach(({ target, slotIdx, totalSlots }, idx) => {
+      const worker =
+        pool.find((d) => !usedIds.has(d.id) && !d.task && d.idleAct !== 'pee') ??
+        pool.find((d) => !usedIds.has(d.id));
+      if (!worker) return;
+      usedIds.add(worker.id);
+
+      // Clear current idle/tea/read/pee cleanly so the whole crew jumps into action!
+      if (worker.idleAct === 'tea') {
+        if (this.teaOccupiedBy === worker.id) this.teaOccupiedBy = null;
+        worker.teaCup.visible = false;
+      }
+      if (worker.idleAct === 'read') this.readerOccupiedBy = null;
+      if (worker.idleAct === 'pee' && this.peeOccupiedBy === worker.id) {
+        this.releasePeeOccupant();
+      }
+      worker.idleAct = 'signature';
+      worker.taskQueue.length = 0;
+      worker.root.visible = true;
+      if (worker.hat) {
+        worker.hat.position.copy(worker.hatHomePos);
+        worker.hat.rotation.copy(worker.hatHomeRot);
+      }
+
+      const ang = (slotIdx / totalSlots) * Math.PI * 2;
+      const spreadX = totalSlots > 1 ? Math.cos(ang) * 1.1 : 0;
+      const spreadZ = totalSlots > 1 ? Math.sin(ang) * 1.85 : 0;
+      const workPos = new THREE.Vector3(
+        target.x + spreadX,
+        target.surfaceY,
+        target.z + spreadZ
+      );
+      const task: DwarfTask = {
+        kind: 'cleanup',
+        startTime: now + idx * 0.12,
+        duration: 7.2 + (idx % 2) * 0.85,
+        startPos: worker.root.position.clone(),
+        pickPos: new THREE.Vector3(target.x, target.surfaceY, target.z),
+        dropPos: workPos,
+        pieceObj: null,
+        pieceBaseY: target.surfaceY,
+        cleanupId: target.id,
+        cleanupOnProgress: onProgress,
+        cleanupSoundStep: 0,
+      };
+      worker.task = task;
+    });
+  }
+
+  /**
+   * Sends Sneezy (the dwarf with the broom) to rush onto the gameboard and sweep
+   * away a freshly dug molehill once the mole scurries off.
+   */
+  public dispatchMolehillCleanup(
+    target: { x: number; z: number; surfaceY: number },
+    onProgress: (progress: number) => void
+  ): boolean {
+    if (!this.visible || this.dwarfs.length === 0) return false;
+    const preferredOrder: DwarfId[] = ['sneezy', 'dopey', 'happy', 'grumpy', 'doc', 'bashful', 'sleepy'];
+    const pool = [...this.dwarfs].sort(
+      (a, b) => preferredOrder.indexOf(a.id) - preferredOrder.indexOf(b.id)
+    );
+    // Strongly prefer Sneezy (with his broom) as long as he isn't inside the outhouse
+    const worker =
+      pool.find((d) => d.id === 'sneezy' && !d.task && d.idleAct !== 'pee') ??
+      pool.find((d) => !d.task && d.idleAct !== 'pee');
+    if (!worker) return false;
+
+    if (this.socialScene?.dwarfA.id === worker.id || this.socialScene?.dwarfB?.id === worker.id) {
+      this.cancelSocialScene();
+    }
+    if (worker.idleAct === 'tea') {
+      if (this.teaOccupiedBy === worker.id) this.teaOccupiedBy = null;
+      worker.teaCup.visible = false;
+    }
+    if (worker.idleAct === 'read') this.readerOccupiedBy = null;
+    worker.idleAct = 'signature';
+    worker.taskQueue.length = 0;
+    worker.root.visible = true;
+    if (worker.hat) {
+      worker.hat.position.copy(worker.hatHomePos);
+      worker.hat.rotation.copy(worker.hatHomeRot);
+    }
+
+    const now = performance.now() / 1000;
+    worker.task = {
+      kind: 'cleanup',
+      startTime: now,
+      duration: 4.4,
+      startPos: worker.root.position.clone(),
+      pickPos: new THREE.Vector3(target.x, target.surfaceY, target.z),
+      dropPos: new THREE.Vector3(target.x, target.surfaceY, target.z),
+      pieceObj: null,
+      pieceBaseY: target.surfaceY,
+      cleanupId: 0,
+      cleanupOnProgress: (_id, p) => onProgress(p),
+      cleanupSoundStep: 0,
+    };
+    return true;
+  }
+
+  /**
+   * Sends one idle dwarf (preferring Sneezy/Dopey/Happy/Bashful) to hop onto the
+   * gameboard, pick up a fallen tree leaf, carry it to the nearest edge, and toss
+   * it gently off into the grass. Returns false if no dwarf is currently free.
+   */
+  public dispatchLeafPickup(
+    target: { id: number; x: number; z: number; surfaceY: number },
+    callbacks: {
+      onPickup: (id: number) => void;
+      onCarry: (id: number, x: number, y: number, z: number, yaw: number) => void;
+      onRelease: (id: number, vx: number, vy: number, vz: number) => void;
+    }
+  ): boolean {
+    if (!this.visible || this.dwarfs.length === 0) return false;
+    const preferredOrder: DwarfId[] = ['sneezy', 'dopey', 'happy', 'bashful', 'doc', 'grumpy', 'sleepy'];
+    const pool = [...this.dwarfs].sort(
+      (a, b) => preferredOrder.indexOf(a.id) - preferredOrder.indexOf(b.id)
+    );
+    const worker = pool.find(
+      (d) =>
+        !d.task &&
+        d.idleAct !== 'pee' &&
+        this.socialScene?.dwarfA.id !== d.id &&
+        this.socialScene?.dwarfB?.id !== d.id
+    );
+    if (!worker) return false;
+
+    if (worker.idleAct === 'tea') {
+      if (this.teaOccupiedBy === worker.id) this.teaOccupiedBy = null;
+      worker.teaCup.visible = false;
+    }
+    if (worker.idleAct === 'read') this.readerOccupiedBy = null;
+    worker.idleAct = 'signature';
+    worker.root.visible = true;
+    if (worker.hat) {
+      worker.hat.position.copy(worker.hatHomePos);
+      worker.hat.rotation.copy(worker.hatHomeRot);
+    }
+
+    // Carry toward whichever edge of the board is closest to the fallen leaf
+    const edgeOffset = 4.55;
+    let dropX = target.x;
+    let dropZ = target.z;
+    if (Math.abs(target.x) >= Math.abs(target.z)) {
+      dropX = (target.x >= 0 ? 1 : -1) * edgeOffset;
+    } else {
+      dropZ = (target.z >= 0 ? 1 : -1) * edgeOffset;
+    }
+
+    const now = performance.now() / 1000;
+    worker.task = {
+      kind: 'leaf',
+      startTime: now,
+      duration: 3.9,
+      startPos: worker.root.position.clone(),
+      pickPos: new THREE.Vector3(target.x, target.surfaceY, target.z),
+      dropPos: new THREE.Vector3(dropX, target.surfaceY, dropZ),
+      pieceObj: null,
+      pieceBaseY: target.surfaceY,
+      leafId: target.id,
+      leafPicked: false,
+      leafReleased: false,
+      leafOnPickup: callbacks.onPickup,
+      leafOnCarry: callbacks.onCarry,
+      leafOnRelease: callbacks.onRelease,
+    };
+    return true;
+  }
+
+  public dispatchNewGameSetup(
+    pieces: Array<{ obj: THREE.Object3D; dropPos: THREE.Vector3; baseY: number }>
+  ): number {
+    if (!this.visible || pieces.length === 0) return 0;
+
+    this.cancelAllTasks();
+    this.setMood('mill', 2.8);
+
+    const now = performance.now() / 1000;
+    const perDwarfDuration = 1.08;
+    let maxEnd = now;
+
+    pieces.forEach((entry, idx) => {
+      const dwarf = this.dwarfs[idx % this.dwarfs.length];
+      const wave = Math.floor(idx / this.dwarfs.length);
+      const startTime = now + wave * perDwarfDuration + (dwarf.index * 0.04);
+      const pickPos = new THREE.Vector3(
+        (dwarf.index - 3) * 0.62,
+        BOARD_SURFACE_Y + 0.14,
+        -5.65
+      );
+      // Park piece right at the gathering point until this dwarf carries it out
+      entry.obj.position.set(pickPos.x, pickPos.y + 0.12, pickPos.z);
+
+      const task: DwarfTask = {
+        kind: 'place',
+        startTime,
+        duration: perDwarfDuration,
+        startPos: wave === 0 ? dwarf.homePos.clone() : pickPos.clone(),
+        pickPos,
+        dropPos: entry.dropPos.clone(),
+        pieceObj: entry.obj,
+        pieceBaseY: entry.baseY,
+      };
+      if (!dwarf.task) {
+        dwarf.task = task;
+      } else {
+        dwarf.taskQueue.push(task);
+      }
+      maxEnd = Math.max(maxEnd, startTime + perDwarfDuration);
+    });
+
+    // Brief joyous team cheer once all pieces are placed
+    this.dwarfs.forEach((d) => {
+      d.reactionKind = 'cheer';
+      d.reactionTimer = 1.25;
+    });
+
+    return Math.ceil((maxEnd - now) * 1000);
+  }
+
+  public triggerMillCelebration(isDouble: boolean, centerPos: THREE.Vector3): void {
+    const dur = isDouble ? 2.5 : 1.7;
+    this.setMood('mill', dur);
+    for (const d of this.dwarfs) {
+      if (!d.task) {
+        d.reactionKind = 'cheer';
+        d.reactionTimer = dur;
+      }
+    }
+    this.spawnSpark(centerPos);
+    if (isDouble && this.snowWhite) {
+      this.spawnSpark(new THREE.Vector3(this.snowWhite.homePos.x, 1.6, this.snowWhite.homePos.z));
+    }
+  }
+
+  public triggerOpponentReaction(kind: 'mill' | 'capture'): void {
+    this.setMood('surprised', 2.2);
+    if (kind === 'capture') {
+      this.dispatchPickaxeStrike();
+    }
+    for (const d of this.dwarfs) {
+      if (!d.task && d.idleAct !== 'pickaxe-strike') {
+        d.reactionKind = kind === 'capture' ? 'surprised' : 'applaud';
+        d.reactionTimer = 1.8;
+      }
+    }
+  }
+
+  public dispatchBlackMoveChoreography(
+    kind: 'place' | 'move' | 'fly' | 'capture',
+    pieceObj: THREE.Object3D | null,
+    pickPos: THREE.Vector3,
+    dropPos: THREE.Vector3,
+    pieceBaseY: number,
+    primaryId?: DwarfId
+  ): { dwarfId: DwarfId; catcherId?: DwarfId; usedPieceSync: boolean } {
+    const now = performance.now() / 1000;
+    this.cancelSocialScene();
+    const primary =
+      this.dwarfs.find((d) => d.id === primaryId && !d.task && d.idleAct !== 'pee') ??
+      this.dwarfs.find((d) => !d.task && d.idleAct !== 'pee') ??
+      this.dwarfs.find((d) => !d.task) ??
+      this.dwarfs[0];
+
+    // If a dwarf was away on a pee/tea break or mid-idle act when called for a move, reset cleanly
+    if (primary.idleAct === 'pee' || primary.idleAct === 'tea') {
+      this.releasePeeOccupant(primary.id);
+      this.releaseTeaOccupant(primary.id);
+      primary.teaCup.visible = false;
+      primary.idleAct = 'signature';
+      primary.root.visible = true;
+      primary.root.position.copy(primary.homePos);
+    } else if (primary.idleAct !== 'signature') {
+      if (primary.idleAct === 'pipe') this.hideDocPipe();
+      if (primary.idleAct === 'read') this.hideReadingBook(primary, true);
+      if (primary.idleAct === 'sweep') this.resetSneezyBroomOffset();
+      primary.idleAct = 'signature';
+    }
+    this.resetDwarfHat(primary);
+    this.resetDwarfArmScales(primary);
+    if (primary.toolIsDown) this.resetDwarfTool(primary);
+    primary.taskQueue.length = 0;
+    this.snowWhiteDancing = false;
+
+    this.lookAtBoardPos(dropPos);
+
+    if (!this.visible) {
+      return { dwarfId: primary.id, usedPieceSync: false };
+    }
+
+    if (kind === 'place') {
+      this.setMood('placing', 1.8);
+      primary.task = {
+        kind: 'place',
+        startTime: now,
+        duration: 1.55,
+        startPos: primary.root.position.clone(),
+        pickPos: pickPos.clone(),
+        dropPos: dropPos.clone(),
+        pieceObj,
+        pieceBaseY,
+      };
+      return { dwarfId: primary.id, usedPieceSync: pieceObj !== null };
+    }
+
+    if (kind === 'move') {
+      this.setMood('moving', 1.6);
+      const styles: Array<'push' | 'carry' | 'escort'> = ['push', 'carry', 'escort'];
+      const style = styles[this.slideStyleCursor % styles.length];
+      this.slideStyleCursor++;
+
+      const useCoopPush = style === 'push' && Math.random() < 0.6;
+      const prepHelper = (d: DwarfEntity) => {
+        if (d.idleAct === 'pee' || d.idleAct === 'tea') {
+          this.releasePeeOccupant(d.id);
+          this.releaseTeaOccupant(d.id);
+          d.teaCup.visible = false;
+          d.idleAct = 'signature';
+          d.root.visible = true;
+          d.root.position.copy(d.homePos);
+        } else if (d.idleAct !== 'signature') {
+          if (d.idleAct === 'pipe') this.hideDocPipe();
+          if (d.idleAct === 'read') this.hideReadingBook(d, true);
+          if (d.idleAct === 'sweep') this.resetSneezyBroomOffset();
+          d.idleAct = 'signature';
+        }
+        this.resetDwarfHat(d);
+        this.resetDwarfArmScales(d);
+        if (d.toolIsDown) this.resetDwarfTool(d);
+        d.taskQueue.length = 0;
+      };
+
+      if (useCoopPush) {
+        const helper =
+          this.dwarfs.find((d) => d.id !== primary.id && !d.task && d.idleAct !== 'pee') ??
+          this.dwarfs.find((d) => d.id !== primary.id && !d.task);
+        if (helper) {
+          prepHelper(helper);
+          primary.task = {
+            kind: 'push',
+            startTime: now,
+            duration: 1.65,
+            startPos: primary.root.position.clone(),
+            pickPos: pickPos.clone(),
+            dropPos: dropPos.clone(),
+            pieceObj,
+            pieceBaseY,
+            coopSide: -1,
+          };
+          helper.task = {
+            kind: 'push',
+            startTime: now,
+            duration: 1.65,
+            startPos: helper.root.position.clone(),
+            pickPos: pickPos.clone(),
+            dropPos: dropPos.clone(),
+            pieceObj: null,
+            pieceBaseY,
+            coopSide: 1,
+          };
+          return { dwarfId: primary.id, catcherId: helper.id, usedPieceSync: pieceObj !== null };
+        }
+      }
+
+      primary.task = {
+        kind: style,
+        startTime: now,
+        duration: style === 'push' ? 1.55 : 1.4,
+        startPos: primary.root.position.clone(),
+        pickPos: pickPos.clone(),
+        dropPos: dropPos.clone(),
+        pieceObj,
+        pieceBaseY,
+      };
+      return { dwarfId: primary.id, usedPieceSync: pieceObj !== null };
+    }
+
+    if (kind === 'fly') {
+      this.setMood('throwing', 2.2);
+      const usedIds = new Set<DwarfId>([primary.id]);
+      const takeFreeDwarf = (): DwarfEntity | null => {
+        const found =
+          this.dwarfs.find((d) => !usedIds.has(d.id) && !d.task && d.idleAct !== 'pee') ??
+          this.dwarfs.find((d) => !usedIds.has(d.id) && !d.task) ??
+          null;
+        if (!found) return null;
+        usedIds.add(found.id);
+        if (found.idleAct === 'pee' || found.idleAct === 'tea') {
+          this.releasePeeOccupant(found.id);
+          this.releaseTeaOccupant(found.id);
+          found.teaCup.visible = false;
+          found.idleAct = 'signature';
+          found.root.visible = true;
+          found.root.position.copy(found.homePos);
+        } else if (found.idleAct !== 'signature') {
+          if (found.idleAct === 'pipe') this.hideDocPipe();
+          if (found.idleAct === 'read') this.hideReadingBook(found, true);
+          if (found.idleAct === 'sweep') this.resetSneezyBroomOffset();
+          found.idleAct = 'signature';
+        }
+        this.resetDwarfHat(found);
+        this.resetDwarfArmScales(found);
+        if (found.toolIsDown) this.resetDwarfTool(found);
+        found.taskQueue.length = 0;
+        return found;
+      };
+
+      const throwHelper = takeFreeDwarf();
+      const catcherA = takeFreeDwarf() ?? this.dwarfs[(primary.index + 1) % this.dwarfs.length];
+      const catcherB = takeFreeDwarf();
+
+      primary.task = {
+        kind: 'throw',
+        startTime: now,
+        duration: 1.9,
+        startPos: primary.root.position.clone(),
+        pickPos: pickPos.clone(),
+        dropPos: dropPos.clone(),
+        pieceObj,
+        pieceBaseY,
+        sparkAtLaunchDone: false,
+        sparkAtLandDone: false,
+        coopSide: throwHelper ? -1 : undefined,
+      };
+      if (throwHelper) {
+        throwHelper.task = {
+          kind: 'throw',
+          startTime: now,
+          duration: 1.9,
+          startPos: throwHelper.root.position.clone(),
+          pickPos: pickPos.clone(),
+          dropPos: dropPos.clone(),
+          pieceObj: null,
+          pieceBaseY,
+          sparkAtLaunchDone: true,
+          sparkAtLandDone: true,
+          coopSide: 1,
+        };
+      }
+      catcherA.task = {
+        kind: 'catch',
+        startTime: now,
+        duration: 1.9,
+        startPos: catcherA.root.position.clone(),
+        pickPos: pickPos.clone(),
+        dropPos: dropPos.clone(),
+        pieceObj: null,
+        pieceBaseY,
+        coopSide: catcherB ? -1 : undefined,
+      };
+      if (catcherB) {
+        catcherB.task = {
+          kind: 'catch',
+          startTime: now,
+          duration: 1.9,
+          startPos: catcherB.root.position.clone(),
+          pickPos: pickPos.clone(),
+          dropPos: dropPos.clone(),
+          pieceObj: null,
+          pieceBaseY,
+          coopSide: 1,
+        };
+      }
+      return { dwarfId: primary.id, catcherId: catcherA.id, usedPieceSync: pieceObj !== null };
+    }
+
+    this.setMood('capture', 1.7);
+    const capturer =
+      this.dwarfs.find((d) => (d.id === 'grumpy' || d.id === 'dopey') && !d.task) ?? primary;
+    capturer.task = {
+      kind: 'capture',
+      startTime: now,
+      duration: 1.6,
+      startPos: capturer.root.position.clone(),
+      pickPos: pickPos.clone(),
+      dropPos: dropPos.clone(),
+      pieceObj,
+      pieceBaseY,
+    };
+    return { dwarfId: capturer.id, usedPieceSync: pieceObj !== null };
+  }
+
+  private readonly _pickCenter = new THREE.Vector3();
+  private readonly _pickSphere = new THREE.Sphere(new THREE.Vector3(), 0.66);
+
+  /** Fast zero-allocation hover hit-test against the seven visible dwarfs. */
+  public pickDwarfAtRay(raycaster: THREE.Raycaster): DwarfId | null {
+    if (!this.visible) return null;
+    let closestId: DwarfId | null = null;
+    let closestDistSq = Infinity;
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const d = this.dwarfs[i];
+      if (!d.root.visible) continue;
+      this._pickCenter.set(d.root.position.x, d.root.position.y + 0.68, d.root.position.z);
+      this._pickSphere.center.copy(this._pickCenter);
+      if (raycaster.ray.intersectsSphere(this._pickSphere)) {
+        const distSq = raycaster.ray.origin.distanceToSquared(this._pickCenter);
+        if (distSq < closestDistSq) {
+          closestDistSq = distSq;
+          closestId = d.id;
+        }
+      }
+    }
+    return closestId;
+  }
+
+  public update(t: number, dt: number): void {
+    this.lastAnimTime = t;
+    if (!this.visible) return;
+    const now = performance.now() / 1000;
+
+    this.tryStartSocialScene(t);
+    if (this.bootDangerTimer > 0) {
+      this.bootDangerTimer = Math.max(0, this.bootDangerTimer - dt);
+      if (this.bootDangerTimer === 0) {
+        this.swFleeActive = false;
+        this.dwarfFleeMap.clear();
+      }
+    }
+    this.updateSnowWhite(t, dt);
+
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const d = this.dwarfs[i];
+      if (d.task) {
+        this.updateDwarfTask(d, now, t, dt);
+      } else {
+        this.updateDwarfIdle(d, t, dt);
+      }
+    }
+
+    this.updateSocialScene(t, dt);
+    this.updateSteam(t, dt);
+    this.updateDanceSparks(dt);
+    this.updatePipeFireSparks(dt);
+    this.updateDustMotes(dt);
+    this.updateBoardCracks(dt);
+
+    for (let i = 0; i < this.sparks.length; i++) {
+      const s = this.sparks[i];
+      if (!s.active) continue;
+      s.age += dt;
+      if (s.age >= s.life) {
+        s.active = false;
+        s.points.visible = false;
+        continue;
+      }
+      const count = s.posArr.length / 3;
+      for (let k = 0; k < count; k++) {
+        const b = k * 3;
+        s.velArr[b + 1] -= 3.8 * dt;
+        s.posArr[b] += s.velArr[b] * dt;
+        s.posArr[b + 1] += s.velArr[b + 1] * dt;
+        s.posArr[b + 2] += s.velArr[b + 2] * dt;
+      }
+      (s.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
+  private updateSnowWhite(t: number, dt: number): void {
+    const sw = this.snowWhite;
+    if (!sw) return;
+
+    if (this.snowWhiteReactionTimer > 0 && this.gameEndState === 'none') {
+      this.snowWhiteReactionTimer = Math.max(0, this.snowWhiteReactionTimer - dt);
+      if (this.snowWhiteReactionTimer === 0) this.snowWhiteReaction = 'welcome';
+    }
+
+    const mood = this.snowWhiteReaction;
+    if (this.socialScene?.kind === 'sw-dance') {
+      return;
+    }
+    const canDance = mood === 'welcome' && this.gameEndState === 'none';
+
+    if (!canDance && this.snowWhiteDancing) {
+      this.snowWhiteDancing = false;
+      this.snowWhiteNextDanceAt = t + 9 + Math.random() * 8;
+    }
+
+    if (canDance) {
+      if (!this.snowWhiteDancing && t >= this.snowWhiteNextDanceAt) {
+        this.snowWhiteDancing = true;
+        this.snowWhiteDanceStart = t;
+        this.snowWhiteDanceDuration = 5.6 + Math.random() * 2.2;
+        this.snowWhiteDanceStyle = this.snowWhiteDanceStyle === 0 ? 1 : 0;
+      } else if (this.snowWhiteDancing && t - this.snowWhiteDanceStart >= this.snowWhiteDanceDuration) {
+        this.snowWhiteDancing = false;
+        this.snowWhiteNextDanceAt = t + 11 + Math.random() * 10;
+      }
+    }
+
+    let posX = sw.homePos.x;
+    let posY = sw.homePos.y + Math.sin(t * 1.35) * 0.065;
+    let posZ = sw.homePos.z;
+    let bodyY = 0;
+    let bodyZ = Math.sin(t * 0.85) * 0.025;
+    let lArmX = 0.04;
+    let lArmZ = -0.14;
+    let rArmX = 0.04;
+    let rArmZ = 0.14;
+    let headX = 0.02;
+    let bodyX = 0;
+
+    if (this.snowWhiteDancing) {
+      const dtDance = t - this.snowWhiteDanceStart;
+      const u = dtDance / this.snowWhiteDanceDuration;
+      // Smooth fade envelope in and out of the dance
+      const env = Math.sin(Math.min(1, u) * Math.PI);
+
+      if (this.snowWhiteDanceStyle === 0) {
+        // Waltz twirl: step back clear of board edge & neighboring dwarfs before full spin
+        posX = sw.homePos.x + Math.sin(dtDance * 2.1) * 0.28 * env;
+        posZ = sw.homePos.z - 0.56 * env + (Math.cos(dtDance * 2.1) - 1) * 0.14 * env;
+        posY = sw.homePos.y + (0.06 + Math.abs(Math.sin(dtDance * 4.2)) * 0.14) * env;
+        bodyY = Math.sin(dtDance * 1.55) * Math.PI * 1.25 * env;
+        bodyZ = Math.sin(dtDance * 4.2) * 0.08 * env;
+        lArmX = -1.25 + Math.sin(dtDance * 3.2) * 0.25;
+        lArmZ = -0.58;
+        rArmX = -0.95 - Math.sin(dtDance * 3.2) * 0.25;
+        rArmZ = 0.58;
+        headX = -0.06 + Math.sin(dtDance * 2.8) * 0.06;
+      } else {
+        // Curtain-call glide sway: step back into open clearing with sweeping arms
+        posX = sw.homePos.x + Math.sin(dtDance * 2.6) * 0.32 * env;
+        posZ = sw.homePos.z - 0.52 * env;
+        posY = sw.homePos.y + (0.05 + Math.abs(Math.sin(dtDance * 5.2)) * 0.12) * env;
+        bodyZ = Math.sin(dtDance * 2.6) * 0.11 * env;
+        bodyY = Math.sin(dtDance * 2.6) * 0.42 * env;
+        lArmX = -1.35 + Math.sin(dtDance * 3.8) * 0.5;
+        rArmX = -1.35 - Math.sin(dtDance * 3.8) * 0.5;
+        lArmZ = -0.64;
+        rArmZ = 0.64;
+        headX = -0.05;
+      }
+    } else if (mood === 'thinking') {
+      headX = 0.14 + Math.sin(t * 2.1) * 0.04;
+      rArmX = -1.05;
+      rArmZ = -0.18;
+      lArmX = -0.25;
+    } else if (mood === 'mill' || mood === 'win') {
+      const clap = Math.sin(t * 10.5);
+      lArmX = -1.02;
+      lArmZ = 0.22 + clap * 0.16;
+      rArmX = -1.02;
+      rArmZ = -0.22 - clap * 0.16;
+      posY += Math.abs(Math.sin(t * 4.5)) * 0.08;
+    } else if (mood === 'throwing' || mood === 'placing' || mood === 'moving') {
+      rArmX = -0.95 + Math.sin(t * 5.2) * 0.15;
+      rArmZ = 0.22;
+      lArmX = -0.22;
+    } else if (mood === 'surprised') {
+      lArmX = -1.32;
+      lArmZ = 0.22;
+      rArmX = -1.32;
+      rArmZ = -0.22;
+      headX = -0.12;
+    } else if (mood === 'lose' || mood === 'draw') {
+      bodyX = 0.18 + Math.sin(t * 1.8) * 0.05;
+      lArmX = -0.35;
+      lArmZ = -0.45;
+      rArmX = -0.35;
+      rArmZ = 0.45;
+    } else {
+      lArmZ = -0.12 - Math.sin(t * 1.2) * 0.045;
+      rArmZ = 0.12 + Math.sin(t * 1.2) * 0.045;
+    }
+
+    let swDampSpeed = 5.5;
+    if (this.swFleeActive && this.bootDangerTimer > 0) {
+      posX = this.swFleeX;
+      posZ = this.swFleeZ;
+      posY = sw.homePos.y + Math.abs(Math.sin(t * 15.0)) * 0.22;
+      bodyX = 0.14;
+      bodyZ = Math.sin(t * 15.0) * 0.08;
+      lArmX = -1.1 + Math.sin(t * 15.0) * 0.3;
+      rArmX = -1.1 - Math.sin(t * 15.0) * 0.3;
+      lArmZ = -0.42;
+      rArmZ = 0.42;
+      swDampSpeed = 10.5;
+    }
+
+    const dx = this.lookTarget.x - sw.root.position.x;
+    const dz = this.lookTarget.z - sw.root.position.z;
+    const desiredHeadY = this.snowWhiteDancing
+      ? Math.sin(t * 2.4) * 0.28
+      : THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.58, 0.58);
+
+    sw.root.position.x = THREE.MathUtils.damp(sw.root.position.x, posX, swDampSpeed, dt);
+    sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, posY, 8.5, dt);
+    sw.root.position.z = THREE.MathUtils.damp(sw.root.position.z, posZ, swDampSpeed, dt);
+    sw.body.rotation.y = THREE.MathUtils.damp(sw.body.rotation.y, bodyY, 5.5, dt);
+    sw.body.rotation.z = THREE.MathUtils.damp(sw.body.rotation.z, bodyZ, 6.5, dt);
+    sw.body.rotation.x = THREE.MathUtils.damp(sw.body.rotation.x, bodyX, 6, dt);
+    sw.head.rotation.y = THREE.MathUtils.damp(sw.head.rotation.y, desiredHeadY, 4.5, dt);
+    sw.head.rotation.x = THREE.MathUtils.damp(sw.head.rotation.x, headX, 7, dt);
+    sw.leftArm.rotation.x = THREE.MathUtils.damp(sw.leftArm.rotation.x, lArmX, 8, dt);
+    sw.leftArm.rotation.z = THREE.MathUtils.damp(sw.leftArm.rotation.z, lArmZ, 8, dt);
+    sw.rightArm.rotation.x = THREE.MathUtils.damp(sw.rightArm.rotation.x, rArmX, 8, dt);
+    sw.rightArm.rotation.z = THREE.MathUtils.damp(sw.rightArm.rotation.z, rArmZ, 8, dt);
+
+    // Subtle natural fairy-tale blink pulse (~every 4.6 seconds)
+    if (this.swBlinkLidL && this.swBlinkLidR) {
+      const bPhase = (t + 1.3) % 4.6;
+      const blink = bPhase < 0.18 ? Math.sin((bPhase / 0.18) * Math.PI) : 0;
+      const lidRot = 0.28 + blink * 0.92;
+      this.swBlinkLidL.rotation.x = lidRot;
+      this.swBlinkLidR.rotation.x = lidRot;
+    }
+  }
+
+  private pickNextIdleAct(d: DwarfEntity): DwarfIdleAct {
+    const pool: DwarfIdleAct[] = ['watch', 'cough', 'yawn', 'scratch'];
+    if (!d.toolIsDown) {
+      pool.push('tool', 'tool');
+    }
+    if (d.id !== 'dopey') {
+      pool.push('beard', 'beard');
+    }
+    if (d.id === 'doc') {
+      pool.push('pipe', 'pipe');
+    }
+    if (d.id === 'sneezy' && !d.toolIsDown) {
+      pool.push('sweep', 'sweep');
+    }
+    if (d.toolGroup && !d.toolIsDown) {
+      pool.push('settool');
+    }
+    if (this.peeOccupiedBy === null && performance.now() >= this.peeNextAllowedAtMs) {
+      pool.push('pee');
+    }
+    if (this.teaOccupiedBy === null) pool.push('tea');
+    if (this.readerOccupiedBy === null && !d.toolIsDown) {
+      pool.push('read');
+      if (d.id === 'doc' || d.id === 'sleepy') pool.push('read');
+    }
+    // Bias slightly so every dwarf smoothly rotates across all routines without repeating back-to-back
+    const filtered = pool.filter((a) => a !== d.lastIdleAct);
+    const choices = filtered.length > 0 ? filtered : pool;
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  private countHoldingStill(nowT: number, excludeId?: DwarfId): number {
+    let n = 0;
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const other = this.dwarfs[i];
+      if (other.id !== excludeId && nowT < other.stillUntil) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private nextHoldStillDuration(): number {
+    // Rotating ~1 to 1.8 minute rest for the 1–2 resting dwarfs
+    return 60 + Math.random() * 50;
+  }
+
+  private scheduleAfterAct(d: DwarfEntity, t: number): void {
+    if (this.countHoldingStill(t, d.id) < 2) {
+      d.stillUntil = t + this.nextHoldStillDuration();
+      d.idleNextActAt = d.stillUntil;
+    } else {
+      d.stillUntil = 0;
+      d.idleNextActAt = t + 7.0 + Math.random() * 10.0;
+    }
+  }
+
+  private countActiveIdleActs(excludeId: DwarfId): number {
+    let n = 0;
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const other = this.dwarfs[i];
+      // Exclude quiet seated readers so they never block the rest of the lineup for 3 minutes
+      if (other.id !== excludeId && other.idleAct !== 'signature' && other.idleAct !== 'read') {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  public setGardenActive(
+    active: boolean,
+    mode: 'flowers' | 'pond' | 'veggies' | 'trunks'
+  ): void {
+    const useRake = active && mode !== 'trunks';
+    const wasRake = this.gardenActive && this.gardenMode !== 'trunks';
+    this.gardenActive = active;
+    this.gardenMode = mode;
+
+    if (this.sneezyBroomVisual) this.sneezyBroomVisual.visible = !useRake;
+    if (this.sneezyRakeVisual) this.sneezyRakeVisual.visible = useRake;
+
+    // When entering flower/veggie/pond garden mode, send Sneezy out to rake the beds!
+    if (useRake && !wasRake) {
+      this.gardenWorkQueued = true;
+    }
+    if (!useRake) {
+      this.gardenWorkQueued = false;
+    }
+  }
+
+  private buildSweepSpots(): Array<{ x: number; z: number }> {
+    const rawSpots: Array<[number, number]> =
+      this.gardenActive && this.gardenMode !== 'trunks'
+        ? [
+            [2.75, -2.75],
+            [1.68, 2.75],
+            [-2.75, -1.7],
+            [-1.72, 2.78],
+          ]
+        : [
+            [3.35, -3.35],
+            [1.05, -3.45],
+            [-2.85, -3.15],
+            [3.25, 1.35],
+          ];
+    return rawSpots.map(([rx, rz]) => {
+      let x = rx;
+      let z = rz;
+      for (let pass = 0; pass < 2; pass++) {
+        // Keep Sneezy dry outside the central water basin during pond episodes
+        if (this.gardenActive && this.gardenMode === 'pond') {
+          const pondDist = Math.hypot(x, z);
+          if (pondDist < 1.35) {
+            const nx = pondDist > 0.01 ? x / pondDist : 1;
+            const nz = pondDist > 0.01 ? z / pondDist : 0;
+            x = nx * 1.45;
+            z = nz * 1.45;
+          }
+        }
+        for (let i = 0; i < this.occupiedNodes.length; i++) {
+          const occ = this.occupiedNodes[i];
+          const dx = x - occ.x;
+          const dz = z - occ.z;
+          const dist = Math.hypot(dx, dz);
+          const repulseR = 1.05;
+          if (dist < repulseR) {
+            const nx = dist > 0.001 ? dx / dist : 1;
+            const nz = dist > 0.001 ? dz / dist : 0;
+            const push = (repulseR - dist) * 1.15;
+            x += nx * push;
+            z += nz * push;
+          }
+        }
+        x = THREE.MathUtils.clamp(x, -3.82, 3.82);
+        z = THREE.MathUtils.clamp(z, -3.82, 3.82);
+      }
+      return { x, z };
+    });
+  }
+
+  private updateDwarfIdle(d: DwarfEntity, t: number, dt: number): void {
+    const p = t + d.idlePhase;
+
+    if (d.reactionTimer > 0 && this.gameEndState === 'none') {
+      d.reactionTimer = Math.max(0, d.reactionTimer - dt);
+      if (d.reactionTimer === 0) d.reactionKind = 'none';
+    }
+
+    if (this.isDwarfInSocialScene(d)) {
+      if (d.reactionKind !== 'none') {
+        this.cancelSocialScene();
+      } else {
+        return;
+      }
+    }
+
+    // Active game reactions interrupt ambient idle acts immediately (keep Grumpy's pickaxe strike!)
+    if (d.reactionKind !== 'none' && d.idleAct !== 'signature' && d.idleAct !== 'pickaxe-strike') {
+      if (d.idleAct === 'pee') {
+        this.releasePeeOccupant(d.id);
+      }
+      if (d.idleAct === 'tea') {
+        this.releaseTeaOccupant(d.id);
+      }
+      if (d.idleAct === 'pipe') {
+        this.hideDocPipe();
+      }
+      if (d.idleAct === 'read') {
+        this.hideReadingBook(d, true);
+      }
+      if (d.idleAct === 'sweep') {
+        this.resetSneezyBroomOffset();
+      }
+      if (
+        d.idleAct === 'settool' ||
+        d.idleAct === 'picktool' ||
+        ((d.idleAct === 'tea' || d.idleAct === 'pipe') && d.toolIsDown)
+      ) {
+        this.resetDwarfTool(d);
+      }
+      d.teaCup.visible = false;
+      this.resetDwarfHat(d);
+      this.resetDwarfArmScales(d);
+      d.idleAct = 'signature';
+      d.root.visible = true;
+    }
+
+    // Schedule next varied idle act when quiet (prioritize picking up a rested tool once timer expires)
+    if (d.reactionKind === 'none' && this.gameEndState === 'none' && d.idleAct === 'signature') {
+      if (
+        d.toolIsDown &&
+        d.toolGroup &&
+        t >= d.toolPickUpAt &&
+        t >= d.stillUntil &&
+        this.socialScene === null &&
+        this.countActiveIdleActs(d.id) < 2
+      ) {
+        d.idleAct = 'picktool';
+        d.lastIdleAct = 'picktool';
+        d.idleActStart = t;
+        d.idleActDuration = 2.8;
+      } else if (t >= d.idleNextActAt && t >= d.stillUntil) {
+        if (this.socialScene !== null || this.countActiveIdleActs(d.id) >= 2) {
+          d.idleNextActAt = t + 4.5 + Math.random() * 5.0;
+        } else {
+          let nextAct = this.pickNextIdleAct(d);
+          if (
+            this.gardenWorkQueued &&
+            d.id === 'sneezy' &&
+            this.gardenActive &&
+            this.gardenMode !== 'trunks' &&
+            !d.toolIsDown
+          ) {
+            nextAct = 'sweep';
+            this.gardenWorkQueued = false;
+          } else if (
+            !this.initialReadDone &&
+            d.id === 'doc' &&
+            this.readerOccupiedBy === null &&
+            !d.toolIsDown
+          ) {
+            nextAct = 'read';
+            this.initialReadDone = true;
+          }
+          d.idleAct = nextAct;
+          d.lastIdleAct = nextAct;
+          d.idleActStart = t;
+          d.coughSoundPlayed = false;
+          if (nextAct === 'watch') d.idleActDuration = 3.5;
+          else if (nextAct === 'cough') d.idleActDuration = 2.15;
+          else if (nextAct === 'yawn') d.idleActDuration = 3.9;
+          else if (nextAct === 'tool') d.idleActDuration = 4.4;
+          else if (nextAct === 'scratch') d.idleActDuration = 3.8;
+          else if (nextAct === 'beard') d.idleActDuration = 3.6;
+          else if (nextAct === 'settool' || nextAct === 'picktool') d.idleActDuration = 2.8;
+          else if (nextAct === 'read') {
+            this.bookPickedFromEdge = this.bookOnBoardEdge;
+            d.idleActDuration = this.bookPickedFromEdge ? 185.6 : 183.6; // full 3 min reading + put book down on board edge!
+            this.readerOccupiedBy = d.id;
+            this.initialReadDone = true;
+            if (d.toolGroup && !d.toolIsDown) d.toolGroup.visible = false;
+          } else if (nextAct === 'sweep') {
+            d.idleActDuration = 24.0;
+            this.sweepDustCooldown = 0;
+            this.sweepMoteCooldown = 0;
+            this.sweepLastStrokeSign = 0;
+            this.sweepAudioCooldown = 0;
+            this.sweepSpots = this.buildSweepSpots();
+            const first = this.sweepSpots[0] ?? { x: 3.35, z: -3.35 };
+            this.sweepSafeX = first.x;
+            this.sweepSafeZ = first.z;
+            this.sweepSafeY = BOARD_SURFACE_Y + 0.06;
+            this.sweepStarted = true;
+            this.sweepScrubbingSpot = false;
+          } else if (nextAct === 'pipe') {
+            d.pipePutToolAtStart = Boolean(d.toolGroup && !d.toolIsDown);
+            const putDur = d.pipePutToolAtStart ? 2.4 : 0;
+            const pickDur = d.toolGroup ? 2.8 : 0;
+            const edgeX = d.toolIsDown ? d.toolGroundPos.x : this.getBoardEdgeToolX(d);
+            if (!d.toolIsDown) d.toolGroundPos.set(edgeX, BOARD_EDGE_RAIL_TOP_Y, BOARD_EDGE_RAIL_Z);
+            this.pipeEdgePos.set(this.getBoardEdgeCompanionX(edgeX, d), BOARD_EDGE_RAIL_TOP_Y + 0.036, BOARD_EDGE_RAIL_Z);
+            d.idleActDuration = putDur + (pickDur > 0 ? 13.4 : 10.6);
+            this.pipeSparkDone = false;
+            this.pipeSmokeCooldown = 0;
+          } else if (nextAct === 'pee') {
+            d.peeUseOuthouse = Boolean(this.outhouseController?.isAvailable());
+            d.idleActDuration = d.peeUseOuthouse ? 13.4 : 10.6;
+            this.peeOccupiedBy = d.id;
+            this.peeNextAllowedAtMs = performance.now() + CharacterDirector.PEE_COOLDOWN_MS;
+          } else {
+            d.teaPutToolAtStart = Boolean(d.toolGroup && !d.toolIsDown);
+            d.teaPickToolAtEnd = Boolean(d.toolGroup);
+            d.teaUseCottage = Boolean(this.cottageController?.isAvailable());
+            const putDur = d.teaPutToolAtStart ? 2.4 : 0;
+            const cottageExtra = d.teaUseCottage ? 3.2 : 0;
+            const edgeX = d.toolIsDown ? d.toolGroundPos.x : this.getBoardEdgeToolX(d);
+            if (!d.toolIsDown) d.toolGroundPos.set(edgeX, BOARD_EDGE_RAIL_TOP_Y, BOARD_EDGE_RAIL_Z);
+            d.teaCupEdgePos.set(
+              this.getBoardEdgeCompanionX(edgeX, d),
+              BOARD_EDGE_RAIL_TOP_Y + 0.058,
+              BOARD_EDGE_RAIL_Z
+            );
+            d.idleActDuration = putDur + cottageExtra + (d.teaPickToolAtEnd ? 13.5 : 13.6);
+            d.teaLiquid.visible = true;
+            this.teaOccupiedBy = d.id;
+          }
+        }
+      }
+    }
+
+    let posX = d.homePos.x;
+    let posZ = d.homePos.z;
+    let rootRotY = d.homeRotY;
+    let yOff = Math.sin(p * 1.6) * 0.048;
+    let bodyZ = 0;
+    let bodyX = 0;
+    let headX = 0;
+    let headY = 0;
+    let headZ = 0;
+    let lArmX = 0;
+    let rArmX = 0;
+    let lArmZ = -0.1;
+    let rArmZ = 0.1;
+    let snapTransform = false;
+
+    if (d.reactionKind === 'cheer') {
+      yOff = Math.abs(Math.sin(p * 7.5)) * 0.34;
+      lArmX = -2.45 + Math.sin(p * 11) * 0.25;
+      rArmX = -2.45 - Math.sin(p * 11) * 0.25;
+      bodyZ = Math.sin(p * 7.5) * 0.14;
+      rootRotY += Math.sin(p * 4.5) * 0.08;
+    } else if (d.reactionKind === 'applaud') {
+      const clapElapsed = Math.max(0, t - this.applauseStartTime);
+      const isWhistling =
+        this.gameEndState === 'lose' &&
+        d.id === 'happy' &&
+        ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
+          (clapElapsed >= 3.7 && clapElapsed <= 4.72));
+      if (isWhistling) {
+        yOff = 0.08 + Math.abs(Math.sin(t * 9.0)) * 0.08;
+        headX = -0.34 + Math.sin(t * 14.0) * 0.03;
+        bodyX = -0.08;
+        lArmX = -2.25 + Math.sin(t * 10.0) * 0.14;
+        lArmZ = -0.36;
+        rArmX = -1.75;
+        rArmZ = 0.18;
+      } else {
+        const clapFreq = 19.5 + (d.index % 3) * 2.2;
+        const clapPhase = d.index * 0.91;
+        const clapClose = Math.pow(0.5 + 0.5 * Math.sin(t * clapFreq + clapPhase), 0.72);
+        yOff = Math.abs(Math.sin(p * 4.5)) * 0.055 + clapClose * 0.018;
+        lArmX = -1.18;
+        rArmX = -1.18;
+        lArmZ = 0.28 + clapClose * 0.18;
+        rArmZ = -0.28 - clapClose * 0.18;
+        headX = 0.08 + Math.sin(p * 5.2) * 0.05;
+      }
+    } else if (d.reactionKind === 'surprised') {
+      yOff = Math.abs(Math.sin(p * 9.0)) * 0.16;
+      lArmX = -1.9;
+      rArmX = -1.9;
+      headX = -0.18;
+    } else if (d.idleAct !== 'signature') {
+      const u = (t - d.idleActStart) / Math.max(0.001, d.idleActDuration);
+
+      if (u >= 1.0) {
+        if (d.idleAct === 'pee') {
+          this.releasePeeOccupant(d.id);
+        }
+        if (d.idleAct === 'tea') {
+          this.releaseTeaOccupant(d.id);
+        }
+        if (d.idleAct === 'pipe') {
+          this.hideDocPipe();
+        }
+        if (d.idleAct === 'read') {
+          this.placeReadingBookOnBoardEdge(d);
+        }
+        if (d.idleAct === 'sweep') {
+          this.resetSneezyBroomOffset();
+        }
+        if ((d.idleAct === 'tea' || d.idleAct === 'pipe') && d.toolIsDown) {
+          this.resetDwarfTool(d);
+        }
+        d.teaCup.visible = false;
+        this.resetDwarfHat(d);
+        this.resetDwarfArmScales(d);
+        d.idleAct = 'signature';
+        d.root.visible = true;
+        this.scheduleAfterAct(d, t);
+      } else if (d.idleAct === 'watch') {
+        // SEQUENCE 1: Raises left arm wristwatch, leans head in to inspect, sighs/shakes head
+        const raise = Math.min(1, u / 0.18);
+        const drop = u > 0.82 ? (u - 0.82) / 0.18 : 0;
+        const hold = raise * (1 - drop);
+        lArmX = -1.68 * hold;
+        lArmZ = (0.76 + Math.sin(t * 6) * 0.03) * hold - 0.1 * (1 - hold);
+        rArmX = (-0.36 + Math.sin(t * 8.5) * 0.14) * hold;
+        headX = 0.36 * hold;
+        headY = (u > 0.62 && u < 0.82 ? Math.sin(t * 10) * 0.24 : 0.28) * hold;
+        bodyX = 0.11 * hold;
+      } else if (d.idleAct === 'cough') {
+        // SEQUENCE 2: Hand to mouth double-cough jerk + fitting mini dwarf cough sound!
+        if (!d.coughSoundPlayed && u >= 0.2) {
+          d.coughSoundPlayed = true;
+          woodAudio.playDwarfCough(DWARF_COUGH_PITCH[d.id]);
+        }
+        const cover = u < 0.16 ? u / 0.16 : u > 0.72 ? 1 - (u - 0.72) / 0.28 : 1;
+        rArmX = -1.78 * cover;
+        rArmZ = -0.62 * cover + 0.1 * (1 - cover);
+        lArmX = -0.35 * cover;
+        // Tightly synced to the two sharp bursts inside dwarf_cough.wav (0.0s & 0.32s)
+        const puff1 = u >= 0.2 && u <= 0.32 ? Math.sin(((u - 0.2) / 0.12) * Math.PI) : 0;
+        const puff2 = u >= 0.35 && u <= 0.48 ? Math.sin(((u - 0.35) / 0.13) * Math.PI) : 0;
+        const jerk = Math.max(puff1, puff2);
+        bodyX = 0.5 * jerk;
+        headX = 0.52 * jerk - 0.08 * cover;
+        yOff += 0.13 * jerk;
+      } else if (d.idleAct === 'yawn') {
+        // SEQUENCE 3: Boring huge stretch & yawn, then heavy tired exhale droop
+        if (u < 0.25) {
+          const k = u / 0.25;
+          lArmX = -2.42 * k;
+          lArmZ = -0.62 * k - 0.1 * (1 - k);
+          rArmX = -2.42 * k;
+          rArmZ = 0.62 * k + 0.1 * (1 - k);
+          headX = -0.52 * k;
+          bodyX = -0.22 * k;
+          yOff += 0.13 * k;
+        } else if (u < 0.68) {
+          const shimmer = Math.sin(t * 5.2) * 0.08;
+          lArmX = -2.42 + shimmer;
+          lArmZ = -0.62;
+          rArmX = -2.42 - shimmer;
+          rArmZ = 0.62;
+          headX = -0.52 + Math.sin(t * 3.0) * 0.05;
+          bodyX = -0.22;
+          yOff += 0.14;
+        } else {
+          const k = (u - 0.68) / 0.32;
+          lArmX = THREE.MathUtils.lerp(-2.42, 0.06, k);
+          lArmZ = THREE.MathUtils.lerp(-0.62, -0.06, k);
+          rArmX = THREE.MathUtils.lerp(-2.42, 0.06, k);
+          rArmZ = THREE.MathUtils.lerp(0.62, 0.06, k);
+          headX = THREE.MathUtils.lerp(-0.52, 0.28, Math.min(1, k * 1.4));
+          bodyX = THREE.MathUtils.lerp(-0.22, 0.16, Math.min(1, k * 1.4));
+          yOff += 0.14 * (1 - k);
+        }
+      } else if (d.idleAct === 'pee') {
+        // SEQUENCE 4: Urgent wiggle, scurries into the wooden outhouse with heart-cutout door (or void if woods off), returns relieved!
+        if (d.peeUseOuthouse && this.outhouseController) {
+          const route = this.outhouseController.getDoorRoute();
+          const elapsed = t - d.idleActStart;
+          const startX = d.homePos.x;
+          const startZ = d.homePos.z;
+          const enterFaceY = route.doorFacingY + Math.PI;
+          const exitFaceY = route.doorFacingY;
+
+          // Smooth quadratic arc keeping path cleanly behind the dwarf lineup and Snow White
+          const ctrlX = THREE.MathUtils.lerp(startX, route.approachPos.x, 0.42);
+          const ctrlZ = Math.min(startZ, -8.15);
+          const evalArc = (uArc: number, reverse = false) => {
+            const k = reverse ? 1 - uArc : uArc;
+            const inv = 1 - k;
+            const x = inv * inv * startX + 2 * inv * k * ctrlX + k * k * route.thresholdPos.x;
+            const z = inv * inv * startZ + 2 * inv * k * ctrlZ + k * k * route.thresholdPos.z;
+            const tx = 2 * inv * (ctrlX - startX) + 2 * k * (route.thresholdPos.x - ctrlX);
+            const tz = 2 * inv * (ctrlZ - startZ) + 2 * k * (route.thresholdPos.z - ctrlZ);
+            return { x, z, dirX: reverse ? -tx : tx, dirZ: reverse ? -tz : tz };
+          };
+
+          if (elapsed < 1.2) {
+            // 1. Urgent wiggle dance
+            d.root.visible = true;
+            this.outhouseController.setDoorOpen(0);
+            bodyZ = Math.sin(t * 24) * 0.19;
+            yOff = Math.abs(Math.sin(t * 18)) * 0.14;
+            lArmX = -0.72;
+            lArmZ = 0.36;
+            rArmX = -0.72;
+            rArmZ = -0.36;
+            headY = Math.sin(t * 11) * 0.42;
+          } else if (elapsed < 3.1) {
+            // 2. Scurry behind lineup to outhouse doorstep
+            d.root.visible = true;
+            this.outhouseController.setDoorOpen(0);
+            const k = (elapsed - 1.2) / 1.9;
+            const pt = evalArc(k, false);
+            posX = pt.x;
+            posZ = pt.z;
+            rootRotY = Math.atan2(pt.dirX, pt.dirZ);
+            yOff = Math.abs(Math.sin(k * Math.PI * 6)) * 0.18;
+            lArmX = Math.sin(t * 20) * 0.85;
+            rArmX = -Math.sin(t * 20) * 0.85;
+            bodyX = 0.22;
+            snapTransform = true;
+          } else if (elapsed < 3.8) {
+            // 3. Open heart-cutout wooden door
+            d.root.visible = true;
+            const k = (elapsed - 3.1) / 0.7;
+            const reach = Math.sin(k * Math.PI);
+            posX = route.thresholdPos.x;
+            posZ = route.thresholdPos.z;
+            rootRotY = enterFaceY;
+            lArmX = -0.95 * reach;
+            lArmZ = 0.18 * reach;
+            bodyX = 0.12 * reach;
+            if (k >= 0.26) this.outhouseController.setDoorOpen(1);
+            snapTransform = true;
+          } else if (elapsed < 4.55) {
+            // 4. Step inside wooden shed & close door behind him
+            const k = (elapsed - 3.8) / 0.75;
+            posX = THREE.MathUtils.lerp(route.thresholdPos.x, route.insidePos.x, k);
+            posZ = THREE.MathUtils.lerp(route.thresholdPos.z, route.insidePos.z, k);
+            rootRotY = enterFaceY;
+            yOff = Math.abs(Math.sin(k * Math.PI * 2)) * 0.07;
+            d.root.visible = k < 0.68;
+            this.outhouseController.setDoorOpen(k < 0.82 ? 1 : 0);
+            snapTransform = true;
+          } else if (elapsed < 8.15) {
+            // 5. Privacy inside with door shut
+            d.root.visible = false;
+            posX = route.insidePos.x;
+            posZ = route.insidePos.z;
+            this.outhouseController.setDoorOpen(0);
+            snapTransform = true;
+          } else if (elapsed < 8.85) {
+            // 6. Open door from inside
+            d.root.visible = false;
+            posX = route.insidePos.x;
+            posZ = route.insidePos.z;
+            this.outhouseController.setDoorOpen(1);
+            snapTransform = true;
+          } else if (elapsed < 9.6) {
+            // 7. Come out relieved onto doorstep
+            const k = (elapsed - 8.85) / 0.75;
+            d.root.visible = k > 0.14;
+            posX = THREE.MathUtils.lerp(route.insidePos.x, route.thresholdPos.x, k);
+            posZ = THREE.MathUtils.lerp(route.insidePos.z, route.thresholdPos.z, k);
+            rootRotY = exitFaceY;
+            yOff = Math.abs(Math.sin(k * Math.PI * 2)) * 0.08;
+            this.outhouseController.setDoorOpen(1);
+            snapTransform = true;
+          } else if (elapsed < 10.2) {
+            // 8. Pull heart-cutout door gently shut behind him
+            const k = (elapsed - 9.6) / 0.6;
+            const reach = Math.sin(k * Math.PI);
+            d.root.visible = true;
+            posX = route.thresholdPos.x;
+            posZ = route.thresholdPos.z;
+            rootRotY = exitFaceY - 0.42 * reach;
+            rArmX = -0.92 * reach;
+            rArmZ = -0.2 * reach;
+            if (k >= 0.35) this.outhouseController.setDoorOpen(0);
+            snapTransform = true;
+          } else if (elapsed < 12.2) {
+            // 9. Trot briskly back along path behind Snow White to initial spot
+            d.root.visible = true;
+            this.outhouseController.setDoorOpen(0);
+            const k = (elapsed - 10.2) / 2.0;
+            const ease = k * k * (3 - 2 * k);
+            const pt = evalArc(ease, true);
+            posX = pt.x;
+            posZ = pt.z;
+            const walkRot = Math.atan2(pt.dirX, pt.dirZ);
+            rootRotY = k > 0.8 ? THREE.MathUtils.lerp(walkRot, d.homeRotY, (k - 0.8) / 0.2) : walkRot;
+            yOff = Math.abs(Math.sin(k * Math.PI * 4)) * 0.14;
+            lArmX = Math.sin(t * 12) * 0.52;
+            rArmX = -Math.sin(t * 12) * 0.52;
+            snapTransform = true;
+          } else {
+            // 10. Relieved bounce back at home!
+            d.root.visible = true;
+            const k = Math.min(1, (elapsed - 12.2) / 1.2);
+            bodyZ = Math.sin(t * 24) * 0.15 * (1 - k);
+            yOff = Math.abs(Math.sin(k * Math.PI * 2)) * 0.18;
+            lArmX = -0.35;
+            rArmX = -0.35;
+          }
+        } else {
+          const exitX = d.homePos.x < 0 ? -9.8 : 9.8;
+          const exitZ = d.homePos.z - 1.3;
+          const dirSign = exitX < d.homePos.x ? -1 : 1;
+
+          if (u < 0.14) {
+            bodyZ = Math.sin(t * 24) * 0.19;
+            yOff = Math.abs(Math.sin(t * 18)) * 0.14;
+            lArmX = -0.72;
+            lArmZ = 0.36;
+            rArmX = -0.72;
+            rArmZ = -0.36;
+            headY = Math.sin(t * 11) * 0.42;
+          } else if (u < 0.34) {
+            const k = (u - 0.14) / 0.2;
+            posX = THREE.MathUtils.lerp(d.homePos.x, exitX, k * k);
+            posZ = THREE.MathUtils.lerp(d.homePos.z, exitZ, k);
+            yOff = Math.abs(Math.sin(k * Math.PI * 5)) * 0.2;
+            rootRotY = dirSign * (Math.PI * 0.48);
+            lArmX = Math.sin(t * 20) * 0.85;
+            rArmX = -Math.sin(t * 20) * 0.85;
+            bodyX = 0.24;
+            snapTransform = true;
+          } else if (u < 0.7) {
+            d.root.visible = false;
+            posX = exitX;
+            posZ = exitZ;
+            snapTransform = true;
+          } else if (u < 0.9) {
+            d.root.visible = true;
+            const k = (u - 0.7) / 0.2;
+            posX = THREE.MathUtils.lerp(exitX, d.homePos.x, 1 - Math.pow(1 - k, 2));
+            posZ = THREE.MathUtils.lerp(exitZ, d.homePos.z, k);
+            yOff = Math.abs(Math.sin(k * Math.PI * 4)) * 0.14;
+            rootRotY = -dirSign * (Math.PI * 0.48);
+            lArmX = Math.sin(t * 12) * 0.52;
+            rArmX = -Math.sin(t * 12) * 0.52;
+            snapTransform = true;
+          } else {
+            d.root.visible = true;
+            const k = (u - 0.9) / 0.1;
+            bodyZ = Math.sin(t * 24) * 0.16 * (1 - k);
+            yOff = Math.abs(Math.sin(k * Math.PI * 2)) * 0.19;
+            lArmX = -0.35;
+            rArmX = -0.35;
+          }
+        }
+      } else if (d.idleAct === 'tea') {
+        // SEQUENCE 5: Sets specific tool on board edge, brews tea off-stage, drinks for 2.0s, sets empty cup down, then takes tool back!
+        const exitX = d.homePos.x < 0 ? -9.8 : 9.8;
+        const exitZ = d.homePos.z - 1.3;
+        const dirSign = exitX < d.homePos.x ? -1 : 1;
+        const elapsed = t - d.idleActStart;
+        const putDur = d.teaPutToolAtStart ? 2.4 : 0;
+        const cottageExtra = d.teaUseCottage && this.cottageController ? 3.2 : 0;
+        const edgeX = d.toolGroundPos.x;
+        const cupEdgeX = d.teaCupEdgePos.x;
+        const sRaw = elapsed - putDur;
+        const s = sRaw - cottageExtra;
+
+        if (putDur > 0 && elapsed < putDur) {
+          d.teaCup.visible = false;
+          d.teaLiquid.visible = true;
+          if (elapsed < 0.9) {
+            const k = elapsed / 0.9;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(d.homePos.x, edgeX, ease);
+            posZ = THREE.MathUtils.lerp(d.homePos.z, BOARD_EDGE_STAND_Z, ease);
+            bodyX = 0.28 * ease;
+            headX = 0.18 * ease;
+            if (d.toolArm === d.leftArm) {
+              lArmX = -0.65 * ease;
+              lArmZ = 0.1 * ease;
+            } else {
+              rArmX = -0.65 * ease;
+              rArmZ = -0.1 * ease;
+            }
+          } else if (elapsed < 1.55) {
+            const k = (elapsed - 0.9) / 0.65;
+            const reach = Math.sin(k * Math.PI);
+            posX = edgeX;
+            posZ = BOARD_EDGE_STAND_Z;
+            bodyX = 0.36;
+            headX = 0.24;
+            yOff = -0.04 * reach;
+            if (d.toolArm === d.leftArm) {
+              lArmX = -0.92 - 0.12 * reach;
+              lArmZ = 0.1;
+            } else {
+              rArmX = -0.92 - 0.12 * reach;
+              rArmZ = -0.1;
+            }
+            if (!d.toolIsDown && elapsed >= 1.25) {
+              this.placeToolFlushOnBoardSide(d);
+              d.toolIsDown = true;
+              d.toolPickUpAt = t + 30;
+            }
+          } else {
+            const k = (elapsed - 1.55) / 0.85;
+            const ease = k * k * (3 - 2 * k);
+            posX = edgeX;
+            posZ = BOARD_EDGE_STAND_Z;
+            bodyX = 0.36 * (1 - ease);
+            headX = 0.24 * (1 - ease);
+            if (d.toolArm === d.leftArm) {
+              lArmX = -0.92 * (1 - ease);
+              lArmZ = 0.1 * (1 - ease) - 0.1 * ease;
+            } else {
+              rArmX = -0.92 * (1 - ease);
+              rArmZ = -0.1 * (1 - ease) + 0.1 * ease;
+            }
+          }
+        } else if (d.teaUseCottage && this.cottageController && sRaw < 9.0) {
+          // Walk along the cobble path behind Snow White to the fairy-tale cottage, open the door,
+          // step inside to brew tea, come back out holding the steaming cup, close the door, and return!
+          const route = this.cottageController.getDoorRoute();
+          const startX = putDur > 0 ? edgeX : d.homePos.x;
+          const startZ = putDur > 0 ? BOARD_EDGE_STAND_Z : d.homePos.z;
+          const enterFaceY = route.doorFacingY + Math.PI;
+          const exitFaceY = route.doorFacingY;
+
+          // Smooth quadratic arc staying behind the dwarf lineup and Snow White
+          const ctrlX = THREE.MathUtils.lerp(startX, route.approachPos.x, 0.38);
+          const ctrlZ = Math.min(startZ, -8.35);
+
+          const evalArc = (uArc: number, reverse = false) => {
+            const k = reverse ? 1 - uArc : uArc;
+            const inv = 1 - k;
+            const x = inv * inv * startX + 2 * inv * k * ctrlX + k * k * route.thresholdPos.x;
+            const z = inv * inv * startZ + 2 * inv * k * ctrlZ + k * k * route.thresholdPos.z;
+            const tx = 2 * inv * (ctrlX - startX) + 2 * k * (route.thresholdPos.x - ctrlX);
+            const tz = 2 * inv * (ctrlZ - startZ) + 2 * k * (route.thresholdPos.z - ctrlZ);
+            return { x, z, dirX: reverse ? -tx : tx, dirZ: reverse ? -tz : tz };
+          };
+
+          if (sRaw < 2.0) {
+            // 1. Trot from board edge / lineup along cobble path to cottage doorstep
+            d.root.visible = true;
+            d.teaCup.visible = false;
+            d.teaLiquid.visible = true;
+            this.cottageController.setDoorOpen(0);
+            const k = sRaw / 2.0;
+            const pt = evalArc(k, false);
+            posX = pt.x;
+            posZ = pt.z;
+            rootRotY = Math.atan2(pt.dirX, pt.dirZ);
+            yOff = Math.abs(Math.sin(k * Math.PI * 5)) * 0.14;
+            lArmX = Math.sin(t * 15) * 0.55;
+            rArmX = -Math.sin(t * 15) * 0.55;
+            snapTransform = true;
+          } else if (sRaw < 2.75) {
+            // 2. Reach brass knob & swing cottage door open
+            d.root.visible = true;
+            d.teaCup.visible = false;
+            const k = (sRaw - 2.0) / 0.75;
+            const reach = Math.sin(Math.min(1, k) * Math.PI);
+            posX = route.thresholdPos.x;
+            posZ = route.thresholdPos.z;
+            rootRotY = enterFaceY;
+            rArmX = -0.95 * reach;
+            rArmZ = -0.18 * reach;
+            bodyX = 0.12 * reach;
+            if (k >= 0.28) this.cottageController.setDoorOpen(1);
+            snapTransform = true;
+          } else if (sRaw < 3.65) {
+            // 3. Step inside through the glowing doorway; close door behind him
+            const k = (sRaw - 2.75) / 0.9;
+            posX = THREE.MathUtils.lerp(route.thresholdPos.x, route.insidePos.x, k);
+            posZ = THREE.MathUtils.lerp(route.thresholdPos.z, route.insidePos.z, k);
+            rootRotY = enterFaceY;
+            yOff = Math.abs(Math.sin(k * Math.PI * 2)) * 0.08;
+            d.teaCup.visible = false;
+            d.root.visible = k < 0.72;
+            this.cottageController.setDoorOpen(k < 0.85 ? 1 : 0);
+            snapTransform = true;
+          } else if (sRaw < 5.15) {
+            // 4. Inside brewing cozy hot tea with door closed
+            d.root.visible = false;
+            d.teaCup.visible = false;
+            posX = route.insidePos.x;
+            posZ = route.insidePos.z;
+            this.cottageController.setDoorOpen(0);
+            snapTransform = true;
+          } else if (sRaw < 5.85) {
+            // 5. Door swings open warmly from inside
+            d.root.visible = false;
+            d.teaCup.visible = false;
+            posX = route.insidePos.x;
+            posZ = route.insidePos.z;
+            this.cottageController.setDoorOpen(1);
+            snapTransform = true;
+          } else if (sRaw < 6.75) {
+            // 6. Emerge carrying the steaming porcelain cup of tea!
+            const k = (sRaw - 5.85) / 0.9;
+            d.root.visible = k > 0.12;
+            d.teaCup.visible = d.root.visible;
+            d.teaLiquid.visible = true;
+            posX = THREE.MathUtils.lerp(route.insidePos.x, route.thresholdPos.x, k);
+            posZ = THREE.MathUtils.lerp(route.insidePos.z, route.thresholdPos.z, k);
+            rootRotY = exitFaceY;
+            yOff = Math.abs(Math.sin(k * Math.PI * 2)) * 0.06;
+            rArmX = -1.05;
+            rArmZ = 0.08;
+            lArmX = Math.sin(t * 9) * 0.18;
+            this.cottageController.setDoorOpen(1);
+            snapTransform = true;
+          } else if (sRaw < 7.35) {
+            // 7. Pause on doorstep & gently pull the cottage door shut with left hand
+            const k = (sRaw - 6.75) / 0.6;
+            const reach = Math.sin(k * Math.PI);
+            d.root.visible = true;
+            d.teaCup.visible = true;
+            d.teaLiquid.visible = true;
+            posX = route.thresholdPos.x;
+            posZ = route.thresholdPos.z;
+            rootRotY = exitFaceY + 0.45 * reach;
+            rArmX = -1.05;
+            rArmZ = 0.08;
+            lArmX = -0.95 * reach;
+            lArmZ = 0.25 * reach;
+            if (k >= 0.35) this.cottageController.setDoorOpen(0);
+            snapTransform = true;
+          } else {
+            // 8. Walk back along cobble path behind Snow White to initial position with steaming cup
+            d.root.visible = true;
+            d.teaCup.visible = true;
+            d.teaLiquid.visible = true;
+            this.cottageController.setDoorOpen(0);
+            const k = (sRaw - 7.35) / 1.65;
+            const ease = k * k * (3 - 2 * k);
+            const pt = evalArc(ease, true);
+            posX = pt.x;
+            posZ = pt.z;
+            const walkRot = Math.atan2(pt.dirX, pt.dirZ);
+            rootRotY = k > 0.8 ? THREE.MathUtils.lerp(walkRot, d.homeRotY, (k - 0.8) / 0.2) : walkRot;
+            yOff = Math.abs(Math.sin(k * Math.PI * 4)) * 0.07;
+            rArmX = -1.05;
+            rArmZ = 0.08;
+            lArmX = Math.sin(t * 10) * 0.22;
+            snapTransform = true;
+          }
+        } else if (!d.teaUseCottage && s < 2.0) {
+          d.teaCup.visible = false;
+          d.teaLiquid.visible = true;
+          const k = s / 2.0;
+          const startX = putDur > 0 ? edgeX : d.homePos.x;
+          const startZ = putDur > 0 ? BOARD_EDGE_STAND_Z : d.homePos.z;
+          posX = THREE.MathUtils.lerp(startX, exitX, k * k);
+          posZ = THREE.MathUtils.lerp(startZ, exitZ, k);
+          yOff = Math.abs(Math.sin(k * Math.PI * 4)) * 0.16;
+          rootRotY = dirSign * (Math.PI * 0.48);
+          lArmX = Math.sin(t * 16) * 0.65;
+          rArmX = -Math.sin(t * 16) * 0.65;
+          snapTransform = true;
+        } else if (!d.teaUseCottage && s < 3.8) {
+          d.teaCup.visible = false;
+          d.root.visible = false;
+          posX = exitX;
+          posZ = exitZ;
+          snapTransform = true;
+        } else if (!d.teaUseCottage && s < 5.8) {
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = true;
+          const k = (s - 3.8) / 2.0;
+          posX = THREE.MathUtils.lerp(exitX, d.homePos.x, 1 - Math.pow(1 - k, 2));
+          posZ = THREE.MathUtils.lerp(exitZ, d.homePos.z, k);
+          yOff = Math.abs(Math.sin(k * Math.PI * 3)) * 0.08;
+          rootRotY = -dirSign * (Math.PI * 0.48);
+          rArmX = -1.05;
+          rArmZ = 0.08;
+          lArmX = Math.sin(t * 10) * 0.25;
+          snapTransform = true;
+        } else if (s < 6.5) {
+          // Raise cup from right hand cleanly up close to the dwarf's mouth
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = true;
+          const k = (s - 5.8) / 0.7;
+          const ease = k * k * (3 - 2 * k);
+          rArmX = THREE.MathUtils.lerp(-1.05, -2.02, ease);
+          rArmZ = THREE.MathUtils.lerp(0.08, -0.68, ease);
+          headX = THREE.MathUtils.lerp(0.04, -0.18, ease);
+          bodyX = -0.04 * ease;
+        } else if (s < 8.5) {
+          // Hold cup right at the mouth for a full 2.0 seconds while sipping warmly
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = true;
+          const sipWave = Math.sin(((s - 6.5) / 2.0) * Math.PI);
+          rArmX = -2.02;
+          rArmZ = -0.68;
+          headX = -0.22 - sipWave * 0.08;
+          bodyX = -0.05 - sipWave * 0.03;
+          yOff += 0.03 * sipWave;
+        } else if (d.teaPickToolAtEnd) {
+          // Dwarf has a tool resting on the board edge: set empty cup down on the edge, then pick tool back up!
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = false;
+          if (s < 9.5) {
+            const k = (s - 8.5) / 1.0;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(d.homePos.x, cupEdgeX, ease);
+            posZ = THREE.MathUtils.lerp(d.homePos.z, BOARD_EDGE_STAND_Z, ease);
+            rArmX = THREE.MathUtils.lerp(-2.02, -0.88, ease);
+            rArmZ = THREE.MathUtils.lerp(-0.68, -0.08, ease);
+            headX = THREE.MathUtils.lerp(-0.22, 0.24, ease);
+            bodyX = THREE.MathUtils.lerp(-0.05, 0.34, ease);
+          } else if (s < 10.7) {
+            const k = (s - 9.5) / 1.2;
+            const ease = k * k * (3 - 2 * k);
+            const reach = Math.sin(k * Math.PI);
+            posX = THREE.MathUtils.lerp(cupEdgeX, edgeX, ease);
+            posZ = BOARD_EDGE_STAND_Z;
+            bodyX = 0.34;
+            headX = 0.24;
+            yOff = -0.04 * reach;
+            if (d.toolArm === d.leftArm) {
+              lArmX = -0.92 - 0.1 * reach;
+              lArmZ = 0.1;
+              rArmX = THREE.MathUtils.lerp(-0.88, 0, ease);
+            } else {
+              rArmX = -0.92 - 0.1 * reach;
+              rArmZ = -0.1;
+            }
+            if (d.toolIsDown && s >= 10.2) {
+              this.resetDwarfTool(d);
+            }
+          } else if (s < 11.7) {
+            const k = (s - 10.7) / 1.0;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(edgeX, d.homePos.x, ease);
+            posZ = THREE.MathUtils.lerp(BOARD_EDGE_STAND_Z, d.homePos.z, ease);
+            bodyX = 0.34 * (1 - ease);
+            headX = 0.24 * (1 - ease);
+            if (d.toolArm === d.leftArm) {
+              lArmX = -0.92 * (1 - ease);
+              lArmZ = 0.1 * (1 - ease) - 0.1 * ease;
+            } else {
+              rArmX = -0.92 * (1 - ease);
+              rArmZ = -0.1 * (1 - ease) + 0.1 * ease;
+            }
+          } else {
+            headX = Math.sin(t * 2.1) * 0.04;
+          }
+        } else if (s < 9.35) {
+          // Happy (no handheld tool): lean forward & lower empty cup smoothly down onto the ground
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = false;
+          const k = (s - 8.5) / 0.85;
+          const ease = k * k * (3 - 2 * k);
+          rArmX = THREE.MathUtils.lerp(-2.02, -0.58, ease);
+          rArmZ = THREE.MathUtils.lerp(-0.68, -0.08, ease);
+          headX = THREE.MathUtils.lerp(-0.22, 0.24, ease);
+          bodyX = THREE.MathUtils.lerp(-0.05, 0.36, ease);
+          yOff = THREE.MathUtils.lerp(0.03, -0.08, ease);
+        } else if (s < 10.0) {
+          // Stand back up satisfied while the empty cup stays resting flat on the ground
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = false;
+          const k = (s - 9.35) / 0.65;
+          const ease = k * k * (3 - 2 * k);
+          rArmX = THREE.MathUtils.lerp(-0.58, 0, ease);
+          rArmZ = THREE.MathUtils.lerp(-0.08, 0.1, ease);
+          headX = THREE.MathUtils.lerp(0.24, 0, ease);
+          bodyX = THREE.MathUtils.lerp(0.36, 0, ease);
+          yOff = THREE.MathUtils.lerp(-0.08, 0, ease);
+        } else {
+          // Finished cup sits quietly on the ground in front of the dwarf
+          d.root.visible = true;
+          d.teaCup.visible = true;
+          d.teaLiquid.visible = false;
+          headX = Math.sin(t * 2.1) * 0.04;
+        }
+      } else if (d.idleAct === 'tool') {
+        // SEQUENCE 6: Each dwarf actively uses his signature handheld item in its typical manner!
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        switch (d.id) {
+          case 'doc': {
+            // Raises glowing lantern high & sweeps it side-to-side peering around
+            rArmX = -2.1 * env;
+            rArmZ = (0.35 + Math.sin(u * Math.PI * 4) * 0.42) * env;
+            headY = Math.sin(u * Math.PI * 4) * 0.45 * env;
+            headX = -0.08 * env;
+            bodyX = 0.08 * env;
+            break;
+          }
+          case 'grumpy': {
+            // Swings carved pickaxe overhead & strikes firmly downward in mining swings
+            const swingPhase = (u * 3) % 1;
+            const strike = swingPhase < 0.45
+              ? Math.sin((swingPhase / 0.45) * Math.PI * 0.5)
+              : 1 - (swingPhase - 0.45) / 0.55;
+            rArmX = THREE.MathUtils.lerp(-2.55, -0.35, strike) * env;
+            rArmZ = 0.12 * env;
+            bodyX = THREE.MathUtils.lerp(-0.18, 0.36, strike) * env;
+            headX = 0.18 * strike * env;
+            yOff += Math.abs(Math.sin(u * Math.PI * 3)) * 0.12 * env;
+            break;
+          }
+          case 'happy': {
+            // Joyful rhythmic clapping jig with lively bounce
+            const clap = Math.sin(t * 14);
+            lArmX = -1.25 * env;
+            rArmX = -1.25 * env;
+            lArmZ = (0.28 + clap * 0.2) * env;
+            rArmZ = (-0.28 - clap * 0.2) * env;
+            yOff += Math.abs(Math.sin(t * 7)) * 0.18 * env;
+            bodyZ = Math.sin(t * 3.5) * 0.12 * env;
+            break;
+          }
+          case 'bashful': {
+            // Shyly lifts golden wildflower right up to his nose to sniff it
+            lArmX = -1.82 * env;
+            lArmZ = 0.56 * env;
+            headX = (0.22 + Math.sin(t * 6) * 0.06) * env;
+            headY = Math.sin(t * 2.2) * 0.2 * env;
+            bodyZ = Math.sin(t * 2.2) * 0.09 * env;
+            break;
+          }
+          case 'sleepy': {
+            // Hugs fluffy bedtime pillow snugly against his cheek & sways dreamily
+            lArmX = -1.55 * env;
+            lArmZ = 0.62 * env;
+            headX = 0.18 * env;
+            bodyZ = (0.2 + Math.sin(t * 2.0) * 0.08) * env;
+            yOff = Math.sin(t * 2.0) * 0.04;
+            break;
+          }
+          case 'sneezy': {
+            // Sweeps cleanly left & right with twig broom, then dabs nose with handkerchief
+            if (u < 0.72) {
+              const sweep = Math.sin(u * Math.PI * 8);
+              rArmX = -0.85 * env;
+              rArmZ = (0.22 + sweep * 0.42) * env;
+              bodyZ = sweep * 0.14 * env;
+              headY = sweep * 0.24 * env;
+              const sSign = sweep >= 0 ? 1 : -1;
+              this.sweepAudioCooldown = Math.max(0, this.sweepAudioCooldown - dt);
+              if (sSign !== this.sweepLastStrokeSign && this.sweepAudioCooldown <= 0 && Math.abs(sweep) < 0.75) {
+                this.sweepLastStrokeSign = sSign;
+                this.sweepAudioCooldown = 0.24;
+                woodAudio.playBroomSwipe(0.68, sSign < 0);
+                if (this.sneezyBroomBristles) {
+                  d.root.updateMatrixWorld(true);
+                  this.sneezyBroomBristles.localToWorld(_broomTipWorld.set(0, -0.14, 0));
+                  _broomTipWorld.y = Math.max(0.08, _broomTipWorld.y);
+                  this.spawnDustMotes(_broomTipWorld, 4, false);
+                  this.spawnSteamWisp(_broomTipWorld, 'dust');
+                }
+              }
+            } else {
+              const dab = Math.sin(((u - 0.72) / 0.28) * Math.PI);
+              lArmX = -1.82 * dab;
+              lArmZ = 0.58 * dab;
+              headX = 0.22 * dab;
+            }
+            break;
+          }
+          case 'dopey': {
+            // Holds sparkling cyan crystal gem up close, tilting head delightedly left & right
+            rArmX = -1.68 * env;
+            rArmZ = -0.36 * env;
+            headY = Math.sin(t * 4.5) * 0.44 * env;
+            headX = -0.14 * env;
+            bodyZ = Math.sin(t * 3.8) * 0.14 * env;
+            if (d.hat) d.hat.rotation.z = 0.08 + Math.sin(t * 6) * 0.08;
+            yOff += Math.abs(Math.sin(t * 5.2)) * 0.12 * env;
+            break;
+          }
+        }
+      } else if (d.idleAct === 'scratch') {
+        // SEQUENCE 7: Left hand tilts head to meet hat brim, firmly holds hat locked in palm while right hand scratches bare head, then sets hat back on
+        if (u < 0.14) {
+          const k = Math.min(1, Math.max(0, u / 0.14));
+          const ease = k * k * (3 - 2 * k);
+          lArmX = THREE.MathUtils.lerp(-0.1, -2.85, ease);
+          lArmZ = THREE.MathUtils.lerp(-0.1, 0.04, ease);
+          headZ = 0.25 * ease;
+          headX = 0.08 * ease;
+          bodyZ = 0.1 * ease;
+        } else if (u < 0.24) {
+          const k = (u - 0.14) / 0.1;
+          const ease = k * k * (3 - 2 * k);
+          lArmX = THREE.MathUtils.lerp(-2.85, -1.78, ease);
+          lArmZ = THREE.MathUtils.lerp(0.04, -0.44, ease);
+          headZ = THREE.MathUtils.lerp(0.25, -0.04, ease);
+          bodyZ = THREE.MathUtils.lerp(0.1, -0.06, ease);
+          headX = 0.12;
+        } else if (u < 0.78) {
+          const scratchOsc = Math.sin(t * 21);
+          lArmX = -1.78 + Math.sin(t * 3.8) * 0.06;
+          lArmZ = -0.44;
+          rArmX = -2.55;
+          rArmZ = -0.32 + scratchOsc * 0.24;
+          headX = 0.16 + Math.abs(scratchOsc) * 0.03;
+          headY = Math.sin(t * 2.4) * 0.24;
+          headZ = -0.05;
+          bodyZ = -0.06 + Math.sin(t * 2.4) * 0.035;
+        } else if (u < 0.88) {
+          const k = (u - 0.78) / 0.1;
+          const ease = k * k * (3 - 2 * k);
+          rArmX = THREE.MathUtils.lerp(-2.55, 0, ease);
+          rArmZ = THREE.MathUtils.lerp(-0.32, 0.1, ease);
+          lArmX = THREE.MathUtils.lerp(-1.78, -2.76, ease);
+          lArmZ = THREE.MathUtils.lerp(-0.44, 0.04, ease);
+          headZ = THREE.MathUtils.lerp(-0.05, 0.24, ease);
+          bodyZ = THREE.MathUtils.lerp(-0.06, 0.09, ease);
+          headX = THREE.MathUtils.lerp(0.16, 0.06, ease);
+        } else {
+          const k = Math.min(1, (u - 0.88) / 0.12);
+          const ease = k * k * (3 - 2 * k);
+          lArmX = THREE.MathUtils.lerp(-2.76, 0, ease);
+          lArmZ = THREE.MathUtils.lerp(0.04, -0.1, ease);
+          headZ = THREE.MathUtils.lerp(0.24, 0, ease);
+          bodyZ = THREE.MathUtils.lerp(0.09, 0, ease);
+          headX = THREE.MathUtils.lerp(0.06, 0, ease);
+        }
+      } else if (d.idleAct === 'pipe' && d.id === 'doc') {
+        // SEQUENCE 8: Doc sets lantern on board edge, lights & puffs pipe, sets pipe on board edge, then takes lantern back!
+        const elapsed = t - d.idleActStart;
+        const putDur = d.pipePutToolAtStart ? 2.4 : 0;
+        const edgeX = d.toolGroundPos.x;
+        const pipeX = this.pipeEdgePos.x;
+        const s = elapsed - putDur;
+
+        if (putDur > 0 && elapsed < putDur) {
+          if (elapsed < 0.9) {
+            const k = elapsed / 0.9;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(d.homePos.x, edgeX, ease);
+            posZ = THREE.MathUtils.lerp(d.homePos.z, BOARD_EDGE_STAND_Z, ease);
+            bodyX = 0.28 * ease;
+            headX = 0.18 * ease;
+            rArmX = -0.65 * ease;
+            rArmZ = -0.1 * ease;
+          } else if (elapsed < 1.55) {
+            const k = (elapsed - 0.9) / 0.65;
+            const reach = Math.sin(k * Math.PI);
+            posX = edgeX;
+            posZ = BOARD_EDGE_STAND_Z;
+            bodyX = 0.36;
+            headX = 0.24;
+            yOff = -0.04 * reach;
+            rArmX = -0.92 - 0.12 * reach;
+            rArmZ = -0.1;
+            if (!d.toolIsDown && elapsed >= 1.25) {
+              this.placeToolFlushOnBoardSide(d);
+              d.toolIsDown = true;
+              d.toolPickUpAt = t + 30;
+            }
+          } else {
+            const k = (elapsed - 1.55) / 0.85;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(edgeX, d.homePos.x, ease);
+            posZ = THREE.MathUtils.lerp(BOARD_EDGE_STAND_Z, d.homePos.z, ease);
+            bodyX = 0.36 * (1 - ease);
+            headX = 0.24 * (1 - ease);
+            rArmX = -0.92 * (1 - ease);
+            rArmZ = -0.1 * (1 - ease) + 0.1 * ease;
+          }
+        } else if (s < 0.9) {
+          const k = s / 0.9;
+          const ease = k * k * (3 - 2 * k);
+          lArmX = THREE.MathUtils.lerp(0, -1.96, ease);
+          lArmZ = THREE.MathUtils.lerp(-0.1, 0.54, ease);
+          headX = 0.06 * ease;
+        } else if (s < 2.25) {
+          // Lights the pipe bowl with right hand & flickering match flame
+          lArmX = -1.92;
+          lArmZ = 0.52;
+          rArmX = -1.98;
+          rArmZ = -0.58;
+          headX = 0.12;
+          bodyX = 0.08;
+        } else if (s < 9.2) {
+          // Cozy rhythmic pipe puffs!
+          const puffCycle = ((s - 2.25) / 2.2) % 1;
+          const inhale = puffCycle < 0.4 ? Math.sin((puffCycle / 0.4) * Math.PI) : 0;
+          lArmX = -1.86 - inhale * 0.08;
+          lArmZ = 0.5;
+          rArmX = -0.45;
+          headX = 0.04 - inhale * 0.1;
+          headY = Math.sin(t * 0.9) * 0.16;
+          yOff += 0.02 * inhale;
+        } else if (s < 10.2) {
+          // Walk to edge of board and lower pipe gently onto the dark wooden rail beside the lantern
+          const k = (s - 9.2) / 1.0;
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(d.homePos.x, pipeX, ease);
+          posZ = THREE.MathUtils.lerp(d.homePos.z, BOARD_EDGE_STAND_Z, ease);
+          lArmX = THREE.MathUtils.lerp(-1.86, -0.88, ease);
+          lArmZ = THREE.MathUtils.lerp(0.5, 0.08, ease);
+          rArmX = THREE.MathUtils.lerp(-0.45, 0, ease);
+          bodyX = 0.34 * ease;
+          headX = 0.24 * ease;
+        } else if (s < 11.4) {
+          // Slide beside the lantern and pick it cleanly back up from the board edge
+          const k = (s - 10.2) / 1.2;
+          const ease = k * k * (3 - 2 * k);
+          const reach = Math.sin(k * Math.PI);
+          posX = THREE.MathUtils.lerp(pipeX, edgeX, ease);
+          posZ = BOARD_EDGE_STAND_Z;
+          bodyX = 0.34;
+          headX = 0.24;
+          yOff = -0.04 * reach;
+          lArmX = THREE.MathUtils.lerp(-0.88, 0, ease);
+          rArmX = -0.92 - 0.1 * reach;
+          rArmZ = -0.1;
+          if (d.toolIsDown && s >= 10.9) {
+            this.resetDwarfTool(d);
+          }
+        } else if (s < 12.6) {
+          // Stand up holding his lantern and glide peacefully back home
+          const k = (s - 11.4) / 1.2;
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(edgeX, d.homePos.x, ease);
+          posZ = THREE.MathUtils.lerp(BOARD_EDGE_STAND_Z, d.homePos.z, ease);
+          bodyX = 0.34 * (1 - ease);
+          headX = 0.24 * (1 - ease);
+          rArmX = -0.92 * (1 - ease);
+          rArmZ = -0.1 * (1 - ease) + 0.1 * ease;
+        } else {
+          headX = Math.sin(t * 1.6) * 0.04;
+        }
+      } else if (d.idleAct === 'beard' && d.id !== 'dopey') {
+        // SEQUENCE 9: Thoughtfully scratches/strokes outer beard surface (exact aim in post-damp)
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        headX = -0.1 * env;
+        headY = Math.sin(t * 2.1) * 0.14 * env;
+        bodyZ = Math.sin(t * 2.1) * 0.04 * env;
+      } else if (d.idleAct === 'settool' && d.toolGroup) {
+        // SEQUENCE 10: Glides to the board edge, leans down, rests handheld tool flush on the rail, stands back up
+        const standX = d.toolGroundPos.x;
+        const standZ = BOARD_EDGE_STAND_Z;
+        if (u < 0.35) {
+          const k = u / 0.35;
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(d.homePos.x, standX, ease);
+          posZ = THREE.MathUtils.lerp(d.homePos.z, standZ, ease);
+          bodyX = 0.3 * ease;
+          headX = 0.18 * ease;
+        } else if (u < 0.6) {
+          const k = (u - 0.35) / 0.25;
+          const ease = k * k * (3 - 2 * k);
+          posX = standX;
+          posZ = standZ;
+          bodyX = 0.36;
+          headX = 0.24;
+          yOff = -0.06 * Math.sin(k * Math.PI);
+          if (d.toolArm === d.leftArm) {
+            lArmX = -0.78 * ease;
+            lArmZ = 0.12 * ease;
+          } else {
+            rArmX = -0.78 * ease;
+            rArmZ = -0.12 * ease;
+          }
+          if (!d.toolIsDown && u >= 0.52) {
+            this.placeToolFlushOnBoardSide(d);
+            d.toolIsDown = true;
+            d.toolPickUpAt = t + 14 + Math.random() * 10;
+          }
+        } else {
+          const k = (u - 0.6) / 0.4;
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(standX, d.homePos.x, ease);
+          posZ = THREE.MathUtils.lerp(standZ, d.homePos.z, ease);
+          bodyX = 0.36 * (1 - ease);
+          headX = 0.24 * (1 - ease);
+        }
+      } else if (d.idleAct === 'picktool' && d.toolGroup) {
+        // SEQUENCE 11: Glides back to the rested tool on the board edge, leans down, and picks it cleanly up
+        const standX = d.toolGroundPos.x;
+        const standZ = BOARD_EDGE_STAND_Z;
+        if (u < 0.35) {
+          const k = u / 0.35;
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(d.homePos.x, standX, ease);
+          posZ = THREE.MathUtils.lerp(d.homePos.z, standZ, ease);
+          bodyX = 0.3 * ease;
+          headX = 0.2 * ease;
+        } else if (u < 0.6) {
+          const k = (u - 0.35) / 0.25;
+          const ease = k * k * (3 - 2 * k);
+          posX = standX;
+          posZ = standZ;
+          bodyX = 0.36;
+          headX = 0.24;
+          yOff = -0.06 * Math.sin(k * Math.PI);
+          if (d.toolArm === d.leftArm) {
+            lArmX = -0.78 * ease;
+            lArmZ = 0.12 * ease;
+          } else {
+            rArmX = -0.78 * ease;
+            rArmZ = -0.12 * ease;
+          }
+          if (d.toolIsDown && u >= 0.52) {
+            this.resetDwarfTool(d);
+          }
+        } else {
+          const k = (u - 0.6) / 0.4;
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(standX, d.homePos.x, ease);
+          posZ = THREE.MathUtils.lerp(standZ, d.homePos.z, ease);
+          bodyX = 0.36 * (1 - ease);
+          headX = 0.24 * (1 - ease);
+        }
+      } else if (d.idleAct === 'read') {
+        // SEQUENCE 13: Optionally picks book up off board edge, sits on oak stump reading for 3 min, then sets book flat on board edge!
+        const elapsed = t - d.idleActStart;
+        const pickEnd = this.bookPickedFromEdge ? 2.0 : 0.0;
+        const sitEnd = pickEnd + 1.4;
+        const putStart = Math.max(sitEnd + 1.0, d.idleActDuration - 3.6);
+        const standEnd = putStart + 1.1;
+        const placeEnd = putStart + 2.5;
+        const edgeX = THREE.MathUtils.clamp(d.homePos.x, -3.75, 3.75);
+        const edgeStandZ = -4.96;
+        const edgeBookZ = -4.356;
+
+        if (this.bookPickedFromEdge && elapsed < pickEnd) {
+          // Walk to rested book on the board edge, lean down, pick it up, return to home spot
+          const pickX = this.bookRestPos.x;
+          if (this.readingStoolGroup) this.readingStoolGroup.visible = false;
+          if (elapsed < 0.85) {
+            const k = elapsed / 0.85;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(d.homePos.x, pickX, ease);
+            posZ = THREE.MathUtils.lerp(d.homePos.z, edgeStandZ, ease);
+            bodyX = 0.24 * ease;
+            headX = 0.2 * ease;
+            lArmX = -0.8 * ease;
+            rArmX = -0.8 * ease;
+          } else if (elapsed < 1.25) {
+            const k = (elapsed - 0.85) / 0.4;
+            posX = pickX;
+            posZ = edgeStandZ;
+            bodyX = 0.34;
+            headX = 0.28;
+            lArmX = -1.05;
+            rArmX = -1.05;
+            if (this.readingBookGroup && k > 0.45) {
+              this.bookOnBoardEdge = false;
+            }
+          } else {
+            const k = (elapsed - 1.25) / 0.75;
+            const ease = k * k * (3 - 2 * k);
+            posX = THREE.MathUtils.lerp(pickX, d.homePos.x, ease);
+            posZ = THREE.MathUtils.lerp(edgeStandZ, d.homePos.z, ease);
+            bodyX = 0.14 * (1 - ease);
+            lArmX = -1.05;
+            rArmX = -1.05;
+            if (this.readingBookGroup) {
+              this.readingBookGroup.visible = true;
+              this.readingBookGroup.scale.setScalar(1);
+              this.readingBookGroup.position.set(
+                THREE.MathUtils.lerp(pickX, d.homePos.x, ease),
+                THREE.MathUtils.lerp(0.45, 0.94, ease),
+                THREE.MathUtils.lerp(edgeBookZ, d.homePos.z + 0.44, ease)
+              );
+              this.readingBookGroup.rotation.set(
+                THREE.MathUtils.lerp(0, 0.42, ease),
+                THREE.MathUtils.lerp(0.16, 0, ease),
+                0
+              );
+              if (this.readingLeftWing) this.readingLeftWing.rotation.z = THREE.MathUtils.lerp(-0.035, -0.26, ease);
+              if (this.readingRightWing) this.readingRightWing.rotation.z = THREE.MathUtils.lerp(0.035, 0.26, ease);
+            }
+          }
+        } else if (elapsed < putStart) {
+          // Sit down smoothly onto oak stump and read peacefully for 3 full minutes
+          let sitBlend = 1;
+          if (elapsed < sitEnd) {
+            const k = (elapsed - pickEnd) / 1.4;
+            sitBlend = k * k * (3 - 2 * k);
+          }
+          const seatedYOff = (0.16 - d.homePos.y) * sitBlend;
+          const readTime = Math.max(0, elapsed - sitEnd);
+          const pageCycleLen = 11.0;
+          const pagePhase = (readTime % pageCycleLen) / pageCycleLen;
+          const scan = Math.sin(readTime * 1.15) * 0.14 * sitBlend;
+          const lineDrop = pagePhase * 0.055 * sitBlend;
+          const gentleNod = Math.sin(readTime * 0.42) * 0.025 * sitBlend;
+          yOff = seatedYOff + Math.sin(p * 0.72) * 0.006;
+          bodyX = 0.08 * sitBlend + gentleNod;
+          headX = (0.34 + lineDrop) * sitBlend + gentleNod;
+          headY = scan;
+          lArmX = -1.05 * sitBlend;
+          rArmX = -1.05 * sitBlend;
+          lArmZ = 0.18 * sitBlend;
+          rArmZ = -0.18 * sitBlend;
+
+          if (this.readingStoolGroup) {
+            this.readingStoolGroup.visible = sitBlend > 0.04;
+            this.readingStoolGroup.position.set(d.homePos.x, 0, d.homePos.z);
+            this.readingStoolGroup.scale.setScalar(0.35 + 0.65 * sitBlend);
+          }
+          if (this.readingBookGroup && this.readingPagePivot) {
+            this.readingBookGroup.visible = sitBlend > 0.2;
+            const bookY = THREE.MathUtils.lerp(0.95, 0.78, sitBlend);
+            this.readingBookGroup.position.set(d.homePos.x, bookY, d.homePos.z + 0.44);
+            this.readingBookGroup.rotation.set(0.42, 0, Math.sin(readTime * 0.45) * 0.015);
+            const bookScale = this.bookPickedFromEdge ? 1 : Math.min(1, Math.max(0.01, (sitBlend - 0.15) / 0.85));
+            this.readingBookGroup.scale.setScalar(bookScale);
+            if (this.readingLeftWing) this.readingLeftWing.rotation.z = -0.26;
+            if (this.readingRightWing) this.readingRightWing.rotation.z = 0.26;
+            if (pagePhase > 0.88) {
+              const flipK = (pagePhase - 0.88) / 0.12;
+              const flipEase = flipK * flipK * (3 - 2 * flipK);
+              this.readingPagePivot.rotation.z = THREE.MathUtils.lerp(0.18, Math.PI - 0.18, flipEase);
+            } else {
+              this.readingPagePivot.rotation.z = 0.18 + Math.sin(readTime * 1.4) * 0.025;
+            }
+          }
+        } else if (elapsed < standEnd) {
+          // Stand back up cleanly from the oak stump holding the book
+          const k = (elapsed - putStart) / Math.max(0.001, standEnd - putStart);
+          const sitBlend = 1 - k * k * (3 - 2 * k);
+          yOff = (0.16 - d.homePos.y) * sitBlend;
+          bodyX = 0.08 * sitBlend;
+          headX = 0.28 * sitBlend + 0.1 * (1 - sitBlend);
+          lArmX = -1.05;
+          rArmX = -1.05;
+          lArmZ = 0.18;
+          rArmZ = -0.18;
+          if (this.readingStoolGroup) {
+            this.readingStoolGroup.visible = sitBlend > 0.04;
+            this.readingStoolGroup.position.set(d.homePos.x, 0, d.homePos.z);
+            this.readingStoolGroup.scale.setScalar(0.35 + 0.65 * sitBlend);
+          }
+          if (this.readingBookGroup) {
+            this.readingBookGroup.visible = true;
+            this.readingBookGroup.scale.setScalar(1);
+            this.readingBookGroup.position.set(d.homePos.x, THREE.MathUtils.lerp(0.92, 0.78, sitBlend), d.homePos.z + 0.44);
+            this.readingBookGroup.rotation.set(THREE.MathUtils.lerp(0.28, 0.42, sitBlend), 0, 0);
+          }
+        } else if (elapsed < placeEnd) {
+          // Step forward to the back outer rail and gently set the book flat on the edge of the board!
+          if (this.readingStoolGroup) this.readingStoolGroup.visible = false;
+          const k = (elapsed - standEnd) / Math.max(0.001, placeEnd - standEnd);
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(d.homePos.x, edgeX, ease);
+          posZ = THREE.MathUtils.lerp(d.homePos.z, edgeStandZ, ease);
+          bodyX = 0.34 * Math.sin(k * Math.PI * 0.65);
+          headX = 0.28 * ease;
+          lArmX = -1.05;
+          rArmX = -1.05;
+          if (this.readingBookGroup) {
+            this.readingBookGroup.visible = true;
+            this.readingBookGroup.scale.setScalar(1);
+            this.readingBookGroup.position.set(
+              THREE.MathUtils.lerp(d.homePos.x, edgeX, ease),
+              THREE.MathUtils.lerp(0.92, 0.432, ease),
+              THREE.MathUtils.lerp(d.homePos.z + 0.44, edgeBookZ, ease)
+            );
+            this.readingBookGroup.rotation.set(
+              THREE.MathUtils.lerp(0.28, 0, ease),
+              THREE.MathUtils.lerp(0, 0.16, ease),
+              0
+            );
+            if (this.readingLeftWing) this.readingLeftWing.rotation.z = THREE.MathUtils.lerp(-0.26, -0.035, ease);
+            if (this.readingRightWing) this.readingRightWing.rotation.z = THREE.MathUtils.lerp(0.26, 0.035, ease);
+            if (this.readingPagePivot) this.readingPagePivot.rotation.z = THREE.MathUtils.lerp(0.18, 0.06, ease);
+          }
+        } else {
+          // Leave the book resting flush on the back edge of the board and walk calmly back to homePos
+          if (this.readingStoolGroup) this.readingStoolGroup.visible = false;
+          const k = Math.min(1, (elapsed - placeEnd) / Math.max(0.001, d.idleActDuration - placeEnd));
+          const ease = k * k * (3 - 2 * k);
+          posX = THREE.MathUtils.lerp(edgeX, d.homePos.x, ease);
+          posZ = THREE.MathUtils.lerp(edgeStandZ, d.homePos.z, ease);
+          bodyX = 0.28 * (1 - ease);
+          headX = 0.22 * (1 - ease);
+          if (this.readingBookGroup) {
+            this.readingBookGroup.visible = true;
+            this.readingBookGroup.position.set(edgeX, 0.432, edgeBookZ);
+            this.readingBookGroup.rotation.set(0, 0.16, 0);
+            if (this.readingLeftWing) this.readingLeftWing.rotation.z = -0.035;
+            if (this.readingRightWing) this.readingRightWing.rotation.z = 0.035;
+            if (this.readingPagePivot) this.readingPagePivot.rotation.z = 0.06;
+          }
+        }
+      } else if (d.idleAct === 'sweep' && d.id === 'sneezy' && !d.toolIsDown) {
+        // SEQUENCE 12: Sneezy stops on each open spot for intensive scrubbing with rising dust, then walks to the next spot!
+        const elapsed = t - d.idleActStart;
+        const entryEnd = 1.8;
+        const sweepEnd = 22.2;
+        const totalDur = d.idleActDuration;
+        const spots = this.sweepSpots.length > 0 ? this.sweepSpots : [{ x: 3.35, z: -3.35 }];
+        if (elapsed < entryEnd) {
+          this.sweepScrubbingSpot = false;
+          const spot0 = spots[0];
+          const k = elapsed / entryEnd;
+          const ease = k * k * (3 - 2 * k);
+          const tx = THREE.MathUtils.lerp(d.homePos.x, spot0.x, ease);
+          const tz = THREE.MathUtils.lerp(d.homePos.z, spot0.z, ease);
+          const railArc = Math.sin(k * Math.PI) * 0.42;
+          posX = tx;
+          posZ = tz;
+          yOff = THREE.MathUtils.lerp(0, BOARD_SURFACE_Y + 0.06 - d.homePos.y, ease) + railArc;
+          rootRotY = THREE.MathUtils.lerp(d.homeRotY, 0, ease);
+          rArmX = THREE.MathUtils.lerp(0, -0.42, ease);
+          rArmZ = THREE.MathUtils.lerp(0.1, 0.22, ease);
+          bodyX = 0.14 * ease;
+          this.sweepSafeX = tx;
+          this.sweepSafeZ = tz;
+          this.sweepSafeY = d.homePos.y + yOff;
+        } else if (elapsed < sweepEnd) {
+          const spotCount = spots.length;
+          const spotDur = (sweepEnd - entryEnd) / spotCount;
+          const localT = elapsed - entryEnd;
+          const spotIdx = Math.min(spotCount - 1, Math.floor(localT / spotDur));
+          const spotElapsed = localT - spotIdx * spotDur;
+          const currSpot = spots[spotIdx];
+          const prevSpot = spotIdx === 0 ? currSpot : spots[spotIdx - 1];
+          const travelDur = spotIdx === 0 ? 0.25 : 1.65;
+
+          if (spotElapsed < travelDur) {
+            // Calm, deliberate walk/glide to the next spot with broom lifted clear
+            this.sweepScrubbingSpot = false;
+            const tk = spotElapsed / travelDur;
+            const ease = tk * tk * (3 - 2 * tk);
+            const targetX = THREE.MathUtils.lerp(prevSpot.x, currSpot.x, ease);
+            const targetZ = THREE.MathUtils.lerp(prevSpot.z, currSpot.z, ease);
+
+            let closestNow = 99;
+            for (let i = 0; i < this.occupiedNodes.length; i++) {
+              const occ = this.occupiedNodes[i];
+              const dNow = Math.hypot(targetX - occ.x, targetZ - occ.z);
+              if (dNow < closestNow) closestNow = dNow;
+            }
+            const targetY =
+              closestNow < 0.88
+                ? BOARD_SURFACE_Y + 0.46
+                : BOARD_SURFACE_Y + 0.06;
+
+            this.sweepSafeX = targetX;
+            this.sweepSafeZ = targetZ;
+            this.sweepSafeY = THREE.MathUtils.damp(this.sweepSafeY, targetY, 6.0, dt);
+
+            posX = targetX;
+            posZ = targetZ;
+            yOff =
+              this.sweepSafeY -
+              d.homePos.y +
+              (spotIdx > 0 ? Math.abs(Math.sin(spotElapsed * 5.6)) * 0.028 : 0);
+            snapTransform = true;
+
+            const vx = currSpot.x - prevSpot.x;
+            const vz = currSpot.z - prevSpot.z;
+            if (Math.hypot(vx, vz) > 0.05) {
+              const travelYaw = Math.atan2(vx, vz);
+              rootRotY = THREE.MathUtils.damp(d.root.rotation.y, travelYaw, 5.5, dt);
+            } else {
+              rootRotY = THREE.MathUtils.damp(d.root.rotation.y, 0.25, 4.0, dt);
+            }
+
+            rArmX = -0.34;
+            rArmZ = 0.22;
+            lArmX = -0.18;
+            bodyX = spotIdx > 0 ? 0.14 : 0.18;
+            bodyZ = spotIdx > 0 ? Math.sin(spotElapsed * 5.6) * 0.05 : 0;
+            headX = 0.18;
+            headY = 0;
+          } else {
+            // Plant feet squarely on this single spot: calm pull-strokes when raking flower beds, brisk scrubs when sweeping wood!
+            this.sweepScrubbingSpot = true;
+            const isRaking = this.gardenActive && this.gardenMode !== 'trunks';
+            const scrubT = spotElapsed - travelDur;
+            const vigor = Math.min(1, scrubT / 0.22);
+            const scrubPhase = scrubT * (isRaking ? 6.5 : 16.0);
+            const swing = Math.sin(scrubPhase);
+            const pushPull = Math.cos(scrubPhase);
+            const strokeSign = swing >= 0 ? 1 : -1;
+            this.sweepAudioCooldown = Math.max(0, this.sweepAudioCooldown - dt);
+            if (strokeSign !== this.sweepLastStrokeSign && this.sweepAudioCooldown <= 0) {
+              this.sweepLastStrokeSign = strokeSign;
+              this.sweepAudioCooldown = isRaking ? 0.38 : 0.14;
+              woodAudio.playBroomSwipe(isRaking ? 0.52 : 1.0, strokeSign < 0);
+            }
+
+            let closestNow = 99;
+            for (let i = 0; i < this.occupiedNodes.length; i++) {
+              const occ = this.occupiedNodes[i];
+              const dNow = Math.hypot(currSpot.x - occ.x, currSpot.z - occ.z);
+              if (dNow < closestNow) closestNow = dNow;
+            }
+            const targetY =
+              closestNow < 0.88
+                ? BOARD_SURFACE_Y + 0.46
+                : BOARD_SURFACE_Y + 0.06;
+
+            this.sweepSafeX = currSpot.x;
+            this.sweepSafeZ = currSpot.z;
+            this.sweepSafeY = THREE.MathUtils.damp(this.sweepSafeY, targetY, 6.0, dt);
+
+            posX = currSpot.x;
+            posZ = currSpot.z;
+            yOff = this.sweepSafeY - d.homePos.y + Math.abs(swing) * (isRaking ? 0.015 : 0.028) * vigor;
+            snapTransform = true;
+
+            const baseFacingYaw = Math.atan2(-currSpot.x * 0.4, -currSpot.z + 0.2);
+            rootRotY = baseFacingYaw + swing * (isRaking ? 0.12 : 0.15) * vigor;
+
+            if (isRaking) {
+              // Two-handed rhythmic forward-reach & pull-back garden raking
+              rArmX = -0.68 + pushPull * 0.38 * vigor;
+              rArmZ = 0.14 + swing * 0.18 * vigor;
+              lArmX = -0.46 + pushPull * 0.26 * vigor;
+              bodyX = (0.28 + pushPull * 0.12) * vigor;
+              bodyZ = swing * 0.07 * vigor;
+              headX = 0.36 * vigor;
+              headY = swing * 0.16 * vigor;
+            } else {
+              rArmX = -0.58 + pushPull * 0.26 * vigor;
+              rArmZ = 0.2 + swing * 0.64 * vigor;
+              lArmX = -0.32 - swing * 0.14 * vigor;
+              bodyX = (0.26 + Math.abs(pushPull) * 0.08) * vigor;
+              bodyZ = swing * 0.18 * vigor;
+              headX = 0.34 * vigor;
+              headY = swing * 0.28 * vigor;
+            }
+          }
+        } else {
+          // Smooth return arc back over the dark outer rail to homePos
+          this.sweepScrubbingSpot = false;
+          const k = Math.min(1, (elapsed - sweepEnd) / Math.max(0.001, totalDur - sweepEnd));
+          const ease = k * k * (3 - 2 * k);
+          const railArc = Math.sin(k * Math.PI) * 0.42;
+          posX = THREE.MathUtils.lerp(this.sweepSafeX, d.homePos.x, ease);
+          posZ = THREE.MathUtils.lerp(this.sweepSafeZ, d.homePos.z, ease);
+          yOff =
+            THREE.MathUtils.lerp(this.sweepSafeY - d.homePos.y, 0, ease) + railArc;
+          rootRotY = THREE.MathUtils.lerp(d.root.rotation.y, d.homeRotY, ease);
+          rArmX = THREE.MathUtils.lerp(-0.5, 0, ease);
+          rArmZ = THREE.MathUtils.lerp(0.22, 0.1, ease);
+          bodyX = 0.16 * (1 - ease);
+        }
+      } else if (d.idleAct === 'pickaxe-strike' && d.id === 'grumpy') {
+        // Furious Grumpy storms onto the board when Snow White loses a piece and strikes once with his pickaxe!
+        const elapsed = t - d.idleActStart;
+        const standX = this.pickaxeTargetX - 0.09;
+        const standZ = this.pickaxeTargetZ - 0.58;
+        if (elapsed < 0.85) {
+          const k = elapsed / 0.85;
+          const ease = k * k * (3 - 2 * k);
+          const railArc = Math.sin(k * Math.PI) * 0.45;
+          posX = THREE.MathUtils.lerp(d.homePos.x, standX, ease);
+          posZ = THREE.MathUtils.lerp(d.homePos.z, standZ, ease);
+          yOff = THREE.MathUtils.lerp(0, BOARD_SURFACE_Y + 0.06 - d.homePos.y, ease) + railArc;
+          rootRotY = THREE.MathUtils.lerp(d.homeRotY, 0, ease);
+          rArmX = THREE.MathUtils.lerp(0, -2.65, ease);
+          rArmZ = 0.12;
+          lArmX = -0.55 * ease;
+          bodyX = -0.22 * ease;
+          headX = -0.14 * ease;
+        } else if (elapsed < 1.48) {
+          const k = (elapsed - 0.85) / 0.63;
+          posX = standX;
+          posZ = standZ;
+          yOff = BOARD_SURFACE_Y + 0.06 - d.homePos.y;
+          rootRotY = 0;
+          if (k < 0.34) {
+            // Fast forceful downward pickaxe slam!
+            const sk = k / 0.34;
+            const slam = sk * sk;
+            rArmX = THREE.MathUtils.lerp(-2.65, -0.78, slam);
+            bodyX = THREE.MathUtils.lerp(-0.22, 0.46, slam);
+            headX = THREE.MathUtils.lerp(-0.14, 0.28, slam);
+            lArmX = -0.6;
+          } else if (k < 0.58) {
+            // Stuck momentarily in the wooden board with sharp recoil tremor
+            const vib = Math.sin(elapsed * 55) * 0.03;
+            rArmX = -0.78 + vib;
+            bodyX = 0.46 + vib;
+            headX = 0.28;
+            lArmX = -0.55;
+          } else {
+            // Yank pickaxe free cleanly
+            const pull = (k - 0.58) / 0.42;
+            const ease = pull * pull * (3 - 2 * pull);
+            rArmX = THREE.MathUtils.lerp(-0.78, -1.35, ease);
+            bodyX = THREE.MathUtils.lerp(0.46, 0.08, ease);
+            headX = THREE.MathUtils.lerp(0.28, 0.06, ease);
+            lArmX = -0.45 * (1 - ease);
+          }
+          if (!this.pickaxeStrikeDone && elapsed >= 1.06) {
+            this.pickaxeStrikeDone = true;
+            this.spawnBoardCrackCluster(this.pickaxeTargetX, this.pickaxeTargetZ);
+            _pos.set(this.pickaxeTargetX, BOARD_SURFACE_Y + 0.04, this.pickaxeTargetZ);
+            this.spawnDustMotes(_pos, 18, true);
+            this.spawnSteamWisp(_pos, 'dust');
+            _target.set(this.pickaxeTargetX + 0.14, BOARD_SURFACE_Y + 0.06, this.pickaxeTargetZ - 0.1);
+            this.spawnSteamWisp(_target, 'dust');
+            this.spawnSpark(_pos);
+            woodAudio.playPickaxeStrike();
+          }
+        } else {
+          // Stomp back over the rail to home spot shaking head grumpily
+          const k = Math.min(1, (elapsed - 1.48) / Math.max(0.001, d.idleActDuration - 1.48));
+          const ease = k * k * (3 - 2 * k);
+          const railArc = Math.sin(k * Math.PI) * 0.45;
+          posX = THREE.MathUtils.lerp(standX, d.homePos.x, ease);
+          posZ = THREE.MathUtils.lerp(standZ, d.homePos.z, ease);
+          yOff = THREE.MathUtils.lerp(BOARD_SURFACE_Y + 0.06 - d.homePos.y, 0, ease) + railArc;
+          rootRotY = THREE.MathUtils.lerp(0, d.homeRotY, ease);
+          rArmX = THREE.MathUtils.lerp(-1.35, 0, ease);
+          rArmZ = 0.1;
+          bodyX = 0.08 * (1 - ease);
+          headY = Math.sin(k * Math.PI * 3) * 0.24 * (1 - ease);
+        }
+      }
+    } else if (t < d.stillUntil && this.gameEndState === 'none') {
+      // Calm hold-still stance (1–3+ min alternating rests) with only faint breathing
+      yOff = Math.sin(p * 0.72) * 0.005;
+      switch (d.id) {
+        case 'grumpy':
+          lArmX = -0.72;
+          lArmZ = 0.36;
+          rArmX = -0.72;
+          rArmZ = -0.36;
+          break;
+        case 'sleepy':
+          bodyX = 0.08;
+          headX = 0.12;
+          break;
+        case 'doc':
+          rArmX = -0.46;
+          break;
+        case 'bashful':
+          lArmX = -0.44;
+          rArmX = -0.44;
+          lArmZ = 0.18;
+          rArmZ = -0.18;
+          break;
+        case 'dopey':
+          if (d.hat) d.hat.rotation.z = 0.08;
+          break;
+      }
+    } else {
+      // Lively signature personality idle for the active majority of dwarfs
+      yOff = Math.sin(p * 1.5) * 0.042;
+      switch (d.id) {
+        case 'doc':
+          headY = Math.sin(p * 1.1) * 0.24;
+          headX = 0.08 + Math.sin(p * 2.0) * 0.06;
+          rArmX = -0.56 + Math.sin(p * 1.6) * 0.1;
+          break;
+        case 'grumpy':
+          lArmX = -0.82;
+          lArmZ = 0.42;
+          rArmX = -0.82;
+          rArmZ = -0.42;
+          headY = Math.sin(p * 2.6) * 0.16;
+          if (Math.sin(p * 0.9) > 0.85) yOff += Math.abs(Math.sin(p * 10)) * 0.07;
+          break;
+        case 'happy':
+          yOff = Math.abs(Math.sin(p * 3.1)) * 0.1;
+          bodyZ = Math.sin(p * 3.1) * 0.07;
+          lArmX = -0.34 + Math.sin(p * 3.1) * 0.2;
+          rArmX = -0.34 - Math.sin(p * 3.1) * 0.2;
+          break;
+        case 'sleepy': {
+          const cycle = (p * 0.32) % 1;
+          if (cycle < 0.78) {
+            bodyX = (cycle / 0.78) * 0.28;
+            headX = (cycle / 0.78) * 0.3;
+          } else {
+            bodyX = -0.04;
+            headX = -0.1;
+            yOff = 0.09;
+          }
+          break;
+        }
+        case 'bashful':
+          headY = Math.sin(p * 1.2) * 0.32;
+          bodyZ = Math.sin(p * 1.2) * 0.08;
+          lArmX = -0.56;
+          rArmX = -0.56;
+          lArmZ = 0.22;
+          rArmZ = -0.22;
+          break;
+        case 'sneezy': {
+          const cycle = (p * 0.25) % 1;
+          if (cycle > 0.74 && cycle < 0.88) {
+            headX = -0.32;
+            bodyX = -0.14;
+          } else if (cycle >= 0.88 && cycle < 0.96) {
+            headX = 0.44;
+            bodyX = 0.24;
+            yOff = 0.14;
+          }
+          break;
+        }
+        case 'dopey':
+          yOff = Math.abs(Math.sin(p * 2.5)) * 0.11;
+          bodyZ = Math.sin(p * 2.5) * 0.1;
+          headY = Math.sin(p * 1.6) * 0.26;
+          if (d.hat) d.hat.rotation.z = 0.08 + Math.sin(p * 3.0) * 0.05;
+          lArmX = -0.32 - Math.sin(p * 2.5) * 0.28;
+          rArmX = -0.32 + Math.sin(p * 2.5) * 0.28;
+          break;
+      }
+    }
+
+    const fleeSpot = this.bootDangerTimer > 0 ? this.dwarfFleeMap.get(d.id) : undefined;
+    let moveDamp = 7;
+    if (fleeSpot) {
+      const fdx = fleeSpot.x - d.root.position.x;
+      const fdz = fleeSpot.z - d.root.position.z;
+      posX = fleeSpot.x;
+      posZ = fleeSpot.z;
+      if (Math.hypot(fdx, fdz) > 0.16) {
+        rootRotY = Math.atan2(fdx, fdz);
+      }
+      yOff = Math.abs(Math.sin(t * 16.5 + d.root.id)) * 0.24;
+      bodyX = 0.24;
+      bodyZ = Math.sin(t * 16.5 + d.root.id) * 0.14;
+      lArmX = -2.25 + Math.sin(t * 18.0) * 0.35;
+      rArmX = -2.25 - Math.sin(t * 18.0) * 0.35;
+      lArmZ = -0.35;
+      rArmZ = 0.35;
+      snapTransform = false;
+      moveDamp = 11.5;
+    }
+
+    if (snapTransform) {
+      d.root.position.x = posX;
+      d.root.position.z = posZ;
+      d.root.rotation.y = rootRotY;
+    } else {
+      d.root.position.x = THREE.MathUtils.damp(d.root.position.x, posX, moveDamp, dt);
+      d.root.position.z = THREE.MathUtils.damp(d.root.position.z, posZ, moveDamp, dt);
+      d.root.rotation.y = THREE.MathUtils.damp(d.root.rotation.y, rootRotY, moveDamp, dt);
+    }
+
+    d.root.position.y = THREE.MathUtils.damp(d.root.position.y, d.homePos.y + yOff, 12, dt);
+    d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, bodyX, 9, dt);
+    d.body.rotation.z = THREE.MathUtils.damp(d.body.rotation.z, bodyZ, 9, dt);
+    d.head.rotation.x = THREE.MathUtils.damp(d.head.rotation.x, headX, 9, dt);
+    d.head.rotation.y = THREE.MathUtils.damp(d.head.rotation.y, headY, 9, dt);
+    d.head.rotation.z = THREE.MathUtils.damp(d.head.rotation.z, headZ, 9, dt);
+    d.leftArm.rotation.x = THREE.MathUtils.damp(d.leftArm.rotation.x, lArmX, 10, dt);
+    d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, rArmX, 10, dt);
+    d.leftArm.rotation.z = THREE.MathUtils.damp(d.leftArm.rotation.z, lArmZ, 10, dt);
+    d.rightArm.rotation.z = THREE.MathUtils.damp(d.rightArm.rotation.z, rArmZ, 10, dt);
+
+    // Zero-lag world-space placement of the porcelain tea cup: back drinking rim kisses exact per-dwarf mouth!
+    if (d.idleAct === 'tea' && d.teaCup.visible) {
+      d.root.updateMatrixWorld(true);
+      const putDur = d.teaPutToolAtStart ? 2.4 : 0;
+      const cottageExtra = d.teaUseCottage && this.cottageController ? 3.2 : 0;
+      const s = t - d.idleActStart - putDur - cottageExtra;
+      // Resting spot on board edge next to the dwarf's tool (or floor in front-right for Happy who has no tool)
+      if (d.teaPickToolAtEnd) {
+        _groundCupWorld.copy(d.teaCupEdgePos);
+      } else {
+        _groundCupWorld.set(d.homePos.x + 0.34, 0.058, d.homePos.z + 0.38);
+      }
+
+      const getCupCenterAtMouth = (tiltX: number) => {
+        d.head.localToWorld(_mouthWorld.copy(DWARF_MOUTH_LOCAL[d.id]));
+        _cupDrinkQuat.setFromEuler(_cupDrinkEuler.set(tiltX, d.root.rotation.y, 0));
+        _cupLipWorldOffset.copy(_cupLipLocal).applyQuaternion(_cupDrinkQuat);
+        return _cupCenterDrink.copy(_mouthWorld).sub(_cupLipWorldOffset);
+      };
+
+      if (s < 5.8) {
+        d.rightArm.localToWorld(_handWorld.set(0.068, -0.24, 0.11));
+        d.teaCup.position.copy(_handWorld);
+        d.teaCup.rotation.set(0, d.root.rotation.y, 0);
+      } else if (s < 6.5) {
+        const k = (s - 5.8) / 0.7;
+        const ease = k * k * (3 - 2 * k);
+        const tilt = -0.44 * ease;
+        d.rightArm.localToWorld(_handWorld.set(0.068, -0.24, 0.11));
+        d.teaCup.position.lerpVectors(_handWorld, getCupCenterAtMouth(tilt), ease);
+        d.teaCup.rotation.set(tilt, d.root.rotation.y, 0);
+      } else if (s < 8.5) {
+        const sipWave = Math.sin(((s - 6.5) / 2.0) * Math.PI);
+        const tilt = -0.44 - sipWave * 0.14;
+        d.teaCup.position.copy(getCupCenterAtMouth(tilt));
+        d.teaCup.rotation.set(tilt, d.root.rotation.y, 0);
+      } else if (s < (d.teaPickToolAtEnd ? 9.5 : 9.35)) {
+        const dur = d.teaPickToolAtEnd ? 1.0 : 0.85;
+        const k = (s - 8.5) / dur;
+        const ease = k * k * (3 - 2 * k);
+        const tilt = THREE.MathUtils.lerp(-0.44, 0, ease);
+        d.teaCup.position.lerpVectors(getCupCenterAtMouth(-0.44), _groundCupWorld, ease);
+        d.teaCup.rotation.set(tilt, d.root.rotation.y, 0);
+      } else {
+        d.teaCup.position.copy(_groundCupWorld);
+        d.teaCup.rotation.set(0, d.root.rotation.y, 0);
+      }
+    }
+
+    // Zero-lag world-space grip: locks the hat brim squarely inside the dwarf's left palm!
+    if (d.idleAct === 'scratch' && d.hat) {
+      d.root.updateMatrixWorld(true);
+      const uScratch = (t - d.idleActStart) / Math.max(0.001, d.idleActDuration);
+
+      d.leftArm.localToWorld(_handWorld.copy(d.leftHandLocal));
+      d.leftArm.getWorldQuaternion(_armWorldQuat);
+      _hatHeldQuat.copy(_armWorldQuat).multiply(_hatGripLocalQuat);
+
+      // Offset so the hat's right brim edge rests directly inside the left hand sphere
+      _hatGripOffset.set(-0.19, 0.01, 0.0).applyQuaternion(_hatHeldQuat);
+      _hatHeldWorldPos.copy(_handWorld).add(_hatGripOffset);
+
+      let gripWeight = 0;
+      if (uScratch >= 0.14 && uScratch < 0.24) {
+        const k = (uScratch - 0.14) / 0.1;
+        gripWeight = k * k * (3 - 2 * k);
+      } else if (uScratch >= 0.24 && uScratch < 0.78) {
+        gripWeight = 1;
+      } else if (uScratch >= 0.78 && uScratch < 0.88) {
+        const k = 1 - (uScratch - 0.78) / 0.1;
+        gripWeight = k * k * (3 - 2 * k);
+      }
+
+      if (gripWeight > 0) {
+        d.head.worldToLocal(_hatTargetLocalPos.copy(_hatHeldWorldPos));
+        d.head.getWorldQuaternion(_headWorldQuat).invert();
+        _hatTargetLocalQuat.copy(_headWorldQuat).multiply(_hatHeldQuat);
+        _hatHomeQuat.setFromEuler(d.hatHomeRot);
+        d.hat.position.lerpVectors(d.hatHomePos, _hatTargetLocalPos, gripWeight);
+        d.hat.quaternion.slerpQuaternions(_hatHomeQuat, _hatTargetLocalQuat, gripWeight);
+      } else {
+        d.hat.position.copy(d.hatHomePos);
+        d.hat.rotation.copy(d.hatHomeRot);
+      }
+    }
+
+    // Zero-lag world-space placement of Doc's briar pipe, ember glow & matchstick flame
+    if (d.idleAct === 'pipe' && d.id === 'doc' && this.pipeGroup) {
+      d.root.updateMatrixWorld(true);
+      const putDur = d.pipePutToolAtStart ? 2.4 : 0;
+      const s = t - d.idleActStart - putDur;
+
+      if (s < 0) {
+        this.pipeGroup.visible = false;
+        if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+        if (this.pipeEmberMat) this.pipeEmberMat.emissiveIntensity = 0;
+      } else {
+        this.pipeGroup.visible = true;
+        d.body.localToWorld(_mouthWorld.set(-0.04, d.head.position.y + 0.075, 0.23));
+
+        if (s < 0.9) {
+          const k = s / 0.9;
+          const ease = k * k * (3 - 2 * k);
+          d.leftArm.localToWorld(_handWorld.copy(d.leftHandLocal));
+          this.pipeGroup.position.lerpVectors(_handWorld, _mouthWorld, ease);
+          this.pipeGroup.rotation.set(0, d.root.rotation.y - 0.22, 0);
+          if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+          if (this.pipeEmberMat) this.pipeEmberMat.emissiveIntensity = 0;
+        } else if (s < 2.25) {
+          this.pipeGroup.position.copy(_mouthWorld);
+          this.pipeGroup.rotation.set(0, d.root.rotation.y - 0.22, 0);
+          const lit = s >= 1.2;
+          if (this.pipeFlameMesh) {
+            this.pipeFlameMesh.visible = lit && s < 2.15;
+            const flicker = 0.85 + Math.sin(t * 36) * 0.22;
+            this.pipeFlameMesh.scale.set(1, flicker, 1);
+          }
+          if (this.pipeEmberMat) {
+            this.pipeEmberMat.emissiveIntensity = lit ? 1.8 : 0;
+          }
+          if (!this.pipeSparkDone && s >= 1.35) {
+            this.pipeSparkDone = true;
+            this.pipeGroup.localToWorld(_pipeBowlWorld.set(0, 0.068, 0.185));
+            this.spawnPipeFireSparks(_pipeBowlWorld);
+          }
+        } else if (s < 9.2) {
+          this.pipeGroup.position.copy(_mouthWorld);
+          this.pipeGroup.rotation.set(0, d.root.rotation.y - 0.22, 0);
+          if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+          if (this.pipeEmberMat) {
+            const puffCycle = ((s - 2.25) / 2.2) % 1;
+            const inhale = puffCycle < 0.4 ? Math.sin((puffCycle / 0.4) * Math.PI) : 0;
+            this.pipeEmberMat.emissiveIntensity = 0.65 + inhale * 1.6;
+          }
+        } else if (s < 10.2) {
+          const k = Math.min(1, (s - 9.2) / 1.0);
+          const ease = k * k * (3 - 2 * k);
+          this.pipeGroup.position.lerpVectors(_mouthWorld, this.pipeEdgePos, ease);
+          this.pipeGroup.rotation.set(
+            0,
+            THREE.MathUtils.lerp(d.root.rotation.y - 0.22, Math.PI * 0.5 - 0.18, ease),
+            0
+          );
+          if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+          if (this.pipeEmberMat) this.pipeEmberMat.emissiveIntensity = THREE.MathUtils.lerp(0.65, 0.24, ease);
+          if (s >= 10.12) {
+            this.placeDocPipeOnBoardEdge(this.pipeEdgePos.x);
+          }
+        } else {
+          // Rest flush on the board edge with a faint dying ember curl while Doc picks up his lantern
+          this.placeDocPipeOnBoardEdge(this.pipeEdgePos.x);
+          if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+          if (this.pipeEmberMat) {
+            const cool = Math.min(1, (s - 10.2) / 2.8);
+            this.pipeEmberMat.emissiveIntensity = Math.max(0, 0.24 * (1 - cool));
+          }
+        }
+      }
+    }
+
+    // World-space clapping IK so both hands physically touch on every clap beat (plus Happy's whistling pose!)
+    if (d.reactionKind === 'applaud') {
+      const clapElapsed = Math.max(0, t - this.applauseStartTime);
+      const isWhistling =
+        this.gameEndState === 'lose' &&
+        d.id === 'happy' &&
+        ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
+          (clapElapsed >= 3.7 && clapElapsed <= 4.72));
+      d.root.updateMatrixWorld(true);
+      _dRightHandLocalFallback.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
+      if (isWhistling) {
+        // Happy raises his right fingers right to his puckered lips to blow a cheering whistle
+        d.head.localToWorld(_clasp2.set(0.035, 0.015, 0.24));
+        this.aimArmToWorldPoint(d.rightArm, _clasp2, _dRightHandLocalFallback, 1);
+        d.leftArm.scale.set(1, 1, 1);
+      } else {
+        const handR =
+          typeof d.leftArm.userData.handRadius === 'number'
+            ? d.leftArm.userData.handRadius
+            : 0.062;
+        const clapFreq = 19.5 + (d.index % 3) * 2.2;
+        const clapPhase = d.index * 0.91;
+        const rawWave = 0.5 + 0.5 * Math.sin(t * clapFreq + clapPhase);
+        // Snappy impact curve so palms close rapidly, press/touch firmly together, and bounce open cleanly
+        const clapClose = Math.min(1, Math.pow(rawWave, 0.65) * 1.06);
+        const sep = THREE.MathUtils.lerp(handR + 0.145, handR * 0.86, clapClose);
+        const meetY = d.leftArm.position.y - 0.065 + clapClose * 0.035;
+        const meetZ = 0.315;
+        _clasp1.set(-sep, meetY, meetZ);
+        d.root.localToWorld(_clasp1);
+        _clasp2.set(sep, meetY, meetZ);
+        d.root.localToWorld(_clasp2);
+        this.aimArmToWorldPoint(d.leftArm, _clasp1, d.leftHandLocal, 1);
+        this.aimArmToWorldPoint(d.rightArm, _clasp2, _dRightHandLocalFallback, 1);
+      }
+    } else if (
+      d.idleAct !== 'read' &&
+      d.idleAct !== 'beard' &&
+      !this.isDwarfInSocialScene(d)
+    ) {
+      d.leftArm.scale.set(1, 1, 1);
+      d.rightArm.scale.set(1, 1, 1);
+    }
+
+    // Zero-lag world-space beard scratching (aims free hand strictly along outer beard surface — zero clipping)
+    if (d.idleAct === 'beard' && d.id !== 'dopey') {
+      const anchor = DWARF_BEARD_LOCAL[d.id];
+      const armSide = DWARF_BEARD_ARM[d.id];
+      if (anchor && armSide) {
+        const uBeard = (t - d.idleActStart) / Math.max(0.001, d.idleActDuration);
+        const reach =
+          uBeard < 0.18
+            ? uBeard / 0.18
+            : uBeard > 0.82
+              ? (1 - uBeard) / 0.18
+              : 1;
+        const ease = reach * reach * (3 - 2 * reach);
+        const arm = armSide === 'left' ? d.leftArm : d.rightArm;
+        if (armSide === 'left') {
+          _beardHandLocal.copy(d.leftHandLocal);
+        } else {
+          _beardHandLocal.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
+        }
+        d.root.updateMatrixWorld(true);
+        const scratchX = Math.sin(t * 9.5) * 0.036;
+        const scratchY = Math.cos(t * 11.2) * 0.032;
+        const outwardPush = 0.015 + Math.abs(scratchX) * 0.15;
+        _beardTargetLocal.set(
+          anchor.x + scratchX,
+          anchor.y + scratchY,
+          anchor.z + outwardPush
+        );
+        d.head.localToWorld(_beardTargetWorld.copy(_beardTargetLocal));
+        this.aimArmToWorldPoint(arm, _beardTargetWorld, _beardHandLocal, ease);
+      }
+    }
+
+    // Lock both hands cleanly onto the open leather book covers while carrying, reading & setting it down
+    if (d.idleAct === 'read' && this.readingBookGroup && this.readingBookGroup.visible) {
+      const elapsed = t - d.idleActStart;
+      const pickEnd = this.bookPickedFromEdge ? 2.0 : 0.0;
+      const sitEnd = pickEnd + 1.4;
+      const putStart = Math.max(sitEnd + 1.0, d.idleActDuration - 3.6);
+      const placeEnd = putStart + 2.5;
+      let holdBlend = 1;
+      if (this.bookPickedFromEdge && elapsed < 1.05) {
+        holdBlend = 0;
+      } else if (this.bookPickedFromEdge && elapsed < 1.35) {
+        holdBlend = (elapsed - 1.05) / 0.3;
+      } else if (!this.bookPickedFromEdge && elapsed < sitEnd) {
+        holdBlend = Math.max(0, (elapsed - 0.45) / Math.max(0.001, sitEnd - 0.45));
+      } else if (elapsed > placeEnd) {
+        holdBlend = 0;
+      } else if (elapsed > placeEnd - 0.35) {
+        holdBlend = Math.max(0, (placeEnd - elapsed) / 0.35);
+      }
+      if (holdBlend > 0.01) {
+        d.root.updateMatrixWorld(true);
+        this.readingBookGroup.updateMatrixWorld(true);
+        _clasp1.set(-0.205, 0.03, 0.02);
+        this.readingBookGroup.localToWorld(_clasp1);
+        _clasp2.set(0.205, 0.03, 0.02);
+        this.readingBookGroup.localToWorld(_clasp2);
+        _dRightHandLocalFallback.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
+        this.aimArmToWorldPoint(d.leftArm, _clasp1, d.leftHandLocal, holdBlend);
+        this.aimArmToWorldPoint(d.rightArm, _clasp2, _dRightHandLocalFallback, holdBlend);
+      }
+    }
+
+    // Dynamic bristle-height locking & dust puffs while Sneezy intensively scrubs each spot (lifts cleanly when walking between spots)
+    if (
+      d.idleAct === 'sweep' &&
+      d.id === 'sneezy' &&
+      this.sneezyBroomGroup &&
+      this.sneezyBroomBristles
+    ) {
+      const elapsed = t - d.idleActStart;
+      if (elapsed >= 1.8 && elapsed < 22.2 && this.sweepScrubbingSpot) {
+        d.root.updateMatrixWorld(true);
+        const isRaking = this.gardenActive && this.gardenMode !== 'trunks';
+        if (isRaking && this.sneezyRakeHeadTip) {
+          this.sneezyRakeHeadTip.localToWorld(_broomTipWorld.set(0, 0, 0));
+        } else {
+          this.sneezyBroomBristles.localToWorld(_broomTipWorld.set(0, -0.14, 0));
+        }
+        // Raise broom bristles / rake tines cleanly above piece tops if the arc nears any placed piece
+        let targetTipY = BOARD_SURFACE_Y + (isRaking ? 0.032 : 0.016);
+        let nearPiece = false;
+        for (let i = 0; i < this.occupiedNodes.length; i++) {
+          const occ = this.occupiedNodes[i];
+          if (Math.hypot(_broomTipWorld.x - occ.x, _broomTipWorld.z - occ.z) < 0.65) {
+            targetTipY = BOARD_SURFACE_Y + 0.36;
+            nearPiece = true;
+            break;
+          }
+        }
+        const deltaY = (targetTipY - _broomTipWorld.y) / 0.85;
+        const desiredOffset = THREE.MathUtils.clamp(
+          this.sneezyBroomGroup.position.y + deltaY,
+          -0.28,
+          0.2
+        );
+        this.sneezyBroomGroup.position.y = THREE.MathUtils.damp(
+          this.sneezyBroomGroup.position.y,
+          desiredOffset,
+          14,
+          dt
+        );
+        if (this.sweepStarted) {
+          this.sweepMoteCooldown -= dt;
+          if (this.sweepMoteCooldown <= 0) {
+            this.sweepMoteCooldown = isRaking ? 0.12 : nearPiece ? 0.085 : 0.042;
+            _broomTipWorld.y = Math.max(BOARD_SURFACE_Y + 0.03, _broomTipWorld.y);
+            this.spawnDustMotes(_broomTipWorld, isRaking ? 2 : nearPiece ? 2 : 4, false);
+          }
+          if (!isRaking) {
+            this.sweepDustCooldown -= dt;
+            if (this.sweepDustCooldown <= 0) {
+              this.sweepDustCooldown = nearPiece ? 0.36 : 0.2;
+              _broomTipWorld.y = Math.max(BOARD_SURFACE_Y + 0.05, _broomTipWorld.y);
+              this.spawnSteamWisp(_broomTipWorld, 'dust');
+            }
+          }
+        }
+      } else {
+        const liftTarget = elapsed >= 1.8 && elapsed < 22.2 ? 0.06 : 0;
+        this.sneezyBroomGroup.position.y = THREE.MathUtils.damp(
+          this.sneezyBroomGroup.position.y,
+          liftTarget,
+          10,
+          dt
+        );
+      }
+    }
+  }
+
+  private tryStartSocialScene(t: number): void {
+    if (this.socialScene || this.gameEndState !== 'none' || t < this.nextSocialSceneAt) return;
+    const isAvailable = (d: DwarfEntity) =>
+      !d.task && d.idleAct === 'signature' && d.reactionKind === 'none' && d.root.visible;
+
+    const kinds: SocialSceneKind[] = [
+      'broom-bonk',
+      'beard-chase',
+      'highfive',
+      'circle-dance',
+      'sw-dance',
+    ];
+    let kind = kinds[this.socialKindCursor % kinds.length];
+
+    if (kind === 'sw-dance') {
+      if (!this.snowWhite || this.snowWhiteReaction !== 'welcome' || this.snowWhiteDancing) {
+        this.nextSocialSceneAt = t + 2.5;
+        return;
+      }
+      const candidates = this.dwarfs.filter(isAvailable);
+      if (candidates.length === 0) {
+        this.nextSocialSceneAt = t + 2.5;
+        return;
+      }
+      const partner = candidates[this.socialPairCursor % candidates.length];
+      this.socialPairCursor++;
+      this.socialKindCursor++;
+      this.socialScene = {
+        kind: 'sw-dance',
+        dwarfA: partner,
+        dwarfB: null,
+        startTime: t,
+        duration: 7.0,
+        centerX: this.snowWhite.homePos.x,
+        centerZ: -6.58,
+        sparkDone: false,
+      };
+      return;
+    }
+
+    if (kind === 'broom-bonk') {
+      const sneezy = this.dwarfs[5];
+      const neighbors = [this.dwarfs[4], this.dwarfs[6]].filter(
+        (nb): nb is DwarfEntity => Boolean(nb && isAvailable(nb))
+      );
+      if (sneezy && isAvailable(sneezy) && !sneezy.toolIsDown && neighbors.length > 0) {
+        const victim = neighbors[this.socialPairCursor % neighbors.length];
+        this.socialPairCursor++;
+        this.socialKindCursor++;
+        this.chaseDustCooldown = 0;
+        this.socialScene = {
+          kind: 'broom-bonk',
+          dwarfA: sneezy,
+          dwarfB: victim,
+          startTime: t,
+          duration: 10.2,
+          centerX: (sneezy.homePos.x + victim.homePos.x) * 0.5,
+          centerZ: Math.min(sneezy.homePos.z, victim.homePos.z) + 0.16,
+          sparkDone: false,
+        };
+        return;
+      }
+      // Fall back smoothly to beard-chase if Sneezy or both neighbors are busy
+      kind = 'beard-chase';
+    }
+
+    // Neighboring dwarf pairs so interactions are short, clear, and playful
+    const neighborPairs: Array<[number, number]> =
+      kind === 'beard-chase'
+        ? [
+            [6, 5], // dopey pulls sneezy's beard!
+            [0, 1], // doc & grumpy
+            [1, 2], // grumpy & happy
+            [2, 3], // happy & bashful
+            [4, 5], // sleepy & sneezy
+          ]
+        : [
+            [0, 1], // doc & grumpy
+            [2, 3], // happy & bashful
+            [4, 5], // sleepy & sneezy
+            [5, 6], // sneezy & dopey
+            [1, 2], // grumpy & happy
+          ];
+    let picked: [DwarfEntity, DwarfEntity] | null = null;
+    for (let i = 0; i < neighborPairs.length; i++) {
+      const [ia, ib] = neighborPairs[(this.socialPairCursor + i) % neighborPairs.length];
+      const da = this.dwarfs[ia];
+      const db = this.dwarfs[ib];
+      if (!da || !db || !isAvailable(da) || !isAvailable(db)) continue;
+      if (kind === 'beard-chase') {
+        // Ensure victim (dwarfB) always has a beard (Dopey is beardless!)
+        if (db.id === 'dopey' && da.id !== 'dopey') {
+          picked = [db, da];
+        } else if (db.id !== 'dopey') {
+          const swap = da.id !== 'dopey' && Math.random() < 0.5;
+          picked = swap ? [db, da] : [da, db];
+        }
+        if (picked) break;
+      } else {
+        picked = [da, db];
+        break;
+      }
+    }
+    if (!picked) {
+      this.nextSocialSceneAt = t + 2.5;
+      return;
+    }
+    const [dwarfA, dwarfB] = picked;
+    this.socialPairCursor++;
+    this.socialKindCursor++;
+    this.chaseDustCooldown = 0;
+    const centerX = (dwarfA.homePos.x + dwarfB.homePos.x) * 0.5;
+    const centerZ = Math.min(dwarfA.homePos.z, dwarfB.homePos.z) + (kind === 'highfive' ? 0.16 : 0.28);
+    this.socialScene = {
+      kind,
+      dwarfA,
+      dwarfB,
+      startTime: t,
+      duration: kind === 'beard-chase' ? 9.6 : kind === 'highfive' ? 3.4 : 5.8,
+      centerX,
+      centerZ,
+      sparkDone: false,
+    };
+  }
+
+  private dampDwarfPose(
+    d: DwarfEntity,
+    posX: number,
+    posY: number,
+    posZ: number,
+    rotY: number,
+    bodyX: number,
+    bodyZ: number,
+    headX: number,
+    headY: number,
+    lArmX: number,
+    lArmZ: number,
+    rArmX: number,
+    rArmZ: number,
+    dt: number
+  ): void {
+    d.root.position.x = THREE.MathUtils.damp(d.root.position.x, posX, 7, dt);
+    d.root.position.y = THREE.MathUtils.damp(d.root.position.y, posY, 10, dt);
+    d.root.position.z = THREE.MathUtils.damp(d.root.position.z, posZ, 7, dt);
+    let diff = rotY - d.root.rotation.y;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    d.root.rotation.y += diff * Math.min(1, dt * 8.5);
+    d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, bodyX, 9, dt);
+    d.body.rotation.z = THREE.MathUtils.damp(d.body.rotation.z, bodyZ, 9, dt);
+    d.head.rotation.x = THREE.MathUtils.damp(d.head.rotation.x, headX, 9, dt);
+    d.head.rotation.y = THREE.MathUtils.damp(d.head.rotation.y, headY, 9, dt);
+    d.leftArm.rotation.x = THREE.MathUtils.damp(d.leftArm.rotation.x, lArmX, 11, dt);
+    d.leftArm.rotation.z = THREE.MathUtils.damp(d.leftArm.rotation.z, lArmZ, 11, dt);
+    d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, rArmX, 11, dt);
+    d.rightArm.rotation.z = THREE.MathUtils.damp(d.rightArm.rotation.z, rArmZ, 11, dt);
+  }
+
+  private updateSocialScene(t: number, dt: number): void {
+    const s = this.socialScene;
+    if (!s) return;
+    const elapsed = t - s.startTime;
+    if (elapsed >= s.duration) {
+      if (s.dwarfB) {
+        this.resetDwarfHat(s.dwarfB);
+      }
+      this.resetSocialArmScales();
+      this.scheduleAfterAct(s.dwarfA, t);
+      if (s.dwarfB) {
+        this.scheduleAfterAct(s.dwarfB, t);
+      }
+      this.socialScene = null;
+      this.nextSocialSceneAt = t + 30.0 + Math.random() * 24.0;
+      return;
+    }
+
+    if (s.kind === 'broom-bonk' && s.dwarfB) {
+      const sneezy = s.dwarfA;
+      const victim = s.dwarfB;
+      const side = sneezy.homePos.x <= victim.homePos.x ? -1 : 1; // -1: Sneezy on victim's left (-X)
+      const sneakX = victim.homePos.x + side * 0.68;
+      const sneakZ = victim.homePos.z + 0.08;
+      const faceYaw = side < 0 ? Math.PI * 0.46 : -Math.PI * 0.46;
+
+      const raceCenterZ = -6.98;
+      const raceRx = 3.85;
+      const raceRz = 0.68;
+      const runDir = side < 0 ? 1 : -1;
+      const thetaStart = Math.atan2(
+        (sneezy.homePos.z - raceCenterZ) / raceRz,
+        THREE.MathUtils.clamp(sneezy.homePos.x / raceRx, -0.98, 0.98)
+      );
+      const racePos = (theta: number): [number, number] => [
+        Math.cos(theta) * raceRx,
+        raceCenterZ + Math.sin(theta) * raceRz,
+      ];
+      const raceYaw = (theta: number): number => {
+        const vx = -Math.sin(theta) * raceRx * runDir;
+        const vz = Math.cos(theta) * raceRz * runDir;
+        return Math.atan2(vx, vz);
+      };
+
+      if (elapsed < 0.95) {
+        // Beat 1: Sneezy sneaks beside his neighbor and winds his broad hay broom high overhead!
+        const k = elapsed / 0.95;
+        const ease = k * k * (3 - 2 * k);
+        this.dampDwarfPose(
+          sneezy,
+          THREE.MathUtils.lerp(sneezy.homePos.x, sneakX, ease),
+          sneezy.homePos.y + Math.abs(Math.sin(k * Math.PI * 3)) * 0.04,
+          THREE.MathUtils.lerp(sneezy.homePos.z, sneakZ, ease),
+          THREE.MathUtils.lerp(sneezy.homeRotY, faceYaw, ease),
+          -0.18 * ease,
+          0,
+          -0.08 * ease,
+          0,
+          -0.3 * ease,
+          -0.14,
+          -2.62 * ease,
+          0.18,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          victim.homePos.x,
+          victim.homePos.y + Math.sin(t * 0.9) * 0.008,
+          victim.homePos.z,
+          victim.homeRotY,
+          0,
+          0,
+          0,
+          0,
+          0,
+          -0.1,
+          0,
+          0.1,
+          dt
+        );
+      } else if (elapsed < 1.55) {
+        // Beat 2: WHACK! Sneezy swings the broom onto the neighbor's head, sending dust particles flying!
+        const whackU = (elapsed - 0.95) / 0.6;
+        const strike =
+          whackU < 0.35
+            ? Math.sin((whackU / 0.35) * Math.PI * 0.5)
+            : 1 - (whackU - 0.35) / 0.65;
+        const impact = Math.max(0, Math.sin(Math.min(1, Math.max(0, (whackU - 0.18) / 0.72)) * Math.PI));
+
+        this.dampDwarfPose(
+          sneezy,
+          sneakX - side * strike * 0.12,
+          sneezy.homePos.y + strike * 0.05,
+          sneakZ,
+          faceYaw,
+          THREE.MathUtils.lerp(-0.18, 0.38, strike),
+          -side * 0.14 * strike,
+          0.12 * strike,
+          0,
+          -0.55,
+          -0.18,
+          THREE.MathUtils.lerp(-2.62, -1.08, strike),
+          side * 0.22 * strike,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          victim.homePos.x - side * impact * 0.08,
+          victim.homePos.y - 0.14 * impact,
+          victim.homePos.z,
+          victim.homeRotY,
+          0.26 * impact,
+          side * 0.2 * impact,
+          0.44 * impact,
+          0,
+          -1.8 * impact,
+          -0.25,
+          -1.8 * impact,
+          0.25,
+          dt
+        );
+        if (victim.hat) {
+          victim.hat.rotation.z = victim.hatHomeRot.z + side * 0.34 * Math.min(1, whackU * 2.2);
+        }
+
+        if (!s.sparkDone && elapsed >= 1.15) {
+          s.sparkDone = true;
+          victim.root.updateMatrixWorld(true);
+          victim.head.localToWorld(_pos.set(0, 0.34, 0));
+          // Big burst of flying dust particles + billowing dust clouds + impact spark + hay-broom bonk sound
+          this.spawnDustMotes(_pos, 28, true);
+          for (let i = 0; i < 4; i++) {
+            _target.set(
+              _pos.x + (Math.random() - 0.5) * 0.28,
+              _pos.y + (Math.random() - 0.3) * 0.18,
+              _pos.z + (Math.random() - 0.5) * 0.28
+            );
+            this.spawnSteamWisp(_target, 'dust');
+          }
+          this.spawnSpark(_pos);
+          woodAudio.playBroomBonk();
+        }
+      } else if (elapsed < 2.45) {
+        // Beat 3: Sneezy bolts laughing with his broom; victim shakes dust off his hat & winds up the chase!
+        const k = (elapsed - 1.55) / 0.9;
+        const ease = k * k * (3 - 2 * k);
+        const [entryX, entryZ] = racePos(thetaStart);
+        const entryYaw = raceYaw(thetaStart);
+        this.dampDwarfPose(
+          sneezy,
+          THREE.MathUtils.lerp(sneakX, entryX, ease),
+          sneezy.homePos.y + Math.abs(Math.sin(k * Math.PI * 2.5)) * 0.13,
+          THREE.MathUtils.lerp(sneakZ, entryZ, ease),
+          THREE.MathUtils.lerp(faceYaw, entryYaw, ease),
+          0.26 * ease,
+          0,
+          -0.08 * (1 - ease),
+          Math.sin(elapsed * 14) * 0.22,
+          -0.6 + Math.sin(elapsed * 18) * 0.7,
+          -0.2,
+          -1.85,
+          0.25,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          victim.homePos.x,
+          victim.homePos.y + Math.abs(Math.sin(k * Math.PI * 3)) * 0.1,
+          victim.homePos.z,
+          THREE.MathUtils.lerp(victim.homeRotY, side < 0 ? -Math.PI * 0.55 : Math.PI * 0.55, ease),
+          0.2,
+          0,
+          -0.12,
+          Math.sin(elapsed * 20) * 0.28,
+          -1.95 + Math.sin(elapsed * 22) * 0.4,
+          -0.18,
+          -1.95 - Math.sin(elapsed * 22) * 0.4,
+          0.18,
+          dt
+        );
+        if (victim.hat) {
+          victim.hat.rotation.z = victim.hatHomeRot.z + side * 0.28 * (1 - k * 0.5);
+        }
+      } else if (elapsed < 8.2) {
+        // Beat 4: Usual brisk oval chase cleanly behind Snow White & the lineup, trailing dust!
+        const chaseU = (elapsed - 2.45) / 5.75;
+        const sneezyTheta = thetaStart + runDir * chaseU * Math.PI * 2.45;
+        const lagTheta = Math.min(0.56, 0.22 + chaseU * 0.34);
+        const victimTheta = sneezyTheta - runDir * lagTheta;
+
+        const [px, pz] = racePos(sneezyTheta);
+        const [vx, vz] = racePos(victimTheta);
+        const pYaw = raceYaw(sneezyTheta);
+        const vYaw = raceYaw(victimTheta);
+
+        const vStartBlend = Math.min(1, chaseU / 0.15);
+        const vEase = vStartBlend * vStartBlend * (3 - 2 * vStartBlend);
+        const vX = THREE.MathUtils.lerp(victim.homePos.x, vx, vEase);
+        const vZ = THREE.MathUtils.lerp(victim.homePos.z, vz, vEase);
+
+        const strideP = Math.sin(t * 17.8);
+        const strideV = Math.sin(t * 18.6 + 0.7);
+        this.dampDwarfPose(
+          sneezy,
+          px,
+          sneezy.homePos.y + Math.abs(strideP) * 0.14,
+          pz,
+          pYaw,
+          0.34,
+          strideP * 0.12,
+          0,
+          Math.sin(t * 6.5) * 0.3,
+          -0.55 + strideP * 0.95,
+          -0.18,
+          -1.65 + strideP * 0.35,
+          0.22,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          vX,
+          victim.homePos.y + Math.abs(strideV) * 0.14,
+          vZ,
+          vYaw,
+          0.38,
+          strideV * 0.12,
+          -0.08,
+          0,
+          -1.7 + strideV * 0.3,
+          -0.16,
+          -0.55 - strideV * 0.95,
+          0.16,
+          dt
+        );
+
+        this.chaseDustCooldown -= dt;
+        if (this.chaseDustCooldown <= 0) {
+          this.chaseDustCooldown = 0.085;
+          _pos.set(px, 0.08, pz);
+          this.spawnDustMotes(_pos, 2, false);
+          _pos.set(vX, 0.08, vZ);
+          this.spawnDustMotes(_pos, 2, false);
+          if (chaseU < 0.3) {
+            _pos.set(vX, victim.homePos.y + 1.05, vZ);
+            this.spawnDustMotes(_pos, 2, false);
+          }
+        }
+      } else {
+        // Beat 5: Ease back to home spots panting lightly & straighten hat
+        const k = (elapsed - 8.2) / 2.0;
+        const ease = k * k * (3 - 2 * k);
+        const endSneezyTheta = thetaStart + runDir * Math.PI * 2.45;
+        const endVictimTheta = endSneezyTheta - runDir * 0.56;
+        const [px0, pz0] = racePos(endSneezyTheta);
+        const [vx0, vz0] = racePos(endVictimTheta);
+        const pant = (1 - ease) * Math.sin(elapsed * 9.0) * 0.08;
+        this.dampDwarfPose(
+          sneezy,
+          THREE.MathUtils.lerp(px0, sneezy.homePos.x, ease),
+          sneezy.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.06 * (1 - ease),
+          THREE.MathUtils.lerp(pz0, sneezy.homePos.z, ease),
+          sneezy.homeRotY,
+          0.22 * (1 - ease) + pant,
+          0,
+          0.12 * (1 - ease),
+          0,
+          0,
+          -0.1,
+          0,
+          0.1,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          THREE.MathUtils.lerp(vx0, victim.homePos.x, ease),
+          victim.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.06 * (1 - ease),
+          THREE.MathUtils.lerp(vz0, victim.homePos.z, ease),
+          victim.homeRotY,
+          0.24 * (1 - ease) - pant,
+          0,
+          0.14 * (1 - ease),
+          0,
+          0,
+          -0.1,
+          0,
+          0.1,
+          dt
+        );
+        if (victim.hat) {
+          victim.hat.rotation.z = THREE.MathUtils.lerp(
+            victim.hatHomeRot.z + side * 0.14,
+            victim.hatHomeRot.z,
+            ease
+          );
+        }
+      }
+      return;
+    }
+
+    if (s.kind === 'beard-chase' && s.dwarfB) {
+      const puller = s.dwarfA;
+      const victim = s.dwarfB;
+      const side = puller.homePos.x <= victim.homePos.x ? -1 : 1; // -1: puller on victim's left (-X)
+      const sneakX = victim.homePos.x + side * 0.62;
+      const sneakZ = victim.homePos.z + 0.08;
+      const pullerFaceYaw = side < 0 ? Math.PI * 0.44 : -Math.PI * 0.44;
+      const pullArm = side < 0 ? puller.rightArm : puller.leftArm;
+      const otherPullArm = side < 0 ? puller.leftArm : puller.rightArm;
+      otherPullArm.scale.set(1, 1, 1);
+
+      const raceCenterZ = -6.98;
+      const raceRx = 3.85;
+      const raceRz = 0.68;
+      const runDir = side < 0 ? 1 : -1;
+      const thetaStart = Math.atan2(
+        (puller.homePos.z - raceCenterZ) / raceRz,
+        THREE.MathUtils.clamp(puller.homePos.x / raceRx, -0.98, 0.98)
+      );
+
+      const racePos = (theta: number): [number, number] => [
+        Math.cos(theta) * raceRx,
+        raceCenterZ + Math.sin(theta) * raceRz,
+      ];
+      const raceYaw = (theta: number): number => {
+        const vx = -Math.sin(theta) * raceRx * runDir;
+        const vz = Math.cos(theta) * raceRz * runDir;
+        return Math.atan2(vx, vz);
+      };
+
+      if (elapsed < 1.0) {
+        // Beat 1: Puller sneaks up beside victim who stands innocently facing forward
+        pullArm.scale.set(1, 1, 1);
+        const k = elapsed / 1.0;
+        const ease = k * k * (3 - 2 * k);
+        this.dampDwarfPose(
+          puller,
+          THREE.MathUtils.lerp(puller.homePos.x, sneakX, ease),
+          puller.homePos.y + Math.abs(Math.sin(k * Math.PI * 3)) * 0.04,
+          THREE.MathUtils.lerp(puller.homePos.z, sneakZ, ease),
+          THREE.MathUtils.lerp(puller.homeRotY, pullerFaceYaw, ease),
+          0.16 * ease,
+          0,
+          0.08 * ease,
+          0,
+          -0.25 * ease,
+          -0.12,
+          -0.25 * ease,
+          0.12,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          victim.homePos.x,
+          victim.homePos.y + Math.sin(t * 0.9) * 0.008,
+          victim.homePos.z,
+          victim.homeRotY,
+          0,
+          0,
+          0,
+          0,
+          0,
+          -0.1,
+          0,
+          0.1,
+          dt
+        );
+      } else if (elapsed < 2.35) {
+        // Beat 2: Physical beard tug! Hand locks onto victim's outer beard anchor and jolts head
+        const tugU = (elapsed - 1.0) / 1.35;
+        const env = Math.min(1, tugU / 0.16) * (tugU > 0.85 ? (1 - tugU) / 0.15 : 1);
+        const tug = (Math.sin(tugU * Math.PI * 3) * 0.5 + 0.5) * env;
+
+        this.dampDwarfPose(
+          puller,
+          sneakX + side * tug * 0.14,
+          puller.homePos.y + tug * 0.03,
+          sneakZ,
+          pullerFaceYaw,
+          -0.1 * tug,
+          -side * 0.18 * tug,
+          -0.08 * tug,
+          0,
+          -0.4,
+          -0.14,
+          -0.4,
+          0.14,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          victim.homePos.x + side * tug * 0.06,
+          victim.homePos.y + tug * 0.09,
+          victim.homePos.z,
+          victim.homeRotY + side * 0.12 * tug,
+          0.22 * tug,
+          side * 0.18 * tug,
+          0.32 * tug,
+          side * (0.34 + 0.24 * tug),
+          -2.1 * env,
+          -0.25,
+          -2.1 * env,
+          0.25,
+          dt
+        );
+
+        const beardLocal = DWARF_BEARD_LOCAL[victim.id];
+        if (beardLocal) {
+          victim.root.updateMatrixWorld(true);
+          puller.root.updateMatrixWorld(true);
+          _beardTargetWorld.copy(beardLocal);
+          victim.head.localToWorld(_beardTargetWorld);
+          if (side < 0) {
+            _dRightHandLocalFallback.set(-puller.leftHandLocal.x, puller.leftHandLocal.y, puller.leftHandLocal.z);
+            this.aimArmToWorldPoint(puller.rightArm, _beardTargetWorld, _dRightHandLocalFallback, env);
+          } else {
+            this.aimArmToWorldPoint(puller.leftArm, _beardTargetWorld, puller.leftHandLocal, env);
+          }
+          if (!s.sparkDone && elapsed >= 1.38) {
+            s.sparkDone = true;
+            this.spawnSpark(_beardTargetWorld);
+          }
+        }
+      } else if (elapsed < 3.05) {
+        // Beat 3: Puller lets go laughing; victim turns furious & winds up the chase!
+        pullArm.scale.set(1, 1, 1);
+        const k = (elapsed - 2.35) / 0.7;
+        const ease = k * k * (3 - 2 * k);
+        const [entryX, entryZ] = racePos(thetaStart);
+        const entryYaw = raceYaw(thetaStart);
+        this.dampDwarfPose(
+          puller,
+          THREE.MathUtils.lerp(sneakX, entryX, ease),
+          puller.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.12,
+          THREE.MathUtils.lerp(sneakZ, entryZ, ease),
+          THREE.MathUtils.lerp(pullerFaceYaw, entryYaw, ease),
+          0.24 * ease,
+          0,
+          -0.1 * (1 - ease),
+          Math.sin(elapsed * 14) * 0.2,
+          -0.6 + Math.sin(elapsed * 18) * 0.7,
+          -0.2,
+          -0.6 - Math.sin(elapsed * 18) * 0.7,
+          0.2,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          victim.homePos.x,
+          victim.homePos.y + Math.abs(Math.sin(k * Math.PI * 3)) * 0.1,
+          victim.homePos.z,
+          THREE.MathUtils.lerp(victim.homeRotY, side < 0 ? -Math.PI * 0.55 : Math.PI * 0.55, ease),
+          0.22,
+          0,
+          -0.14,
+          Math.sin(elapsed * 18) * 0.24,
+          -1.85 + Math.sin(elapsed * 22) * 0.4,
+          -0.18,
+          -1.85 - Math.sin(elapsed * 22) * 0.4,
+          0.18,
+          dt
+        );
+      } else if (elapsed < 7.8) {
+        // Beat 4: Brisk playful chase along the open oval cleanly behind Snow White & the lineup!
+        pullArm.scale.set(1, 1, 1);
+        const chaseU = (elapsed - 3.05) / 4.75;
+        const pullerTheta = thetaStart + runDir * chaseU * Math.PI * 2.35;
+        const lagTheta = Math.min(0.56, 0.22 + chaseU * 0.34);
+        const victimTheta = pullerTheta - runDir * lagTheta;
+
+        const [px, pz] = racePos(pullerTheta);
+        const [vx, vz] = racePos(victimTheta);
+        const pYaw = raceYaw(pullerTheta);
+        const vYaw = raceYaw(victimTheta);
+
+        const vStartBlend = Math.min(1, chaseU / 0.16);
+        const vEase = vStartBlend * vStartBlend * (3 - 2 * vStartBlend);
+        const vX = THREE.MathUtils.lerp(victim.homePos.x, vx, vEase);
+        const vZ = THREE.MathUtils.lerp(victim.homePos.z, vz, vEase);
+
+        const strideP = Math.sin(t * 17.5);
+        const strideV = Math.sin(t * 18.2 + 0.7);
+        this.dampDwarfPose(
+          puller,
+          px,
+          puller.homePos.y + Math.abs(strideP) * 0.14,
+          pz,
+          pYaw,
+          0.34,
+          strideP * 0.12,
+          0,
+          Math.sin(t * 6.5) * 0.32,
+          -0.55 + strideP * 0.95,
+          -0.18,
+          -0.55 - strideP * 0.95,
+          0.18,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          vX,
+          victim.homePos.y + Math.abs(strideV) * 0.14,
+          vZ,
+          vYaw,
+          0.38,
+          strideV * 0.12,
+          -0.08,
+          0,
+          -1.65 + strideV * 0.28,
+          -0.16,
+          -0.55 - strideV * 0.95,
+          0.16,
+          dt
+        );
+
+        this.chaseDustCooldown -= dt;
+        if (this.chaseDustCooldown <= 0) {
+          this.chaseDustCooldown = 0.095;
+          _pos.set(px, 0.08, pz);
+          this.spawnDustMotes(_pos, 2);
+          _pos.set(vx, 0.08, vz);
+          this.spawnDustMotes(_pos, 2);
+        }
+      } else {
+        // Beat 5: Ease back to home spots panting lightly, then settle still
+        pullArm.scale.set(1, 1, 1);
+        const k = (elapsed - 7.8) / 1.8;
+        const ease = k * k * (3 - 2 * k);
+        const endPullerTheta = thetaStart + runDir * Math.PI * 2.35;
+        const endVictimTheta = endPullerTheta - runDir * 0.56;
+        const [px0, pz0] = racePos(endPullerTheta);
+        const [vx0, vz0] = racePos(endVictimTheta);
+        const pant = (1 - ease) * Math.sin(elapsed * 9.0) * 0.08;
+        this.dampDwarfPose(
+          puller,
+          THREE.MathUtils.lerp(px0, puller.homePos.x, ease),
+          puller.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.06 * (1 - ease),
+          THREE.MathUtils.lerp(pz0, puller.homePos.z, ease),
+          puller.homeRotY,
+          0.22 * (1 - ease) + pant,
+          0,
+          0.12 * (1 - ease),
+          0,
+          0,
+          -0.1,
+          0,
+          0.1,
+          dt
+        );
+        this.dampDwarfPose(
+          victim,
+          THREE.MathUtils.lerp(vx0, victim.homePos.x, ease),
+          victim.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.06 * (1 - ease),
+          THREE.MathUtils.lerp(vz0, victim.homePos.z, ease),
+          victim.homeRotY,
+          0.24 * (1 - ease) - pant,
+          0,
+          0.14 * (1 - ease),
+          0,
+          0,
+          -0.1,
+          0,
+          0.1,
+          dt
+        );
+      }
+      return;
+    }
+
+    if (s.kind === 'highfive' && s.dwarfB) {
+      // Arrange left/right so both raise their camera-facing inner hands clearly!
+      const leftD = s.dwarfA.homePos.x <= s.dwarfB.homePos.x ? s.dwarfA : s.dwarfB;
+      const rightD = leftD === s.dwarfA ? s.dwarfB : s.dwarfA;
+      const meetXL = s.centerX - 0.44;
+      const meetXR = s.centerX + 0.44;
+
+      let lPosX = meetXL;
+      let rPosX = meetXR;
+      let lPosZ = s.centerZ;
+      let rPosZ = s.centerZ;
+      let lRotY = Math.PI * 0.5;
+      let rRotY = -Math.PI * 0.5;
+      let yJump = 0;
+      let lHighArmX = -0.2;
+      let lHighArmZ = 0.1;
+      let rHighArmX = -0.2;
+      let rHighArmZ = -0.1;
+      let bodyX = 0;
+      let headX = 0;
+
+      if (elapsed < 0.85) {
+        const k = elapsed / 0.85;
+        const ease = k * k * (3 - 2 * k);
+        lPosX = THREE.MathUtils.lerp(leftD.homePos.x, meetXL, ease);
+        rPosX = THREE.MathUtils.lerp(rightD.homePos.x, meetXR, ease);
+        lPosZ = THREE.MathUtils.lerp(leftD.homePos.z, s.centerZ, ease);
+        rPosZ = THREE.MathUtils.lerp(rightD.homePos.z, s.centerZ, ease);
+        yJump = Math.abs(Math.sin(k * Math.PI * 2)) * 0.1;
+      } else if (elapsed < 1.25) {
+        // Anticipation wind-up!
+        const k = (elapsed - 0.85) / 0.4;
+        yJump = -0.04 * k;
+        lHighArmX = THREE.MathUtils.lerp(-0.2, -2.75, k);
+        rHighArmX = THREE.MathUtils.lerp(-0.2, -2.75, k);
+        lHighArmZ = 0.25 * k;
+        rHighArmZ = -0.25 * k;
+        bodyX = -0.14 * k;
+        headX = -0.16 * k;
+      } else if (elapsed < 1.62) {
+        // Jump & slap high-five overhead!
+        const k = (elapsed - 1.25) / 0.37;
+        const arc = Math.sin(k * Math.PI);
+        yJump = arc * 0.26;
+        lHighArmX = THREE.MathUtils.lerp(-2.75, -2.05, Math.min(1, k * 1.8));
+        rHighArmX = THREE.MathUtils.lerp(-2.75, -2.05, Math.min(1, k * 1.8));
+        lHighArmZ = -0.14;
+        rHighArmZ = 0.14;
+        bodyX = 0.12 * arc;
+        headX = -0.18;
+        if (!s.sparkDone && elapsed >= 1.42) {
+          s.sparkDone = true;
+          this.spawnSpark(new THREE.Vector3(s.centerX, 1.12, s.centerZ + 0.24));
+        }
+      } else if (elapsed < 2.25) {
+        // Happy celebratory double hop
+        const k = (elapsed - 1.62) / 0.63;
+        yJump = Math.abs(Math.sin(k * Math.PI * 2)) * 0.16;
+        lHighArmX = THREE.MathUtils.lerp(-2.05, -0.5, k);
+        rHighArmX = THREE.MathUtils.lerp(-2.05, -0.5, k);
+        headX = -0.06;
+      } else {
+        const k = (elapsed - 2.25) / 1.15;
+        const ease = k * k * (3 - 2 * k);
+        lPosX = THREE.MathUtils.lerp(meetXL, leftD.homePos.x, ease);
+        rPosX = THREE.MathUtils.lerp(meetXR, rightD.homePos.x, ease);
+        lPosZ = THREE.MathUtils.lerp(s.centerZ, leftD.homePos.z, ease);
+        rPosZ = THREE.MathUtils.lerp(s.centerZ, rightD.homePos.z, ease);
+        lRotY = THREE.MathUtils.lerp(Math.PI * 0.5, leftD.homeRotY, ease);
+        rRotY = THREE.MathUtils.lerp(-Math.PI * 0.5, rightD.homeRotY, ease);
+        yJump = Math.abs(Math.sin(k * Math.PI * 2)) * 0.08;
+      }
+
+      // leftD faces +X so its RIGHT arm is camera-facing; rightD faces -X so its LEFT arm is camera-facing
+      this.dampDwarfPose(
+        leftD, lPosX, leftD.homePos.y + yJump, lPosZ, lRotY,
+        bodyX, 0, headX, 0,
+        0.1, -0.14, lHighArmX, lHighArmZ, dt
+      );
+      this.dampDwarfPose(
+        rightD, rPosX, rightD.homePos.y + yJump, rPosZ, rRotY,
+        bodyX, 0, headX, 0,
+        rHighArmX, rHighArmZ, 0.1, 0.14, dt
+      );
+      // Physically lock both high-fiving palms together right at impact!
+      if (elapsed >= 1.25 && elapsed < 1.62) {
+        const slapK = Math.sin(((elapsed - 1.25) / 0.37) * Math.PI);
+        _clasp1.set(s.centerX, 1.12 + yJump * 0.4, s.centerZ + 0.22);
+        _dRightHandLocalFallback.set(-leftD.leftHandLocal.x, leftD.leftHandLocal.y, leftD.leftHandLocal.z);
+        this.aimArmToWorldPoint(leftD.rightArm, _clasp1, _dRightHandLocalFallback, slapK);
+        this.aimArmToWorldPoint(rightD.leftArm, _clasp1, rightD.leftHandLocal, slapK);
+      } else {
+        leftD.rightArm.scale.set(1, 1, 1);
+        rightD.leftArm.scale.set(1, 1, 1);
+      }
+      return;
+    }
+
+    if (s.kind === 'circle-dance' && s.dwarfB) {
+      const a = s.dwarfA;
+      const b = s.dwarfB;
+      const radius = 0.56;
+      const startAngle = a.homePos.x <= b.homePos.x ? Math.PI : 0;
+
+      if (elapsed < 0.9) {
+        const k = elapsed / 0.9;
+        const ease = k * k * (3 - 2 * k);
+        const ax = s.centerX + Math.cos(startAngle) * radius;
+        const az = s.centerZ + Math.sin(startAngle) * radius;
+        const bx = s.centerX + Math.cos(startAngle + Math.PI) * radius;
+        const bz = s.centerZ + Math.sin(startAngle + Math.PI) * radius;
+        this.dampDwarfPose(
+          a,
+          THREE.MathUtils.lerp(a.homePos.x, ax, ease),
+          a.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.09,
+          THREE.MathUtils.lerp(a.homePos.z, az, ease),
+          Math.atan2(s.centerX - ax, s.centerZ - az),
+          0, 0, 0, 0,
+          -1.2 * ease, 0.14, -1.2 * ease, -0.14, dt
+        );
+        this.dampDwarfPose(
+          b,
+          THREE.MathUtils.lerp(b.homePos.x, bx, ease),
+          b.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.09,
+          THREE.MathUtils.lerp(b.homePos.z, bz, ease),
+          Math.atan2(s.centerX - bx, s.centerZ - bz),
+          0, 0, 0, 0,
+          -1.2 * ease, 0.14, -1.2 * ease, -0.14, dt
+        );
+      } else if (elapsed < 4.7) {
+        const spinU = (elapsed - 0.9) / 3.8;
+        const angle = startAngle + spinU * Math.PI * 4;
+        const bounce = Math.abs(Math.sin(elapsed * 7.4)) * 0.15;
+        const sway = Math.sin(elapsed * 7.4) * 0.09;
+        const ax = s.centerX + Math.cos(angle) * radius;
+        const az = s.centerZ + Math.sin(angle) * radius;
+        const bx = s.centerX + Math.cos(angle + Math.PI) * radius;
+        const bz = s.centerZ + Math.sin(angle + Math.PI) * radius;
+        if (!s.sparkDone && elapsed >= 2.8) {
+          s.sparkDone = true;
+          this.spawnSpark(new THREE.Vector3(s.centerX, 1.15, s.centerZ));
+        }
+        this.dampDwarfPose(
+          a, ax, a.homePos.y + bounce, az,
+          Math.atan2(s.centerX - ax, s.centerZ - az),
+          -0.06, sway, -0.06, Math.sin(elapsed * 4) * 0.15,
+          -1.5, 0.1, -1.5, -0.1, dt
+        );
+        this.dampDwarfPose(
+          b, bx, b.homePos.y + bounce, bz,
+          Math.atan2(s.centerX - bx, s.centerZ - bz),
+          -0.06, -sway, -0.06, -Math.sin(elapsed * 4) * 0.15,
+          -1.5, 0.1, -1.5, -0.1, dt
+        );
+        // Physically clasp BOTH pairs of hands cleanly together between the spinning dwarfs!
+        const dxU = b.root.position.x - a.root.position.x;
+        const dzU = b.root.position.z - a.root.position.z;
+        const lenU = Math.max(0.01, Math.hypot(dxU, dzU));
+        const ux = dxU / lenU;
+        const uz = dzU / lenU;
+        const holdY = (a.root.position.y + b.root.position.y) * 0.5 + 0.58;
+        const sideOff = 0.24;
+        _clasp1.set(s.centerX - uz * sideOff, holdY, s.centerZ + ux * sideOff);
+        _clasp2.set(s.centerX + uz * sideOff, holdY, s.centerZ - ux * sideOff);
+        const holdBlend = Math.min(1, (elapsed - 0.9) / 0.35);
+        _dRightHandLocalFallback.set(-a.leftHandLocal.x, a.leftHandLocal.y, a.leftHandLocal.z);
+        this.aimArmToWorldPoint(a.leftArm, _clasp1, a.leftHandLocal, holdBlend);
+        this.aimArmToWorldPoint(a.rightArm, _clasp2, _dRightHandLocalFallback, holdBlend);
+        _dRightHandLocalFallback.set(-b.leftHandLocal.x, b.leftHandLocal.y, b.leftHandLocal.z);
+        this.aimArmToWorldPoint(b.rightArm, _clasp1, _dRightHandLocalFallback, holdBlend);
+        this.aimArmToWorldPoint(b.leftArm, _clasp2, b.leftHandLocal, holdBlend);
+      } else {
+        a.leftArm.scale.set(1, 1, 1);
+        a.rightArm.scale.set(1, 1, 1);
+        b.leftArm.scale.set(1, 1, 1);
+        b.rightArm.scale.set(1, 1, 1);
+        const k = (elapsed - 4.7) / 1.1;
+        const ease = k * k * (3 - 2 * k);
+        const ax0 = s.centerX + Math.cos(startAngle) * radius;
+        const az0 = s.centerZ + Math.sin(startAngle) * radius;
+        const bx0 = s.centerX + Math.cos(startAngle + Math.PI) * radius;
+        const bz0 = s.centerZ + Math.sin(startAngle + Math.PI) * radius;
+        this.dampDwarfPose(
+          a,
+          THREE.MathUtils.lerp(ax0, a.homePos.x, ease),
+          a.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.08,
+          THREE.MathUtils.lerp(az0, a.homePos.z, ease),
+          a.homeRotY,
+          0, 0, 0, 0,
+          THREE.MathUtils.lerp(-1.5, 0, ease), -0.1,
+          THREE.MathUtils.lerp(-1.5, 0, ease), 0.1, dt
+        );
+        this.dampDwarfPose(
+          b,
+          THREE.MathUtils.lerp(bx0, b.homePos.x, ease),
+          b.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.08,
+          THREE.MathUtils.lerp(bz0, b.homePos.z, ease),
+          b.homeRotY,
+          0, 0, 0, 0,
+          THREE.MathUtils.lerp(-1.5, 0, ease), -0.1,
+          THREE.MathUtils.lerp(-1.5, 0, ease), 0.1, dt
+        );
+      }
+      return;
+    }
+
+    if (s.kind === 'sw-dance' && this.snowWhite) {
+      const sw = this.snowWhite;
+      const d = s.dwarfA;
+      const radius = 0.8;
+      const swStartAngle = -Math.PI * 0.5;
+      const dStartAngle = Math.PI * 0.5;
+
+      let swX = sw.homePos.x;
+      let swY = sw.homePos.y;
+      let swZ = sw.homePos.z;
+      let swRotY = 0;
+      let swBodyZ = 0;
+      let swHeadX = 0.08;
+      let swArmX = -0.78;
+      let swArmZ = 0.16;
+
+      let dX = d.homePos.x;
+      let dY = d.homePos.y;
+      let dZ = d.homePos.z;
+      let dRotY = d.homeRotY;
+      let dBodyZ = 0;
+      let dHeadX = -0.18;
+      let dArmX = -1.62;
+      let dArmZ = 0.14;
+
+      if (elapsed < 1.1) {
+        const k = elapsed / 1.1;
+        const ease = k * k * (3 - 2 * k);
+        const sx = s.centerX + Math.cos(swStartAngle) * radius;
+        const sz = s.centerZ + Math.sin(swStartAngle) * radius;
+        const dx = s.centerX + Math.cos(dStartAngle) * radius;
+        const dz = s.centerZ + Math.sin(dStartAngle) * radius;
+        swX = THREE.MathUtils.lerp(sw.homePos.x, sx, ease);
+        swZ = THREE.MathUtils.lerp(sw.homePos.z, sz, ease);
+        swY = sw.homePos.y + Math.sin(k * Math.PI) * 0.08;
+        swRotY = Math.atan2(s.centerX - sx, s.centerZ - sz) * ease;
+        swArmX = -0.78 * ease;
+        dX = THREE.MathUtils.lerp(d.homePos.x, dx, ease);
+        dZ = THREE.MathUtils.lerp(d.homePos.z, dz, ease);
+        dY = d.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.11;
+        dRotY = Math.atan2(s.centerX - dx, s.centerZ - dz);
+        dArmX = -1.62 * ease;
+      } else if (elapsed < 5.8) {
+        const waltzU = (elapsed - 1.1) / 4.7;
+        const angle = waltzU * Math.PI * 3.5; // Graceful 1.75-turn waltz
+        const bounce = Math.abs(Math.sin(elapsed * 5.2));
+        swX = s.centerX + Math.cos(swStartAngle + angle) * radius;
+        swZ = s.centerZ + Math.sin(swStartAngle + angle) * radius;
+        swY = sw.homePos.y + 0.06 + bounce * 0.1;
+        swRotY = Math.atan2(s.centerX - swX, s.centerZ - swZ);
+        swBodyZ = Math.sin(elapsed * 5.2) * 0.08;
+        swHeadX = 0.16;
+        swArmX = -0.82;
+        swArmZ = 0.16;
+
+        dX = s.centerX + Math.cos(dStartAngle + angle) * radius;
+        dZ = s.centerZ + Math.sin(dStartAngle + angle) * radius;
+        dY = d.homePos.y + bounce * 0.17;
+        dRotY = Math.atan2(s.centerX - dX, s.centerZ - dZ);
+        dBodyZ = -Math.sin(elapsed * 5.2) * 0.12;
+        dHeadX = -0.22;
+        dArmX = -1.65;
+        dArmZ = 0.14;
+
+        if (!s.sparkDone && elapsed >= 3.4) {
+          s.sparkDone = true;
+          this.spawnSpark(new THREE.Vector3(s.centerX, 1.45, s.centerZ));
+        }
+      } else {
+        const k = (elapsed - 5.8) / 1.2;
+        const ease = k * k * (3 - 2 * k);
+        const sx0 = s.centerX + Math.cos(swStartAngle + Math.PI * 3.5) * radius;
+        const sz0 = s.centerZ + Math.sin(swStartAngle + Math.PI * 3.5) * radius;
+        const dx0 = s.centerX + Math.cos(dStartAngle + Math.PI * 3.5) * radius;
+        const dz0 = s.centerZ + Math.sin(dStartAngle + Math.PI * 3.5) * radius;
+        swX = THREE.MathUtils.lerp(sx0, sw.homePos.x, ease);
+        swZ = THREE.MathUtils.lerp(sz0, sw.homePos.z, ease);
+        swY = sw.homePos.y + Math.sin(k * Math.PI) * 0.06;
+        swRotY = 0;
+        swHeadX = Math.sin(k * Math.PI) * 0.18;
+        swArmX = THREE.MathUtils.lerp(-0.82, 0.04, ease);
+        swArmZ = THREE.MathUtils.lerp(0.16, 0.14, ease);
+
+        dX = THREE.MathUtils.lerp(dx0, d.homePos.x, ease);
+        dZ = THREE.MathUtils.lerp(dz0, d.homePos.z, ease);
+        dY = d.homePos.y + Math.abs(Math.sin(k * Math.PI * 2)) * 0.08;
+        dRotY = d.homeRotY;
+        dHeadX = THREE.MathUtils.lerp(-0.22, 0, ease);
+        dArmX = THREE.MathUtils.lerp(-1.65, 0, ease);
+      }
+
+      // Smoothly steer Snow White
+      sw.root.position.x = THREE.MathUtils.damp(sw.root.position.x, swX, 6.5, dt);
+      sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, swY, 8.5, dt);
+      sw.root.position.z = THREE.MathUtils.damp(sw.root.position.z, swZ, 6.5, dt);
+      let swDiff = swRotY - sw.body.rotation.y;
+      while (swDiff > Math.PI) swDiff -= Math.PI * 2;
+      while (swDiff < -Math.PI) swDiff += Math.PI * 2;
+      sw.body.rotation.y += swDiff * Math.min(1, dt * 8.0);
+      sw.body.rotation.z = THREE.MathUtils.damp(sw.body.rotation.z, swBodyZ, 8, dt);
+      sw.body.rotation.x = THREE.MathUtils.damp(sw.body.rotation.x, 0, 8, dt);
+      sw.head.rotation.x = THREE.MathUtils.damp(sw.head.rotation.x, swHeadX, 8, dt);
+      sw.head.rotation.y = THREE.MathUtils.damp(sw.head.rotation.y, 0, 8, dt);
+      sw.leftArm.rotation.x = THREE.MathUtils.damp(sw.leftArm.rotation.x, swArmX, 9, dt);
+      sw.leftArm.rotation.z = THREE.MathUtils.damp(sw.leftArm.rotation.z, -swArmZ, 9, dt);
+      sw.rightArm.rotation.x = THREE.MathUtils.damp(sw.rightArm.rotation.x, swArmX, 9, dt);
+      sw.rightArm.rotation.z = THREE.MathUtils.damp(sw.rightArm.rotation.z, swArmZ, 9, dt);
+
+      // Smoothly steer partner dwarf
+      this.dampDwarfPose(
+        d, dX, dY, dZ, dRotY,
+        -0.06, dBodyZ, dHeadX, 0,
+        dArmX, dArmZ, dArmX, -dArmZ, dt
+      );
+
+      // Physically lock Snow White's hands directly to the dwarf's raised hands during the waltz!
+      if (elapsed >= 1.1 && elapsed < 5.8) {
+        const dxU = d.root.position.x - sw.root.position.x;
+        const dzU = d.root.position.z - sw.root.position.z;
+        const lenU = Math.max(0.01, Math.hypot(dxU, dzU));
+        const ux = dxU / lenU;
+        const uz = dzU / lenU;
+        const holdY = 1.24 + Math.abs(Math.sin(elapsed * 5.2)) * 0.09;
+        const sideOff = 0.24;
+        _clasp1.set(s.centerX - uz * sideOff, holdY, s.centerZ + ux * sideOff);
+        _clasp2.set(s.centerX + uz * sideOff, holdY, s.centerZ - ux * sideOff);
+        const holdBlend = Math.min(1, (elapsed - 1.1) / 0.4);
+        this.aimArmToWorldPoint(sw.leftArm, _clasp1, _swHandLeftLocal, holdBlend);
+        this.aimArmToWorldPoint(sw.rightArm, _clasp2, _swHandRightLocal, holdBlend);
+        _dRightHandLocalFallback.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
+        this.aimArmToWorldPoint(d.rightArm, _clasp1, _dRightHandLocalFallback, holdBlend);
+        this.aimArmToWorldPoint(d.leftArm, _clasp2, d.leftHandLocal, holdBlend);
+      } else {
+        sw.leftArm.scale.set(1, 1, 1);
+        sw.rightArm.scale.set(1, 1, 1);
+        d.leftArm.scale.set(1, 1, 1);
+        d.rightArm.scale.set(1, 1, 1);
+      }
+    }
+  }
+
+  private faceTowards(d: DwarfEntity, target: THREE.Vector3, dt: number): void {
+    const dx = target.x - d.root.position.x;
+    const dz = target.z - d.root.position.z;
+    if (Math.hypot(dx, dz) > 0.05) {
+      const yaw = Math.atan2(dx, dz);
+      let diff = yaw - d.root.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      d.root.rotation.y += diff * Math.min(1, dt * 14);
+    }
+  }
+
+  private updateDwarfTask(d: DwarfEntity, now: number, t: number, dt: number): void {
+    const task = d.task!;
+    const rawU = (now - task.startTime) / task.duration;
+    if (rawU < 0) {
+      d.root.position.copy(task.startPos);
+      return;
+    }
+    const u = rawU;
+
+    if (u >= 1.0) {
+      if (task.pieceObj) task.pieceObj.position.copy(task.dropPos);
+      if (task.kind === 'cleanup') {
+        if (task.cleanupId !== undefined && task.cleanupOnProgress) {
+          task.cleanupOnProgress(task.cleanupId, 1);
+        }
+        d.body.rotation.set(0, 0, 0);
+        d.root.position.copy(d.homePos);
+      } else if (task.kind === 'leaf') {
+        if (task.leafId !== undefined && !task.leafReleased && task.leafOnRelease) {
+          task.leafReleased = true;
+          task.leafOnRelease(task.leafId, 1.2, 0.8, 0.6);
+        }
+        d.body.rotation.set(0, 0, 0);
+        d.root.position.copy(d.homePos);
+      }
+      d.task = d.taskQueue.shift() ?? null;
+      return;
+    }
+
+    const hoverFloorY = BOARD_SURFACE_Y + 0.1;
+
+    if (task.kind === 'place' || task.kind === 'capture') {
+      if (u < 0.28) {
+        const k = u / 0.28;
+        const ease = 1 - Math.pow(1 - k, 2);
+        _pos.lerpVectors(task.startPos, task.pickPos, ease);
+        d.root.position.set(_pos.x, hoverFloorY + Math.abs(Math.sin(k * Math.PI * 3)) * 0.22, _pos.z);
+        this.faceTowards(d, task.pickPos, dt);
+        d.leftArm.rotation.x = Math.sin(t * 18) * 0.8;
+        d.rightArm.rotation.x = -Math.sin(t * 18) * 0.8;
+        d.body.rotation.x = 0.22;
+      } else if (u < 0.72) {
+        const k = (u - 0.28) / 0.44;
+        const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        _pos.lerpVectors(task.pickPos, task.dropPos, ease);
+        d.root.position.set(_pos.x, hoverFloorY + Math.abs(Math.sin(k * Math.PI * 4)) * 0.24, _pos.z);
+        this.faceTowards(d, task.dropPos, dt);
+        d.leftArm.rotation.x = -2.55;
+        d.rightArm.rotation.x = -2.55;
+        d.body.rotation.x = 0.08;
+        if (task.pieceObj) {
+          task.pieceObj.position.set(_pos.x, d.root.position.y + 1.12, _pos.z);
+        }
+      } else if (u < 0.82) {
+        const k = (u - 0.72) / 0.1;
+        d.root.position.set(task.dropPos.x, hoverFloorY, task.dropPos.z - 0.36);
+        this.faceTowards(d, task.dropPos, dt);
+        d.body.rotation.x = Math.sin(k * Math.PI) * 0.42;
+        d.leftArm.rotation.x = -1.6 + k * 0.8;
+        d.rightArm.rotation.x = -1.6 + k * 0.8;
+        if (task.pieceObj) {
+          task.pieceObj.position.set(
+            task.dropPos.x,
+            THREE.MathUtils.lerp(hoverFloorY + 0.96, task.pieceBaseY, k),
+            task.dropPos.z
+          );
+        }
+        if (!task.sparkAtLandDone && k > 0.85) {
+          task.sparkAtLandDone = true;
+          this.spawnSpark(task.dropPos, 16);
+        }
+      } else {
+        if (task.pieceObj) task.pieceObj.position.copy(task.dropPos);
+        const k = (u - 0.82) / 0.18;
+        _pos.lerpVectors(task.dropPos, d.homePos, k);
+        d.root.position.set(_pos.x, Math.max(d.homePos.y, hoverFloorY) + Math.sin(k * Math.PI) * 0.45, _pos.z);
+        this.faceTowards(d, d.homePos, dt);
+        d.body.rotation.x = 0;
+        d.leftArm.rotation.x = -2.2;
+        d.rightArm.rotation.x = -2.2;
+      }
+      return;
+    }
+
+    if (task.kind === 'push' || task.kind === 'carry' || task.kind === 'escort') {
+      const dxAll = task.dropPos.x - task.pickPos.x;
+      const dzAll = task.dropPos.z - task.pickPos.z;
+      const lenAll = Math.hypot(dxAll, dzAll) || 1;
+      const dirX = dxAll / lenAll;
+      const dirZ = dzAll / lenAll;
+      const sideOff = task.coopSide ? task.coopSide * 0.31 : 0;
+      const perpX = -dirZ * sideOff;
+      const perpZ = dirX * sideOff;
+
+      if (u < 0.28) {
+        const k = u / 0.28;
+        const targetStartX = task.pickPos.x - (task.kind === 'push' ? dirX * 0.5 : 0) + perpX;
+        const targetStartZ = task.pickPos.z - (task.kind === 'push' ? dirZ * 0.5 : 0) + perpZ;
+        _pos.set(
+          THREE.MathUtils.lerp(task.startPos.x, targetStartX, k),
+          0,
+          THREE.MathUtils.lerp(task.startPos.z, targetStartZ, k)
+        );
+        d.root.position.set(_pos.x, hoverFloorY + Math.abs(Math.sin(k * Math.PI * 3)) * 0.2, _pos.z);
+        this.faceTowards(d, task.pickPos, dt);
+        d.leftArm.rotation.x = Math.sin(t * 16) * 0.7;
+        d.rightArm.rotation.x = -Math.sin(t * 16) * 0.7;
+      } else if (u < 0.76) {
+        const k = (u - 0.28) / 0.48;
+        const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        _pos.lerpVectors(task.pickPos, task.dropPos, ease);
+
+        if (task.kind === 'push') {
+          d.root.position.set(
+            _pos.x - dirX * 0.5 + perpX,
+            hoverFloorY + Math.abs(Math.sin(k * Math.PI * 5)) * 0.06,
+            _pos.z - dirZ * 0.5 + perpZ
+          );
+          d.body.rotation.x = task.coopSide ? 0.5 : 0.46;
+          d.leftArm.rotation.x = -1.45;
+          d.rightArm.rotation.x = -1.45;
+          if (task.pieceObj) task.pieceObj.position.set(_pos.x, task.pieceBaseY, _pos.z);
+        } else if (task.kind === 'carry') {
+          d.root.position.set(_pos.x, hoverFloorY + Math.abs(Math.sin(k * Math.PI * 4)) * 0.16, _pos.z);
+          d.body.rotation.x = 0.1;
+          d.leftArm.rotation.x = -2.45;
+          d.rightArm.rotation.x = -2.45;
+          if (task.pieceObj) task.pieceObj.position.set(_pos.x, d.root.position.y + 1.08, _pos.z);
+        } else {
+          d.root.position.set(
+            _pos.x - dirZ * 0.52,
+            hoverFloorY + Math.abs(Math.sin(k * Math.PI * 5)) * 0.22,
+            _pos.z + dirX * 0.52
+          );
+          d.leftArm.rotation.x = -2.2 + Math.sin(t * 14) * 0.3;
+          d.rightArm.rotation.x = -1.0;
+          if (task.pieceObj) {
+            task.pieceObj.position.set(_pos.x, task.pieceBaseY + Math.sin(k * Math.PI) * 0.3, _pos.z);
+          }
+        }
+        this.faceTowards(d, task.dropPos, dt);
+      } else {
+        if (task.pieceObj) task.pieceObj.position.copy(task.dropPos);
+        const k = (u - 0.76) / 0.24;
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.dropPos.x - dirX * (task.coopSide ? 0.5 : 0) + perpX, d.homePos.x, k),
+          Math.max(d.homePos.y, hoverFloorY) + Math.sin(k * Math.PI) * 0.35,
+          THREE.MathUtils.lerp(task.dropPos.z - dirZ * (task.coopSide ? 0.5 : 0) + perpZ, d.homePos.z, k)
+        );
+        d.body.rotation.x = 0;
+        this.faceTowards(d, d.homePos, dt);
+        d.leftArm.rotation.x = 0;
+        d.rightArm.rotation.x = 0;
+      }
+      return;
+    }
+
+    if (task.kind === 'throw') {
+      const dxAll = task.dropPos.x - task.pickPos.x;
+      const dzAll = task.dropPos.z - task.pickPos.z;
+      const lenAll = Math.hypot(dxAll, dzAll) || 1;
+      const sideOff = task.coopSide ? task.coopSide * 0.33 : 0;
+      const perpX = (-dzAll / lenAll) * sideOff;
+      const perpZ = (dxAll / lenAll) * sideOff;
+      const standX = task.pickPos.x + perpX;
+      const standZ = task.pickPos.z + perpZ;
+
+      if (u < 0.26) {
+        const k = u / 0.26;
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.startPos.x, standX, k),
+          hoverFloorY + Math.abs(Math.sin(k * Math.PI * 3)) * 0.26,
+          THREE.MathUtils.lerp(task.startPos.z, standZ, k)
+        );
+        this.faceTowards(d, task.pickPos, dt);
+        d.leftArm.rotation.x = Math.sin(t * 20) * 0.9;
+        d.rightArm.rotation.x = -Math.sin(t * 20) * 0.9;
+      } else if (u < 0.4) {
+        const k = (u - 0.26) / 0.14;
+        d.root.position.set(standX, hoverFloorY, standZ);
+        this.faceTowards(d, task.dropPos, dt);
+        d.body.rotation.x = -0.35 * Math.sin(k * Math.PI * 0.5);
+        d.leftArm.rotation.x = -2.8;
+        d.rightArm.rotation.x = -2.8;
+        if (task.pieceObj) {
+          task.pieceObj.position.set(task.pickPos.x, hoverFloorY + 1.18 + k * 0.25, task.pickPos.z);
+        }
+      } else if (u < 0.78) {
+        const k = (u - 0.4) / 0.38;
+        if (!task.sparkAtLaunchDone) {
+          task.sparkAtLaunchDone = true;
+          this.spawnSpark(task.pickPos, 24);
+        }
+        d.root.position.set(standX, hoverFloorY + Math.sin(Math.min(1, k * 2) * Math.PI) * 0.38, standZ);
+        d.body.rotation.x = THREE.MathUtils.lerp(0.45, 0.0, Math.min(1, k * 2));
+        d.leftArm.rotation.x = -1.6;
+        d.rightArm.rotation.x = -1.6;
+        if (task.pieceObj) {
+          _target.lerpVectors(task.pickPos, task.dropPos, k);
+          _target.y = task.pieceBaseY + Math.sin(k * Math.PI) * 3.05 + (1 - k) * 0.4;
+          task.pieceObj.position.copy(_target);
+        }
+      } else {
+        if (!task.sparkAtLandDone) {
+          task.sparkAtLandDone = true;
+          this.spawnSpark(task.dropPos, 24);
+        }
+        if (task.pieceObj) task.pieceObj.position.copy(task.dropPos);
+        const k = (u - 0.78) / 0.22;
+        d.root.position.set(
+          THREE.MathUtils.lerp(standX, d.homePos.x, k),
+          Math.max(d.homePos.y, hoverFloorY) + Math.sin(k * Math.PI) * 0.52,
+          THREE.MathUtils.lerp(standZ, d.homePos.z, k)
+        );
+        d.body.rotation.x = 0;
+        d.leftArm.rotation.x = -2.4;
+        d.rightArm.rotation.x = -2.4;
+        this.faceTowards(d, d.homePos, dt);
+      }
+      return;
+    }
+
+    if (task.kind === 'catch') {
+      const dxAll = task.dropPos.x - task.pickPos.x;
+      const dzAll = task.dropPos.z - task.pickPos.z;
+      const lenAll = Math.hypot(dxAll, dzAll) || 1;
+      const sideOff = task.coopSide ? task.coopSide * 0.33 : 0;
+      const perpX = (-dzAll / lenAll) * sideOff;
+      const perpZ = (dxAll / lenAll) * sideOff;
+      const standX = task.dropPos.x + perpX;
+      const standZ = task.dropPos.z + perpZ;
+
+      if (u < 0.38) {
+        const k = u / 0.38;
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.startPos.x, standX, k),
+          hoverFloorY + Math.abs(Math.sin(k * Math.PI * 3)) * 0.28,
+          THREE.MathUtils.lerp(task.startPos.z, standZ, k)
+        );
+        this.faceTowards(d, task.pickPos, dt);
+        d.leftArm.rotation.x = -2.3;
+        d.rightArm.rotation.x = -2.3;
+      } else if (u < 0.78) {
+        const k = (u - 0.38) / 0.4;
+        d.root.position.set(
+          standX,
+          hoverFloorY + (k > 0.8 ? Math.sin(((k - 0.8) / 0.2) * Math.PI) * 0.42 : Math.abs(Math.sin(t * 9)) * 0.08),
+          standZ
+        );
+        this.faceTowards(d, task.pickPos, dt);
+        d.leftArm.rotation.x = -2.75 + Math.sin(t * 14) * 0.16;
+        d.rightArm.rotation.x = -2.75 - Math.sin(t * 14) * 0.16;
+        d.head.rotation.x = -0.5;
+      } else {
+        const k = (u - 0.78) / 0.22;
+        d.root.position.set(
+          THREE.MathUtils.lerp(standX, d.homePos.x, k),
+          Math.max(d.homePos.y, hoverFloorY) + Math.sin(k * Math.PI) * 0.55,
+          THREE.MathUtils.lerp(standZ, d.homePos.z, k)
+        );
+        d.head.rotation.x = 0;
+        d.leftArm.rotation.x = -2.5;
+        d.rightArm.rotation.x = -2.5;
+        this.faceTowards(d, d.homePos, dt);
+      }
+      return;
+    }
+
+    if (task.kind === 'cleanup') {
+      const workFloor = task.pieceBaseY + 0.04;
+      if (u < 0) {
+        return;
+      }
+      if (u < 0.16) {
+        // Hurry out with excited bouncing hop to reach the giant footprint
+        const k = u / 0.16;
+        const ease = k * k * (3 - 2 * k);
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.startPos.x, task.dropPos.x, ease),
+          Math.max(d.homePos.y, workFloor) + Math.abs(Math.sin(k * Math.PI * 2.5)) * 0.34,
+          THREE.MathUtils.lerp(task.startPos.z, task.dropPos.z, ease)
+        );
+        d.leftArm.rotation.x = -1.6 + Math.sin(t * 14) * 0.35;
+        d.rightArm.rotation.x = -1.6 - Math.sin(t * 14) * 0.35;
+        this.faceTowards(d, task.dropPos, dt);
+      } else if (u < 0.86) {
+        // Orbit around the giant footprint scrubbing, sweeping, and tapping boards clean!
+        const workU = (u - 0.16) / 0.7;
+        const orbAng = workU * Math.PI * 3.0 + d.index * 1.1;
+        const rad = 0.58 + Math.sin(workU * Math.PI * 6.0) * 0.16;
+        const wx = task.dropPos.x + Math.cos(orbAng) * rad;
+        const wz = task.dropPos.z + Math.sin(orbAng) * rad * 1.15;
+        d.root.position.set(wx, workFloor + Math.abs(Math.sin(t * 11.5)) * 0.08, wz);
+        this.faceTowards(d, task.dropPos, dt);
+
+        // Brisk scrubbing/sweeping motion
+        d.body.rotation.x = 0.28 + Math.sin(t * 13.0) * 0.08;
+        d.body.rotation.z = Math.sin(t * 10.0) * 0.12;
+        d.leftArm.rotation.x = -1.25 + Math.sin(t * 15.0) * 0.42;
+        d.rightArm.rotation.x = -1.25 - Math.sin(t * 15.0) * 0.42;
+        d.leftArm.rotation.z = -0.25;
+        d.rightArm.rotation.z = 0.25;
+
+        if (task.cleanupId !== undefined && task.cleanupOnProgress) {
+          task.cleanupOnProgress(task.cleanupId, Math.min(1, workU));
+        }
+
+        // Periodic soft broom swishes & golden sparkle puffs while cleaning
+        const soundStep = Math.floor(workU * 5);
+        if (soundStep > (task.cleanupSoundStep ?? 0)) {
+          task.cleanupSoundStep = soundStep;
+          this.spawnSpark(
+            new THREE.Vector3(task.dropPos.x, task.pieceBaseY + 0.12, task.dropPos.z),
+            8
+          );
+          if (d.id === 'sneezy') {
+            woodAudio.playBroomSwipe(0.65, soundStep % 2 === 1);
+          }
+        }
+      } else {
+        // Footprint completely spotless! Mark finished & hop happily back home
+        if (task.cleanupId !== undefined && task.cleanupOnProgress) {
+          task.cleanupOnProgress(task.cleanupId, 1);
+        }
+        const k = (u - 0.86) / 0.14;
+        const ease = k * k * (3 - 2 * k);
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.dropPos.x, d.homePos.x, ease),
+          Math.max(d.homePos.y, workFloor) + Math.sin(k * Math.PI) * 0.46,
+          THREE.MathUtils.lerp(task.dropPos.z, d.homePos.z, ease)
+        );
+        d.body.rotation.x = 0;
+        d.body.rotation.z = 0;
+        d.leftArm.rotation.x = -2.2;
+        d.rightArm.rotation.x = -2.2;
+        this.faceTowards(d, d.homePos, dt);
+      }
+      return;
+    }
+
+    if (task.kind === 'leaf') {
+      const workFloor = task.pieceBaseY + 0.04;
+      if (u < 0.28) {
+        // Hop briskly to the fallen leaf
+        const k = u / 0.28;
+        const ease = k * k * (3 - 2 * k);
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.startPos.x, task.pickPos.x, ease),
+          Math.max(d.homePos.y, workFloor) + Math.abs(Math.sin(k * Math.PI * 2.5)) * 0.28,
+          THREE.MathUtils.lerp(task.startPos.z, task.pickPos.z, ease)
+        );
+        d.body.rotation.x = 0.14;
+        d.leftArm.rotation.x = -1.1 + Math.sin(t * 14) * 0.35;
+        d.rightArm.rotation.x = -1.1 - Math.sin(t * 14) * 0.35;
+        this.faceTowards(d, task.pickPos, dt);
+      } else if (u < 0.42) {
+        // Bend down and gently scoop the leaf off the gameboard
+        const k = (u - 0.28) / 0.14;
+        d.root.position.set(task.pickPos.x, workFloor, task.pickPos.z);
+        this.faceTowards(d, task.dropPos, dt);
+        d.body.rotation.x = Math.sin(k * Math.PI) * 0.58;
+        d.leftArm.rotation.x = -1.9;
+        d.rightArm.rotation.x = -1.9;
+        if (!task.leafPicked && k >= 0.45 && task.leafId !== undefined) {
+          task.leafPicked = true;
+          task.leafOnPickup?.(task.leafId);
+          woodAudio.playLeafRustle();
+        }
+        if (task.leafPicked && task.leafId !== undefined && task.leafOnCarry) {
+          const ang = d.root.rotation.y;
+          task.leafOnCarry(
+            task.leafId,
+            d.root.position.x + Math.sin(ang) * 0.42,
+            workFloor + 0.38 + k * 0.22,
+            d.root.position.z + Math.cos(ang) * 0.42,
+            ang
+          );
+        }
+      } else if (u < 0.74) {
+        // Trot cheerfully toward the nearest board edge carrying the leaf
+        const k = (u - 0.42) / 0.32;
+        const ease = k * k * (3 - 2 * k);
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.pickPos.x, task.dropPos.x, ease),
+          workFloor + Math.abs(Math.sin(k * Math.PI * 3.0)) * 0.18,
+          THREE.MathUtils.lerp(task.pickPos.z, task.dropPos.z, ease)
+        );
+        this.faceTowards(d, task.dropPos, dt);
+        d.body.rotation.x = 0.08;
+        d.leftArm.rotation.x = -2.25;
+        d.rightArm.rotation.x = -2.25;
+        if (task.leafId !== undefined && task.leafOnCarry) {
+          const ang = d.root.rotation.y;
+          task.leafOnCarry(
+            task.leafId,
+            d.root.position.x + Math.sin(ang) * 0.45,
+            d.root.position.y + 0.62,
+            d.root.position.z + Math.cos(ang) * 0.45,
+            ang
+          );
+        }
+      } else {
+        // Toss the leaf gently off into the forest clearing and hop back home!
+        if (!task.leafReleased && task.leafId !== undefined) {
+          task.leafReleased = true;
+          const outLen = Math.hypot(task.dropPos.x, task.dropPos.z) || 1;
+          const ox = task.dropPos.x / outLen;
+          const oz = task.dropPos.z / outLen;
+          task.leafOnRelease?.(task.leafId, ox * 2.2, 1.35, oz * 2.2);
+          woodAudio.playLeafRustle();
+        }
+        const k = (u - 0.74) / 0.26;
+        const ease = k * k * (3 - 2 * k);
+        d.root.position.set(
+          THREE.MathUtils.lerp(task.dropPos.x, d.homePos.x, ease),
+          Math.max(d.homePos.y, workFloor) + Math.sin(k * Math.PI) * 0.36,
+          THREE.MathUtils.lerp(task.dropPos.z, d.homePos.z, ease)
+        );
+        d.body.rotation.x = 0;
+        d.body.rotation.z = 0;
+        d.leftArm.rotation.x = -0.35 + Math.sin(t * 12) * 0.25;
+        d.rightArm.rotation.x = -0.35 - Math.sin(t * 12) * 0.25;
+        this.faceTowards(d, d.homePos, dt);
+      }
+      return;
+    }
+  }
+
+  public setOnlyCharacterVisible(target: 'snow-white' | DwarfId | null): void {
+    if (!this.snowWhite) return;
+    if (target !== null) {
+      this.cancelSocialScene();
+    }
+    if (target === null) {
+      this.snowWhite.root.visible = true;
+      this.dwarfs.forEach((d) => {
+        d.root.visible = d.idleAct !== 'pee' && d.idleAct !== 'tea';
+      });
+      return;
+    }
+    this.snowWhite.root.visible = target === 'snow-white';
+    this.dwarfs.forEach((d) => {
+      const match = d.id === target;
+      if (
+        match &&
+        (d.idleAct === 'pee' ||
+          d.idleAct === 'tea' ||
+          d.idleAct === 'scratch' ||
+          d.idleAct === 'pipe' ||
+          d.idleAct === 'read' ||
+          d.idleAct === 'beard' ||
+          d.idleAct === 'sweep' ||
+          d.idleAct === 'settool' ||
+          d.idleAct === 'picktool' ||
+          d.toolIsDown)
+      ) {
+        this.releasePeeOccupant(d.id);
+        this.releaseTeaOccupant(d.id);
+        if (d.idleAct === 'pipe') this.hideDocPipe();
+        if (d.idleAct === 'read') this.hideReadingBook(d);
+        if (d.idleAct === 'sweep') this.resetSneezyBroomOffset();
+        d.teaCup.visible = false;
+        this.resetDwarfHat(d);
+        this.resetDwarfTool(d);
+        this.resetDwarfArmScales(d);
+        d.idleAct = 'signature';
+        d.root.position.copy(d.homePos);
+        d.root.rotation.set(0, d.homeRotY, 0);
+      }
+      d.root.visible = match;
+    });
+  }
+
+  public getCharacterFocus(
+    target: 'snow-white' | DwarfId
+  ): { position: THREE.Vector3; target: THREE.Vector3; distance: number } | null {
+    if (target === 'snow-white' && this.snowWhite) {
+      const p = this.snowWhite.root.position;
+      return {
+        position: new THREE.Vector3(p.x + 0.5, p.y + 1.24, p.z + 3.15),
+        target: new THREE.Vector3(p.x, p.y + 1.02, p.z),
+        distance: 3.15,
+      };
+    }
+    const dwarf = this.dwarfs.find((d) => d.id === target);
+    if (!dwarf) return null;
+    const p = dwarf.root.position;
+    return {
+      position: new THREE.Vector3(p.x + 0.45, p.y + 0.92, p.z + 2.75),
+      target: new THREE.Vector3(p.x, p.y + 0.68, p.z),
+      distance: 2.75,
+    };
+  }
+
+  public dispose(): void {
+    this.clearBoardCracks();
+    for (const g of this.geometries) g.dispose();
+    for (const m of this.materials) m.dispose();
+    for (const tex of this.textures) tex.dispose();
+    this.geometries.length = 0;
+    this.materials.length = 0;
+    this.textures.length = 0;
+  }
+}

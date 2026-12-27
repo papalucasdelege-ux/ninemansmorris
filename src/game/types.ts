@@ -1,0 +1,291 @@
+export type Player = 'light' | 'dark';
+
+export type CellValue = Player | null;
+
+export type GameMode = 'pvai' | 'pvp' | 'aivai';
+
+export type GameVariant = 'classic9' | 'lasker10' | 'morabaraba12';
+
+export type Difficulty = 'novice' | 'club' | 'master';
+
+export type Phase = 'placing' | 'moving' | 'flying' | 'capturing' | 'gameover';
+
+export type WoodThemeId = 'maple-walnut' | 'walnut-maple' | 'birch-cherry';
+
+export type Language = 'en' | 'de' | 'fr';
+
+export type CameraPresetId = 'perspective' | 'topdown' | 'low' | 'side';
+
+export type MoveActionType = 'place' | 'move' | 'fly' | 'capture';
+
+export interface RuleConfig {
+  variant: GameVariant;
+  allowFlying: boolean;
+  allowCaptureFromMillWhenAllInMill: boolean;
+  enableThreefoldRepetition: boolean;
+  enableFiftyMoveDraw: boolean;
+}
+
+export interface GameMove {
+  type: MoveActionType;
+  player: Player;
+  from: number | null;
+  to: number;
+  formedMill?: boolean;
+  millCount?: number;
+  isDoubleMill?: boolean;
+}
+
+export interface MoveRecord {
+  index: number;
+  player: Player;
+  notation: string;
+  action: MoveActionType;
+  from: number | null;
+  to: number;
+  captured: number | null;
+  millLines: number[][];
+  isDoubleMill: boolean;
+}
+
+export interface GameState {
+  board: CellValue[]; // length 24
+  turn: Player;
+  unplaced: Record<Player, number>;
+  capturedCount: Record<Player, number>; // opponent pieces removed by player
+  onBoard: Record<Player, number>;
+  pendingCapture: boolean;
+  lastMillLines: number[][];
+  lastMoveFrom: number | null;
+  lastMoveTo: number | null;
+  lastCapturedNode: number | null;
+  halfMoveClock: number; // plies without mill/capture (for 50-move draw)
+  positionCounts: Record<string, number>;
+  winner: Player | null;
+  drawReason: 'repetition' | 'fifty-move' | null;
+  winReason: 'less-than-three' | 'no-moves' | null;
+  rules: RuleConfig;
+  moveHistory: MoveRecord[];
+  activeMillCount: Record<Player, number>;
+}
+
+export type HintReasonKey =
+  | 'only-capture'
+  | 'capture'
+  | 'double-mill'
+  | 'mill'
+  | 'block'
+  | 'fly'
+  | 'place'
+  | 'move';
+
+export interface HintSuggestion {
+  move: GameMove;
+  notation: string;
+  reason: string;
+  reasonKey: HintReasonKey;
+  fromLabel?: string;
+  toLabel?: string;
+}
+
+export interface GameStats {
+  winsLight: number;
+  winsDark: number;
+  draws: number;
+  aiWins: number;
+  playerWins: number;
+  currentStreak: number;
+  bestStreak: number;
+  millsFormed: number;
+  doubleMills: number;
+  gamesPlayed: number;
+}
+
+export interface SavedPreferences {
+  mode: GameMode;
+  humanSide: Player;
+  difficulty: Difficulty;
+  woodTheme: WoodThemeId;
+  soundEnabled: boolean;
+  showCoordinates: boolean;
+  showValidTargets: boolean;
+  language: Language;
+  rules: RuleConfig;
+}
+
+export type AiEventKind = 'root' | 'mill' | 'capture' | 'cutoff' | 'best' | 'explore';
+export type CalcViewMode = 'step' | 'all';
+
+export interface AiCalcStepSummary {
+  index: number;
+  kind: AiEventKind;
+  notation: string;
+  score: number;
+  depth: number;
+  timeMs: number;
+}
+
+export interface AiCalcEvent {
+  timeMs: number;
+  depth: number;
+  kind: AiEventKind;
+  player: Player;
+  from: number | null;
+  to: number;
+  parentTo: number | null;
+  parentDepth: number;
+  score: number;
+  notation: string;
+}
+
+export interface AiTimelineBin {
+  dominantKind: AiEventKind;
+  density: number; // 0..1 normalized
+}
+
+export interface AiSearchTrace {
+  id: number;
+  moveNumber: number;
+  player: Player;
+  difficulty: Difficulty;
+  totalMs: number;
+  totalNodes: number;
+  maxDepthReached: number;
+  chosenNotation: string;
+  chosenScore: number;
+  events: AiCalcEvent[];
+  timelineBins: AiTimelineBin[];
+}
+
+export interface AiTraceSummary {
+  id: number;
+  moveNumber: number;
+  player: Player;
+  difficulty: Difficulty;
+  totalMs: number;
+  totalNodes: number;
+  maxDepthReached: number;
+  chosenNotation: string;
+  chosenScore: number;
+  eventCount: number;
+  timelineBins: AiTimelineBin[];
+}
+
+export type DwarfId =
+  | 'doc'
+  | 'grumpy'
+  | 'happy'
+  | 'sleepy'
+  | 'bashful'
+  | 'sneezy'
+  | 'dopey';
+
+export type SnowWhiteMood =
+  | 'welcome'
+  | 'thinking'
+  | 'placing'
+  | 'moving'
+  | 'throwing'
+  | 'mill'
+  | 'capture'
+  | 'surprised'
+  | 'win'
+  | 'lose'
+  | 'draw';
+
+export type SnowWhiteMessageKey =
+  | 'welcome'
+  | 'thinking'
+  | 'place'
+  | 'move'
+  | 'throw'
+  | 'mill'
+  | 'doubleMill'
+  | 'capture'
+  | 'playerMill'
+  | 'playerCapture'
+  | 'flyingStart'
+  | 'win'
+  | 'lose'
+  | 'draw';
+
+export interface SnowWhiteMessage {
+  id: number;
+  moveNumber: number;
+  mood: SnowWhiteMood;
+  key: SnowWhiteMessageKey;
+  dwarfId?: DwarfId;
+  notation?: string;
+  /** Which color Snow White plays for this message ('dark' by default, 'light' when she opens as White). */
+  snowWhiteSide?: Player;
+  /** Per-event round-robin index so consecutive occurrences of the same event always alternate. */
+  variantIndex?: number;
+}
+
+export interface HudSnapshot {
+  board: CellValue[];
+  turn: Player;
+  phase: Phase;
+  turnPhaseLight: Phase;
+  turnPhaseDark: Phase;
+  unplacedLight: number;
+  unplacedDark: number;
+  onBoardLight: number;
+  onBoardDark: number;
+  capturedByLight: number;
+  capturedByDark: number;
+  pendingCapture: boolean;
+  winner: Player | null;
+  drawReason: 'repetition' | 'fifty-move' | null;
+  winReason: 'less-than-three' | 'no-moves' | null;
+  selectedNode: number | null;
+  validTargets: number[];
+  capturableNodes: number[];
+  activeMillLines: number[][];
+  lastMoveNotation: string | null;
+  lastMoveIsDoubleMill: boolean;
+  moveHistory: MoveRecord[];
+  canUndo: boolean;
+  canRedo: boolean;
+  aiThinking: boolean;
+  hint: HintSuggestion | null;
+  mode: GameMode;
+  humanSide: Player;
+  difficulty: Difficulty;
+  woodTheme: WoodThemeId;
+  cameraPreset: CameraPresetId;
+  soundEnabled: boolean;
+  showCoordinates: boolean;
+  showValidTargets: boolean;
+  showCalcLines: boolean;
+  showCharacters: boolean;
+  showForest: boolean;
+  showBoardAnimations: boolean;
+  showNatureAnimations: boolean;
+  snowWhiteMood: SnowWhiteMood;
+  snowWhiteMessages: SnowWhiteMessage[];
+  calcTraceCount: number;
+  calcTraceIndex: number; // active trace index inside engine's trace list (-1 if none)
+  calcTrace: AiTraceSummary | null;
+  calcCursorMs: number;
+  calcVisibleCount: number;
+  calcPlaying: boolean;
+  calcSpeed: number;
+  calcViewMode: CalcViewMode;
+  calcStepIndex: number;
+  calcStepCount: number;
+  calcStepKinds: AiEventKind[];
+  calcActiveStep: AiCalcStepSummary | null;
+  calcCurrentBestNotation: string | null;
+  calcCurrentBestScore: number | null;
+  calcEventsForFallback: AiCalcEvent[] | null;
+  calcStepsForFallback: AiCalcEvent[] | null;
+  language: Language;
+  rules: RuleConfig;
+  stats: GameStats;
+  webglError: string | null;
+  isMobileProfile: boolean;
+  statusLine: string;
+  halfMoveClock: number;
+  positionRepeatMax: number;
+}

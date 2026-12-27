@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: #000000;
+    color: #f4ede2;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for drawers */
+.wood-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.wood-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 240, 220, 0.04);
+}
+.wood-scroll::-webkit-scrollbar-thumb {
+  background: rgba(212, 173, 118, 0.35);
+  border-radius: 3px;
+}
+.wood-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 173, 118, 0.55);
+}
+
+/* Solid translucent panel style without backdrop-filter (keeps WebGL software/mobile fast) */
+.hud-surface {
+  background-color: rgba(26, 20, 15, 0.9);
+  border: 1px solid rgba(218, 185, 134, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+.hud-surface-soft {
+  background-color: rgba(26, 20, 15, 0.78);
+  border: 1px solid rgba(218, 185, 134, 0.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+/* Transparent range slider sitting over the multicolor ms calculation histogram (visual playhead & handle rendered in JSX) */
+.calc-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.calc-range:focus {
+  outline: none;
+}
+.calc-range:focus-visible {
+  outline: 2px solid #ffd56a;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.calc-range::-webkit-slider-runnable-track {
+  height: 28px;
+  background: transparent;
+}
+.calc-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 2px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  margin-top: 0;
+}
+.calc-range::-moz-range-track {
+  height: 28px;
+  background: transparent;
+}
+.calc-range::-moz-range-thumb {
+  width: 2px;
+  height: 28px;
+  border: none;
+  background: transparent;
+}
+
+/* Tactile brass slow-motion replay speed slider handle */
+.calc-speed-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.calc-speed-range:focus {
+  outline: none;
+}
+.calc-speed-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px #fff2d6, 0 0 10px rgba(255, 213, 106, 0.8);
+}
+.calc-speed-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 2px #fff2d6, 0 0 10px rgba(255, 213, 106, 0.8);
+}
+.calc-speed-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: transparent;
+}
+.calc-speed-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: linear-gradient(145deg, #ffe59e, #c89742);
+  border: 1.5px solid #2a1d11;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 6px rgba(255, 213, 106, 0.45);
+  margin-top: -5px;
+  transition: transform 120ms ease;
+}
+.calc-speed-range::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+.calc-speed-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: transparent;
+}
+.calc-speed-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: linear-gradient(145deg, #ffe59e, #c89742);
+  border: 1.5px solid #2a1d11;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 6px rgba(255, 213, 106, 0.45);
+  transition: transform 120ms ease;
+}
+.calc-speed-range::-moz-range-thumb:hover {
+  transform: scale(1.12);
+}

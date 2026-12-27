@@ -1,0 +1,6 @@
+{
+  "name": "Nine Men's Morris — Mühle",
+  "description": "A handcrafted 3D wooden Nine Men's Morris / Mühle board game featuring bright maple and dark walnut marquetry, full classic, Lasker, and Twelve Men's Morris rules, strong AI opponents, move hints, notation history, and local multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

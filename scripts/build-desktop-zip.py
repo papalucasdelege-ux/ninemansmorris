@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""
+Builds a single self-contained offline desktop ZIP package for BOTH Linux and Windows:
+  public/downloads/Nine-Mens-Morris-Linux-Windows.zip
+
+Contains:
+  - app/                       Complete built game (HTML, JS, CSS, Three.js, baked MP3/WAV audio)
+  - Play-Windows.bat           Double-click Windows launcher (uses zero-install PowerShell HTTP server)
+  - start-windows.ps1          Self-contained Windows localhost server + app-window launcher
+  - play-linux.sh              Executable Linux launcher (uses Python 3 or Node.js + app-window/xdg-open)
+  - Nine-Mens-Morris.desktop   Linux desktop entry launcher
+  - server.py                  Tiny zero-dependency localhost Python 3 server (127.0.0.1 only)
+  - README.txt                 Simple Linux & Windows quick-start guide
+"""
+
+import os
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST_DIR = ROOT / "dist"
+OUT_DIR = ROOT / "public" / "downloads"
+OUT_ZIP = OUT_DIR / "Nine-Mens-Morris-Linux-Windows.zip"
+ARCHIVE_ROOT = "Nine-Mens-Morris-Linux-Windows"
+
+SKIP_PREFIXES = ("downloads/", "downloads\\", "src/assets/", "src\\assets\\")
+SKIP_FILES = {".env", ".env.local", ".DS_Store", "Thumbs.db"}
+
+SERVER_PY = """#!/usr/bin/env python3
+\"\"\"Zero-dependency localhost HTTP server for Nine Men's Morris — Mühle.\"\"\"
+import functools
+import http.server
+import mimetypes
+import os
+import socket
+import sys
+import webbrowser
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent / "app"
+
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("audio/mpeg", ".mp3")
+mimetypes.add_type("audio/wav", ".wav")
+mimetypes.add_type("image/svg+xml", ".svg")
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("application/json", ".json")
+
+
+class GameHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        # Clean SPA fallback for client routes without file extensions
+        path_only = self.path.split("?", 1)[0].split("#", 1)[0]
+        target = APP_DIR / path_only.lstrip("/")
+        if path_only != "/" and not target.exists() and "." not in Path(path_only).name:
+            self.path = "/index.html"
+        super().do_GET()
+
+    def log_message(self, format, *args):
+        # Keep launcher console clean and quiet
+        pass
+
+
+def pick_port(start: int = 4173) -> int:
+    for port in range(start, start + 50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    return 0
+
+
+def main() -> int:
+    if not (APP_DIR / "index.html").exists():
+        print("Error: app/index.html not found.", file=sys.stderr)
+        return 1
+
+    port = pick_port(4173)
+    handler = functools.partial(GameHandler, directory=str(APP_DIR))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as httpd:
+        actual_port = httpd.server_address[1]
+        url = f"http://127.0.0.1:{actual_port}/"
+        print(f"Nine Men's Morris — Mühle is running at {url}")
+        print("Close this window or press Ctrl+C to stop.")
+        if "--no-open" not in sys.argv:
+            webbrowser.open(url)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+"""
+
+PLAY_LINUX_SH = """#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="$DIR/app"
+
+if [[ ! -f "$APP_DIR/index.html" ]]; then
+  echo "Error: app/index.html not found inside $DIR" >&2
+  exit 1
+fi
+
+open_browser() {
+  local url="$1"
+  if command -v chromium >/dev/null 2>&1; then
+    chromium --app="$url" >/dev/null 2>&1 &
+  elif command -v chromium-browser >/dev/null 2>&1; then
+    chromium-browser --app="$url" >/dev/null 2>&1 &
+  elif command -v google-chrome >/dev/null 2>&1; then
+    google-chrome --app="$url" >/dev/null 2>&1 &
+  elif command -v brave-browser >/dev/null 2>&1; then
+    brave-browser --app="$url" >/dev/null 2>&1 &
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url" >/dev/null 2>&1 &
+  else
+    echo "Open this URL in your browser: $url"
+  fi
+}
+
+if command -v python3 >/dev/null 2>&1; then
+  PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  URL="http://127.0.0.1:${PORT}/"
+  python3 - "$APP_DIR" "$PORT" <<'PY' &
+import functools, http.server, mimetypes, sys
+from pathlib import Path
+app_dir = Path(sys.argv[1])
+port = int(sys.argv[2])
+for ext, mt in [(".js","application/javascript"),(".mjs","application/javascript"),(".css","text/css"),(".mp3","audio/mpeg"),(".wav","audio/wav"),(".svg","image/svg+xml"),(".wasm","application/wasm")]:
+    mimetypes.add_type(mt, ext)
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        p = self.path.split("?",1)[0].split("#",1)[0]
+        t = app_dir / p.lstrip("/")
+        if p != "/" and not t.exists() and "." not in Path(p).name:
+            self.path = "/index.html"
+        super().do_GET()
+    def log_message(self, *args): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(H, directory=str(app_dir))).serve_forever()
+PY
+  SERVER_PID=$!
+  trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT INT TERM
+  sleep 0.35
+  echo "Nine Men's Morris — Mühle is running at $URL"
+  echo "Keep this window open while playing. Press Ctrl+C to quit."
+  open_browser "$URL"
+  wait "$SERVER_PID"
+elif command -v node >/dev/null 2>&1; then
+  node - "$APP_DIR" <<'JS'
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { exec } = require('child_process');
+const appDir = process.argv[2];
+const mime = { '.html':'text/html; charset=utf-8', '.js':'application/javascript', '.mjs':'application/javascript', '.css':'text/css', '.mp3':'audio/mpeg', '.wav':'audio/wav', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.ico':'image/x-icon', '.json':'application/json', '.wasm':'application/wasm' };
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  let filePath = path.join(appDir, urlPath === '/' ? 'index.html' : urlPath);
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(appDir, 'index.html');
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream' });
+  fs.createReadStream(filePath).pipe(res);
+});
+server.listen(0, '127.0.0.1', () => {
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  console.log(`Nine Men's Morris — Mühle is running at ${url}`);
+  console.log('Keep this window open while playing. Press Ctrl+C to quit.');
+  exec(`xdg-open "${url}"`);
+});
+JS
+else
+  echo "Please install python3 or node to run the local launcher." >&2
+  exit 1
+fi
+"""
+
+DESKTOP_ENTRY = """[Desktop Entry]
+Type=Application
+Name=Nine Men's Morris — Mühle
+Comment=3D Fairy-Tale Nine Men's Morris Board Game
+Exec=bash -c 'cd "$(dirname "$1")" && ./play-linux.sh' -- %k
+Terminal=true
+Categories=Game;BoardGame;
+"""
+
+PLAY_WINDOWS_BAT = """@echo off
+title Nine Men's Morris - Muehle
+cd /d "%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-windows.ps1"
+if errorlevel 1 (
+  echo.
+  echo Launch failed. Make sure PowerShell is available on this system.
+  pause
+)
+"""
+
+START_WINDOWS_PS1 = """$ErrorActionPreference = 'Stop'
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$appDir = Join-Path $scriptDir 'app'
+
+if (-not (Test-Path (Join-Path $appDir 'index.html'))) {
+  Write-Host "Error: app\\index.html not found." -ForegroundColor Red
+  Read-Host "Press Enter to exit"
+  exit 1
+}
+
+function Get-FreePort {
+  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+  $listener.Start()
+  $port = $listener.LocalEndpoint.Port
+  $listener.Stop()
+  return $port
+}
+
+$mimeTypes = @{
+  '.html' = 'text/html; charset=utf-8'
+  '.js'   = 'application/javascript; charset=utf-8'
+  '.mjs'  = 'application/javascript; charset=utf-8'
+  '.css'  = 'text/css; charset=utf-8'
+  '.json' = 'application/json; charset=utf-8'
+  '.mp3'  = 'audio/mpeg'
+  '.wav'  = 'audio/wav'
+  '.svg'  = 'image/svg+xml'
+  '.png'  = 'image/png'
+  '.jpg'  = 'image/jpeg'
+  '.jpeg' = 'image/jpeg'
+  '.webp' = 'image/webp'
+  '.wasm' = 'application/wasm'
+  '.ico'  = 'image/x-icon'
+}
+
+$port = Get-FreePort
+$prefix = "http://127.0.0.1:$port/"
+$http = [System.Net.HttpListener]::new()
+$http.Prefixes.Add($prefix)
+$http.Start()
+
+Write-Host ""
+Write-Host "  Nine Men's Morris - Muehle" -ForegroundColor Yellow
+Write-Host "  Running locally at $prefix" -ForegroundColor Green
+Write-Host "  Keep this window open while playing. Press Ctrl+C to quit." -ForegroundColor Gray
+Write-Host ""
+
+# Launch in clean standalone app window using Edge/Chrome if installed, else default browser
+$edgePaths = @(
+  "$env:ProgramFiles(x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe"
+)
+$chromePaths = @(
+  "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",
+  "$env:ProgramFiles(x86)\\Google\\Chrome\\Application\\chrome.exe"
+)
+$launched = $false
+foreach ($p in ($edgePaths + $chromePaths)) {
+  if ($p -and (Test-Path $p)) {
+    Start-Process -FilePath $p -ArgumentList "--app=$prefix" | Out-Null
+    $launched = $true
+    break
+  }
+}
+if (-not $launched) {
+  Start-Process $prefix | Out-Null
+}
+
+try {
+  while ($http.IsListening) {
+    $ctx = $http.GetContext()
+    $reqPath = [System.Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath)
+    if ($reqPath -eq '/') { $reqPath = '/index.html' }
+    $rel = $reqPath.TrimStart('/').Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+    $filePath = Join-Path $appDir $rel
+    if (-not (Test-Path $filePath -PathType Leaf)) {
+      if (-not [System.IO.Path]::HasExtension($filePath)) {
+        $filePath = Join-Path $appDir 'index.html'
+      } else {
+        $ctx.Response.StatusCode = 404
+        $ctx.Response.Close()
+        continue
+      }
+    }
+    $ext = [System.IO.Path]::GetExtension($filePath).ToLowerInvariant()
+    $ct = $mimeTypes[$ext]
+    if (-not $ct) { $ct = 'application/octet-stream' }
+    $bytes = [System.IO.File]::ReadAllBytes($filePath)
+    $ctx.Response.ContentType = $ct
+    $ctx.Response.ContentLength64 = $bytes.Length
+    $ctx.Response.StatusCode = 200
+    $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+    $ctx.Response.OutputStream.Close()
+  }
+} finally {
+  $http.Stop()
+  $http.Close()
+}
+"""
+
+README_TXT = """==============================================================
+  Nine Men's Morris - Muehle  (Linux & Windows Offline Edition)
+==============================================================
+
+HOW TO PLAY ON WINDOWS (10 / 11):
+  1. Extract the entire ZIP archive to a folder.
+  2. Double-click  Play-Windows.bat
+  3. The game opens automatically in a clean desktop window
+     using Microsoft Edge or Google Chrome (or your default browser).
+  4. Keep the small console window open while playing; close it or
+     press Ctrl+C when finished.
+
+  Note: No extra installs required! Uses built-in Windows PowerShell.
+
+HOW TO PLAY ON LINUX:
+  1. Extract the entire ZIP archive to a folder.
+  2. Open a terminal in that folder and run:
+       chmod +x play-linux.sh Nine-Mens-Morris.desktop
+       ./play-linux.sh
+     (Or double-click Nine-Mens-Morris.desktop / play-linux.sh if your
+     file manager allows executing scripts.)
+  3. The game opens automatically in Chromium/Chrome/Brave app mode
+     or your default browser via xdg-open.
+  4. Alternatively, you can run:  python3 server.py
+
+OFFLINE AUDIO & FEATURES:
+  - All 3D graphics, animations, woodland creatures, cuckoo clock,
+    giant approaching/departing footsteps, falling veined leaves,
+    and baked forest/theme MP3 & WAV audio are included offline.
+  - Snow White's spoken messages automatically use your system's
+    built-in browser speech voice when playing offline.
+  - Game progress and records save automatically in your browser.
+  - Supports English (EN), Deutsch (DE), and Francais (FR).
+
+==============================================================
+"""
+
+
+def add_text_file(zf: zipfile.ZipFile, arcname: str, content: str, executable: bool = False, crlf: bool = False):
+    text = content.replace("\r\n", "\n")
+    if crlf:
+        text = text.replace("\n", "\r\n")
+    data = text.encode("utf-8")
+    zi = zipfile.ZipInfo(arcname)
+    zi.compress_type = zipfile.ZIP_DEFLATED
+    # Preserve proper POSIX execute bits on Linux scripts
+    mode = 0o100755 if executable else 0o100644
+    zi.external_attr = mode << 16
+    zf.writestr(zi, data)
+
+
+def main() -> int:
+    if not (DIST_DIR / "index.html").exists():
+        print("Error: dist/index.html not found. Run 'npm run build' first.", file=sys.stderr)
+        return 1
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_zip = OUT_ZIP.with_suffix(".zip.tmp")
+
+    file_count = 0
+    with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        # 1. Cross-platform launchers & README
+        add_text_file(zf, f"{ARCHIVE_ROOT}/Play-Windows.bat", PLAY_WINDOWS_BAT, executable=False, crlf=True)
+        add_text_file(zf, f"{ARCHIVE_ROOT}/start-windows.ps1", START_WINDOWS_PS1, executable=False, crlf=True)
+        add_text_file(zf, f"{ARCHIVE_ROOT}/play-linux.sh", PLAY_LINUX_SH, executable=True, crlf=False)
+        add_text_file(zf, f"{ARCHIVE_ROOT}/Nine-Mens-Morris.desktop", DESKTOP_ENTRY, executable=True, crlf=False)
+        add_text_file(zf, f"{ARCHIVE_ROOT}/server.py", SERVER_PY, executable=True, crlf=False)
+        add_text_file(zf, f"{ARCHIVE_ROOT}/README.txt", README_TXT, executable=False, crlf=True)
+
+        # 2. Complete built game (HTML, JS, CSS, Three.js, baked MP3/WAV audio)
+        for root, dirs, files in os.walk(DIST_DIR):
+            rel_dir = Path(root).relative_to(DIST_DIR)
+            # Never recurse into public/downloads copied to dist/downloads
+            if rel_dir.parts and rel_dir.parts[0] == "downloads":
+                dirs[:] = []
+                continue
+            dirs[:] = sorted(d for d in dirs if d != "downloads")
+
+            for fname in sorted(files):
+                if fname in SKIP_FILES:
+                    continue
+                full = Path(root) / fname
+                rel = full.relative_to(DIST_DIR).as_posix()
+                if any(rel.startswith(pref) for pref in SKIP_PREFIXES):
+                    continue
+                arcname = f"{ARCHIVE_ROOT}/app/{rel}"
+                # Store already-compressed audio formats without wasting CPU
+                compress = (
+                    zipfile.ZIP_STORED
+                    if fname.lower().endswith((".mp3", ".png", ".jpg", ".jpeg", ".webp", ".zip"))
+                    else zipfile.ZIP_DEFLATED
+                )
+                zf.write(full, arcname, compress_type=compress)
+                file_count += 1
+
+    os.replace(tmp_zip, OUT_ZIP)
+    size_mb = OUT_ZIP.stat().st_size / (1024 * 1024)
+    print(f"Created {OUT_ZIP.relative_to(ROOT)} ({size_mb:.2f} MB, {file_count} app files + 6 launchers/docs)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
