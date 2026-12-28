@@ -324,6 +324,7 @@ export class MorrisEngine {
   private swVoiceActive = true;
   private pendingSpokenActions = new Map<number, () => void>();
   private pendingSpokenActionTimers = new Map<number, number>();
+  private pendingSpokenPieces = new Map<number, PieceEntity>();
   private gameEndRecorded = false;
   private millPulseTimer = 0;
 
@@ -2483,7 +2484,7 @@ export class MorrisEngine {
           piece.animActive = false;
           if (useDwarfs) {
             // Keep piece resting patiently at its pick spot until Snow White finishes pronouncing her direction!
-            piece.dwarfCarryUntil = nowMs + 16000;
+            piece.dwarfCarryUntil = nowMs + 45000;
           }
         }
         const msgId = this.pushSnowWhiteMessage('place', 'placing', primaryDwarf, notation);
@@ -2504,7 +2505,7 @@ export class MorrisEngine {
           }
           woodAudio.playPlace();
           this.showMoveDirectionCoords(notation, useDwarfs ? 1650 : 1500);
-        });
+        }, piece && useDwarfs ? piece : undefined);
       } else {
         if (piece) {
           piece.node = move.to;
@@ -2530,7 +2531,7 @@ export class MorrisEngine {
           piece.baseY = dropPos.y;
           piece.animActive = false;
           if (useDwarfs) {
-            piece.dwarfCarryUntil = nowMs + 16000;
+            piece.dwarfCarryUntil = nowMs + 45000;
           }
         }
         const msgId = this.pushSnowWhiteMessage(
@@ -2556,7 +2557,7 @@ export class MorrisEngine {
           }
           woodAudio.playMove(isFly);
           this.showMoveDirectionCoords(notation, useDwarfs ? (isFly ? 1950 : 1650) : 1500);
-        });
+        }, piece && useDwarfs ? piece : undefined);
       } else {
         if (piece) {
           piece.node = move.to;
@@ -2586,7 +2587,7 @@ export class MorrisEngine {
           piece.baseY = dropPos.y;
           piece.animActive = false;
           if (useDwarfs) {
-            piece.dwarfCarryUntil = nowMs + 16000;
+            piece.dwarfCarryUntil = nowMs + 45000;
           }
         }
         const msgId = this.pushSnowWhiteMessage('capture', 'capture', primaryDwarf, notation);
@@ -2607,7 +2608,7 @@ export class MorrisEngine {
           }
           woodAudio.playCapture();
           this.showMoveDirectionCoords(notation, useDwarfs ? 1700 : 1500);
-        });
+        }, piece && useDwarfs ? piece : undefined);
       } else {
         if (piece) {
           const opp = piece.player;
@@ -3477,12 +3478,20 @@ export class MorrisEngine {
     this.emitSnapshot();
   }
 
-  private queueActionAfterSpeech(msgId: number, action: () => void, maxWaitMs = 12000): void {
+  private queueActionAfterSpeech(
+    msgId: number,
+    action: () => void,
+    waitingPiece?: PieceEntity,
+    maxWaitMs = 40000
+  ): void {
     if (!this.swVoiceActive || !this.soundEnabled) {
       action();
       return;
     }
     this.pendingSpokenActions.set(msgId, action);
+    if (waitingPiece) {
+      this.pendingSpokenPieces.set(msgId, waitingPiece);
+    }
     const timer = window.setTimeout(() => {
       this.pendingSpokenActionTimers.delete(msgId);
       this.runPendingSpokenAction(msgId);
@@ -3496,6 +3505,7 @@ export class MorrisEngine {
       window.clearTimeout(timer);
       this.pendingSpokenActionTimers.delete(msgId);
     }
+    this.pendingSpokenPieces.delete(msgId);
     const action = this.pendingSpokenActions.get(msgId);
     if (!action) return;
     this.pendingSpokenActions.delete(msgId);
@@ -3513,6 +3523,7 @@ export class MorrisEngine {
     this.welcomeSpeechMsgId = null;
     this.pendingSpokenActionTimers.forEach((timer) => window.clearTimeout(timer));
     this.pendingSpokenActionTimers.clear();
+    this.pendingSpokenPieces.clear();
     if (executeRemaining) {
       const actions = Array.from(this.pendingSpokenActions.values());
       this.pendingSpokenActions.clear();
@@ -3577,6 +3588,38 @@ export class MorrisEngine {
       if (this.aiThinking && this.aiThinkTicksRemaining > 8) {
         this.aiThinkTicksRemaining = 8;
       }
+    }
+  }
+
+  public notifySnowWhiteSpeechStarted(msgId: number, durationMs?: number): void {
+    const safetyMs = Math.max(4000, Math.min(25000, (durationMs ?? 12000) + 4000));
+    if (this.pendingSpokenActions.has(msgId)) {
+      const existing = this.pendingSpokenActionTimers.get(msgId);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+      }
+      const timer = window.setTimeout(() => {
+        this.pendingSpokenActionTimers.delete(msgId);
+        this.runPendingSpokenAction(msgId);
+      }, safetyMs);
+      this.pendingSpokenActionTimers.set(msgId, timer);
+
+      const waitingPiece = this.pendingSpokenPieces.get(msgId);
+      if (waitingPiece) {
+        waitingPiece.dwarfCarryUntil = performance.now() + safetyMs + 2000;
+      }
+    }
+    if (this.waitingForWelcomeSpeech && this.welcomeSpeechMsgId === msgId) {
+      if (this.welcomeFallbackTimer !== null) {
+        window.clearTimeout(this.welcomeFallbackTimer);
+      }
+      this.welcomeFallbackTimer = window.setTimeout(() => {
+        this.welcomeFallbackTimer = null;
+        if (this.welcomeSpeechMsgId === msgId) {
+          this.waitingForWelcomeSpeech = false;
+          this.welcomeSpeechMsgId = null;
+        }
+      }, safetyMs);
     }
   }
 

@@ -229,18 +229,28 @@ export default function App() {
         return;
       }
 
-      const fallbackDuration = Math.min(13000, Math.max(4500, clean.length * 105));
+      const loadingSafetyMs = 20000;
       setSwTalking(true);
-      swTalkTimerRef.current = window.setTimeout(completeOnce, fallbackDuration);
+      swTalkTimerRef.current = window.setTimeout(completeOnce, loadingSafetyMs);
 
-      const onStart = () => {
-        if (token === activeSpeechTokenRef.current) {
-          setSwTalking(true);
+      const targetMsg = msgOverride ?? latestSwMsgRef.current;
+      const onStart = (durationMs?: number) => {
+        if (token !== activeSpeechTokenRef.current || completed) return;
+        setSwTalking(true);
+        const safeMs =
+          typeof durationMs === 'number' && Number.isFinite(durationMs)
+            ? Math.max(2000, durationMs + 3000)
+            : 18000;
+        if (swTalkTimerRef.current !== null) {
+          window.clearTimeout(swTalkTimerRef.current);
+        }
+        swTalkTimerRef.current = window.setTimeout(completeOnce, safeMs);
+        if (targetMsg) {
+          engineRef.current?.notifySnowWhiteSpeechStarted(targetMsg.id, durationMs);
         }
       };
       const onEnd = completeOnce;
 
-      const targetMsg = msgOverride ?? latestSwMsgRef.current;
       if (targetMsg) {
         princessVoice.stop();
         void aoedePlayer
@@ -248,14 +258,14 @@ export default function App() {
           .then((played) => {
             if (token !== activeSpeechTokenRef.current || completed) return;
             if (!played && princessVoice.isSupported()) {
-              princessVoice.speak(clean, lang, { onStart, onEnd });
+              princessVoice.speak(clean, lang, { onStart: () => onStart(undefined), onEnd });
             } else if (!played) {
               completeOnce();
             }
           });
       } else if (princessVoice.isSupported()) {
         aoedePlayer.stop();
-        princessVoice.speak(clean, lang, { onStart, onEnd });
+        princessVoice.speak(clean, lang, { onStart: () => onStart(undefined), onEnd });
       } else {
         completeOnce();
       }
@@ -543,7 +553,7 @@ export default function App() {
                 alt=""
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
-                className="h-9 w-9 shrink-0 rounded-lg border border-[#e3c284]/35 shadow-md sm:h-11 sm:w-11 sm:rounded-xl"
+                className="h-[58px] w-[58px] shrink-0 rounded-lg border border-[#e3c284]/35 shadow-md sm:h-[76px] sm:w-[76px] sm:rounded-xl"
               />
               <div className="flex min-w-0 flex-col">
                 <h1 className="font-display whitespace-nowrap text-xl font-semibold leading-tight tracking-wide text-[#f6ead3] sm:text-3xl">

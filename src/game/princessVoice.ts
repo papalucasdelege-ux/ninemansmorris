@@ -340,7 +340,7 @@ class PrincessVoiceManager {
     }
     // Natural, graceful young woman cadence (avoid artificial high-pitch metallic shimmer)
     utterance.pitch = lang === 'en' ? 1.05 : 1.04;
-    utterance.rate = lang === 'de' ? 0.94 : lang === 'fr' ? 0.96 : 0.95;
+    utterance.rate = lang === 'de' ? 1.02 : lang === 'fr' ? 1.04 : 1.03;
     utterance.volume = 0.92;
 
     let finished = false;
@@ -364,7 +364,7 @@ class PrincessVoiceManager {
     utterance.onend = finish;
     utterance.onerror = finish;
 
-    const maxMs = Math.min(11000, Math.max(3600, cleaned.length * 90));
+    const maxMs = Math.min(22000, Math.max(6000, cleaned.length * 145));
     this.safetyTimer = window.setTimeout(finish, maxMs);
 
     try {
@@ -418,7 +418,7 @@ class PrincessVoiceManager {
       }
     };
 
-    const maxMs = Math.min(14000, Math.max(4500, cleaned.length * 105));
+    const maxMs = Math.min(24000, Math.max(6500, cleaned.length * 155));
     this.safetyTimer = window.setTimeout(finish, maxMs);
 
     audio.src = url;
