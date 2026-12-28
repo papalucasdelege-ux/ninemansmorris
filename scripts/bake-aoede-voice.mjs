@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import 'dotenv/config';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { GoogleGenAI, Modality } from '@google/genai';
 
 const ROOT = process.cwd();
 const OUT_ROOT = path.join(ROOT, 'public', 'audio', 'snow-white');
-const TMP_DIR = '/tmp/aoede_live_bake';
-fs.mkdirSync(TMP_DIR, { recursive: true });
+const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aoede_live_bake-'));
 
 if (!process.env.GEMINI_API_KEY) {
   console.error('Missing GEMINI_API_KEY');
@@ -575,7 +576,7 @@ function buildPrompt(lang, item) {
 }
 
 function encodePcmToMp3(pcmBuf, outMp3Path) {
-  const pcmPath = path.join(TMP_DIR, `tmp_${Math.random().toString(36).slice(2)}.pcm`);
+  const pcmPath = path.join(TMP_DIR, `tmp_${crypto.randomBytes(12).toString('hex')}.pcm`);
   fs.writeFileSync(pcmPath, pcmBuf);
   try {
     // Gentle silence trim preserving soft consonant tails and natural breathing edges

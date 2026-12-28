@@ -20,12 +20,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "dist"
-OUT_DIR = ROOT / "public" / "downloads"
+OUT_DIR = ROOT / "server-assets"
 OUT_ZIP = OUT_DIR / "Nine-Mens-Morris-Linux-Windows.zip"
 ARCHIVE_ROOT = "Nine-Mens-Morris-Linux-Windows"
 
-SKIP_PREFIXES = ("downloads/", "downloads\\", "src/assets/", "src\\assets\\")
-SKIP_FILES = {".env", ".env.local", ".DS_Store", "Thumbs.db"}
+SKIP_PREFIXES = ("downloads/", "downloads\\", "server-assets/", "server-assets\\", "src/assets/", "src\\assets\\")
+SKIP_FILES = {".env", ".env.local", ".DS_Store", "Thumbs.db", "server.ts"}
+SKIP_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".map")
 
 SERVER_PY = """#!/usr/bin/env python3
 \"\"\"Zero-dependency localhost HTTP server for Nine Men's Morris — Mühle.\"\"\"
@@ -51,10 +52,19 @@ mimetypes.add_type("application/json", ".json")
 
 
 class GameHandler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
     def do_GET(self):
-        # Clean SPA fallback for client routes without file extensions
+        # Clean SPA fallback strictly confined within APP_DIR
         path_only = self.path.split("?", 1)[0].split("#", 1)[0]
-        target = APP_DIR / path_only.lstrip("/")
+        base = APP_DIR.resolve()
+        target = (base / path_only.lstrip("/")).resolve()
+        if target != base and not target.is_relative_to(base):
+            self.send_error(403, "Forbidden")
+            return
         if path_only != "/" and not target.exists() and "." not in Path(path_only).name:
             self.path = "/index.html"
         super().do_GET()
@@ -139,9 +149,17 @@ port = int(sys.argv[2])
 for ext, mt in [(".js","application/javascript"),(".mjs","application/javascript"),(".css","text/css"),(".mp3","audio/mpeg"),(".wav","audio/wav"),(".svg","image/svg+xml"),(".wasm","application/wasm")]:
     mimetypes.add_type(mt, ext)
 class H(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
     def do_GET(self):
         p = self.path.split("?",1)[0].split("#",1)[0]
-        t = app_dir / p.lstrip("/")
+        base = app_dir.resolve()
+        t = (base / p.lstrip("/")).resolve()
+        if t != base and not t.is_relative_to(base):
+            self.send_error(403, "Forbidden")
+            return
         if p != "/" and not t.exists() and "." not in Path(p).name:
             self.path = "/index.html"
         super().do_GET()
@@ -160,24 +178,59 @@ elif command -v node >/dev/null 2>&1; then
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { exec } = require('child_process');
-const appDir = process.argv[2];
+const { execFile } = require('child_process');
+const baseDir = path.resolve(process.argv[2]);
 const mime = { '.html':'text/html; charset=utf-8', '.js':'application/javascript', '.mjs':'application/javascript', '.css':'text/css', '.mp3':'audio/mpeg', '.wav':'audio/wav', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.ico':'image/x-icon', '.json':'application/json', '.wasm':'application/wasm' };
 const server = http.createServer((req, res) => {
-  const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  let filePath = path.join(appDir, urlPath === '/' ? 'index.html' : urlPath);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405);
+    res.end('Method Not Allowed');
+    return;
+  }
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+  if (urlPath.includes('\0')) {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+  const normalized = path.posix.normalize('/' + urlPath.replace(/\\/g, '/')).replace(/^\/+/, '');
+  let filePath = path.resolve(baseDir, normalized || 'index.html');
+  if (filePath !== baseDir && !filePath.startsWith(baseDir + path.sep)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(appDir, 'index.html');
+    if (!path.extname(filePath)) {
+      filePath = path.join(baseDir, 'index.html');
+    } else {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
   }
   const ext = path.extname(filePath).toLowerCase();
   res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream' });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   fs.createReadStream(filePath).pipe(res);
 });
 server.listen(0, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${server.address().port}/`;
   console.log(`Nine Men's Morris — Mühle is running at ${url}`);
   console.log('Keep this window open while playing. Press Ctrl+C to quit.');
-  exec(`xdg-open "${url}"`);
+  execFile('xdg-open', [url], () => {});
 });
 JS
 else
@@ -274,31 +327,62 @@ if (-not $launched) {
   Start-Process $prefix | Out-Null
 }
 
+$baseDir = [System.IO.Path]::GetFullPath($appDir)
+if (-not $baseDir.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+  $baseDir += [System.IO.Path]::DirectorySeparatorChar
+}
+
 try {
   while ($http.IsListening) {
     $ctx = $http.GetContext()
-    $reqPath = [System.Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath)
-    if ($reqPath -eq '/') { $reqPath = '/index.html' }
-    $rel = $reqPath.TrimStart('/').Replace('/', [System.IO.Path]::DirectorySeparatorChar)
-    $filePath = Join-Path $appDir $rel
-    if (-not (Test-Path $filePath -PathType Leaf)) {
-      if (-not [System.IO.Path]::HasExtension($filePath)) {
-        $filePath = Join-Path $appDir 'index.html'
-      } else {
-        $ctx.Response.StatusCode = 404
+    try {
+      $ctx.Response.Headers.Add('X-Content-Type-Options', 'nosniff')
+      $ctx.Response.Headers.Add('Referrer-Policy', 'no-referrer')
+      if ($ctx.Request.HttpMethod -ne 'GET' -and $ctx.Request.HttpMethod -ne 'HEAD') {
+        $ctx.Response.StatusCode = 405
         $ctx.Response.Close()
         continue
       }
+      $reqPath = [System.Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath)
+      if ($reqPath.Contains([char]0)) {
+        $ctx.Response.StatusCode = 400
+        $ctx.Response.Close()
+        continue
+      }
+      if ($reqPath -eq '/') { $reqPath = '/index.html' }
+      $rel = $reqPath.TrimStart('/', '\\').Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+      $filePath = [System.IO.Path]::GetFullPath((Join-Path $baseDir $rel))
+      if (-not $filePath.StartsWith($baseDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $ctx.Response.StatusCode = 403
+        $ctx.Response.Close()
+        continue
+      }
+      if (-not (Test-Path $filePath -PathType Leaf)) {
+        if (-not [System.IO.Path]::HasExtension($filePath)) {
+          $filePath = Join-Path $baseDir 'index.html'
+        } else {
+          $ctx.Response.StatusCode = 404
+          $ctx.Response.Close()
+          continue
+        }
+      }
+      $ext = [System.IO.Path]::GetExtension($filePath).ToLowerInvariant()
+      $ct = $mimeTypes[$ext]
+      if (-not $ct) { $ct = 'application/octet-stream' }
+      $bytes = [System.IO.File]::ReadAllBytes($filePath)
+      $ctx.Response.ContentType = $ct
+      $ctx.Response.ContentLength64 = $bytes.Length
+      $ctx.Response.StatusCode = 200
+      if ($ctx.Request.HttpMethod -ne 'HEAD') {
+        $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+      }
+      $ctx.Response.OutputStream.Close()
+    } catch {
+      try {
+        $ctx.Response.StatusCode = 400
+        $ctx.Response.Close()
+      } catch {}
     }
-    $ext = [System.IO.Path]::GetExtension($filePath).ToLowerInvariant()
-    $ct = $mimeTypes[$ext]
-    if (-not $ct) { $ct = 'application/octet-stream' }
-    $bytes = [System.IO.File]::ReadAllBytes($filePath)
-    $ctx.Response.ContentType = $ct
-    $ctx.Response.ContentLength64 = $bytes.Length
-    $ctx.Response.StatusCode = 200
-    $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
-    $ctx.Response.OutputStream.Close()
   }
 } finally {
   $http.Stop()
@@ -378,14 +462,15 @@ def main() -> int:
         # 2. Complete built game (HTML, JS, CSS, Three.js, baked MP3/WAV audio)
         for root, dirs, files in os.walk(DIST_DIR):
             rel_dir = Path(root).relative_to(DIST_DIR)
-            # Never recurse into public/downloads copied to dist/downloads
-            if rel_dir.parts and rel_dir.parts[0] == "downloads":
+            # Never recurse into downloads or server-assets directories
+            if rel_dir.parts and rel_dir.parts[0] in ("downloads", "server-assets"):
                 dirs[:] = []
                 continue
-            dirs[:] = sorted(d for d in dirs if d != "downloads")
+            dirs[:] = sorted(d for d in dirs if d not in ("downloads", "server-assets"))
 
             for fname in sorted(files):
-                if fname in SKIP_FILES:
+                lower_name = fname.lower()
+                if fname in SKIP_FILES or lower_name.startswith(".env") or lower_name.endswith(SKIP_SUFFIXES):
                     continue
                 full = Path(root) / fname
                 rel = full.relative_to(DIST_DIR).as_posix()

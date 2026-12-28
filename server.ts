@@ -1,5 +1,7 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
@@ -10,6 +12,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const SERVER_ASSETS_DIR = path.resolve(__dirname, 'server-assets');
+const BUNDLE_FILENAME = 'Nine-Mens-Morris-Linux-Windows.zip';
+const MAX_CACHE_WAV_BYTES = 2 * 1024 * 1024;
+const MAX_RATE_BUCKETS = 2000;
 
 // Dedicated module-scope audio client (v1beta required for Gemini TTS models).
 const audioAi = process.env.GEMINI_API_KEY
@@ -97,6 +103,9 @@ function ensureWavBuffer(rawData: Buffer, mimeType?: string): Buffer {
 }
 
 function cacheSet(key: string, value: Buffer): void {
+  if (value.length > MAX_CACHE_WAV_BYTES) {
+    return;
+  }
   if (wavCache.has(key)) {
     wavCache.delete(key);
   } else if (wavCache.size >= MAX_CACHE_ENTRIES) {
@@ -110,13 +119,155 @@ function isSupportedLang(value: unknown): value is SupportedLang {
   return value === 'en' || value === 'de' || value === 'fr';
 }
 
+function stripControlChars(input: string): string {
+  // Remove ASCII C0/DEL control characters except standard space.
+  return input.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, number[]>();
+  return (req: Request): boolean => {
+    const now = Date.now();
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const existing = buckets.get(key) ?? [];
+    const recent = existing.filter((ts) => now - ts < windowMs);
+    if (recent.length >= maxRequests) {
+      buckets.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    if (buckets.size >= MAX_RATE_BUCKETS && !buckets.has(key)) {
+      const oldest = buckets.keys().next().value;
+      if (oldest !== undefined) buckets.delete(oldest);
+    }
+    buckets.set(key, recent);
+    return true;
+  };
+}
+
+function isAllowedOrigin(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const parsedOrigin = new URL(origin);
+    const rawHost =
+      (typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host'].split(',')[0].trim()
+        : '') || req.headers.host || '';
+    if (!rawHost) return false;
+    return parsedOrigin.host.toLowerCase() === rawHost.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function safeEqualText(a: string, b: string): boolean {
+  const digestA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const digestB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
+function isValidDownloadCode(submitted: string): boolean {
+  const normalized = submitted.trim().toLowerCase();
+  if (!normalized || normalized.length > 64) return false;
+
+  const configured = (process.env.DOWNLOAD_CODE || '').trim().toLowerCase();
+  if (configured) {
+    return safeEqualText(normalized, configured);
+  }
+
+  // Dynamic fallback matching "klm" + 2-digit day + 2-digit minutes (with +/-1 min skew tolerance).
+  const nowMs = Date.now();
+  let matched = false;
+  for (const offsetMs of [-60_000, 0, 60_000]) {
+    const dt = new Date(nowMs + offsetMs);
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    if (safeEqualText(normalized, `klm${dd}${mm}`)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+const allowVoiceRequest = createRateLimiter(20, 60_000);
+const allowDownloadAttempt = createRateLimiter(8, 15 * 60_000);
+
 async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Baseline security headers (intentionally omitting X-Frame-Options for iframe preview support).
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    next();
+  });
+
   app.use(express.json({ limit: '16kb' }));
 
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    next(err);
+  });
+
+  app.post('/api/download-bundle', (req, res) => {
+    if (!isAllowedOrigin(req)) {
+      res.status(403).json({ error: 'Forbidden origin.' });
+      return;
+    }
+    if (!allowDownloadAttempt(req)) {
+      res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+      return;
+    }
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (!isValidDownloadCode(rawCode)) {
+      res.status(403).json({ error: 'Invalid code.' });
+      return;
+    }
+    const bundlePath = path.resolve(SERVER_ASSETS_DIR, BUNDLE_FILENAME);
+    if (!bundlePath.startsWith(SERVER_ASSETS_DIR + path.sep)) {
+      res.status(403).json({ error: 'Invalid bundle path.' });
+      return;
+    }
+    if (!fs.existsSync(bundlePath)) {
+      res.status(404).json({ error: 'Desktop bundle is not currently available.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${BUNDLE_FILENAME}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(bundlePath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ error: 'Unable to send download archive.' });
+      }
+    });
+  });
+
   app.post('/api/princess-voice', async (req, res) => {
-    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!isAllowedOrigin(req)) {
+      res.status(403).json({ error: 'Forbidden origin.' });
+      return;
+    }
+    if (!allowVoiceRequest(req)) {
+      res.status(429).json({ error: 'Voice synthesis rate limit reached.' });
+      return;
+    }
+
+    const rawInput = typeof req.body?.text === 'string' ? req.body.text : '';
+    const rawText = stripControlChars(rawInput);
     const rawLang = req.body?.lang;
+    if (rawLang !== undefined && !isSupportedLang(rawLang)) {
+      res.status(400).json({ error: 'Unsupported language.' });
+      return;
+    }
     const lang: SupportedLang = isSupportedLang(rawLang) ? rawLang : 'en';
 
     if (!rawText || rawText.length > 420) {
@@ -286,9 +437,13 @@ async function startServer(): Promise<void> {
     res.status(200).send(wavBuffer);
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found.' });
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { dotfiles: 'deny' }));
     app.get(/.*/, (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
