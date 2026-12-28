@@ -41,9 +41,29 @@ type DwarfIdleAct =
   | 'settool'
   | 'picktool'
   | 'read'
-  | 'pickaxe-strike';
+  | 'pickaxe-strike'
+  | 'lantern-inspect'
+  | 'pickaxe-lean-rest'
+  | 'broom-air-guitar'
+  | 'broom-twirl'
+  | 'pillow-hug-nap'
+  | 'flower-sniff'
+  | 'gem-gaze'
+  | 'hat-tip'
+  | 'cup-toast'
+  | 'beard-braid';
 
 type SocialSceneKind = 'highfive' | 'circle-dance' | 'sw-dance' | 'beard-chase' | 'broom-bonk';
+
+type SwIdleAct =
+  | 'gentle'
+  | 'curtsy'
+  | 'wave-clearing'
+  | 'conduct-hum'
+  | 'peek-shy'
+  | 'heart-sigh'
+  | 'canopy-stretch'
+  | 'admire-board';
 
 interface SocialScene {
   kind: SocialSceneKind;
@@ -270,13 +290,13 @@ const CLEARING_ROAM_SPOTS: ReadonlyArray<[number, number]> = [
 ];
 
 const DWARF_ROAM_SPEED: Record<DwarfId, number> = {
-  doc: 0.9,
-  grumpy: 1.08,
-  happy: 1.24,
-  bashful: 0.96,
-  sleepy: 0.72,
-  sneezy: 1.05,
-  dopey: 1.32,
+  doc: 0.68,
+  grumpy: 0.78,
+  happy: 0.88,
+  bashful: 0.72,
+  sleepy: 0.56,
+  sneezy: 0.76,
+  dopey: 0.92,
 };
 
 const DWARF_COUGH_PITCH: Record<DwarfId, number> = {
@@ -556,6 +576,10 @@ export class CharacterDirector {
   private swStrollTargetX = 0.1;
   private swStrollTargetZ = -5.88;
   private swStrollNextAt = 3.5;
+  private swIdleAct: SwIdleAct = 'gentle';
+  private swIdleActStart = 0;
+  private swIdleActDuration = 4.2;
+  private swIdleNextAt = 2.6;
 
   // Handcrafted wooden rocking chair beside the left side upper edge of the board (visible from startup)
   private rockingChairBase: THREE.Group | null = null;
@@ -4614,6 +4638,14 @@ export class CharacterDirector {
       if (primary.idleAct === 'pipe') this.hideDocPipe();
       if (primary.idleAct === 'read') this.hideReadingBook(primary, true);
       if (primary.idleAct === 'sweep') this.resetSneezyBroomOffset();
+      if (
+        (primary.idleAct === 'broom-air-guitar' ||
+          primary.idleAct === 'broom-twirl' ||
+          primary.idleAct === 'gem-gaze') &&
+        !primary.toolIsDown
+      ) {
+        this.resetDwarfTool(primary);
+      }
       primary.idleAct = 'signature';
     }
     this.resetDwarfHat(primary);
@@ -4663,6 +4695,14 @@ export class CharacterDirector {
           if (d.idleAct === 'pipe') this.hideDocPipe();
           if (d.idleAct === 'read') this.hideReadingBook(d, true);
           if (d.idleAct === 'sweep') this.resetSneezyBroomOffset();
+          if (
+            (d.idleAct === 'broom-air-guitar' ||
+              d.idleAct === 'broom-twirl' ||
+              d.idleAct === 'gem-gaze') &&
+            !d.toolIsDown
+          ) {
+            this.resetDwarfTool(d);
+          }
           d.idleAct = 'signature';
         }
         this.resetDwarfHat(d);
@@ -4737,6 +4777,14 @@ export class CharacterDirector {
           if (found.idleAct === 'pipe') this.hideDocPipe();
           if (found.idleAct === 'read') this.hideReadingBook(found, true);
           if (found.idleAct === 'sweep') this.resetSneezyBroomOffset();
+          if (
+            (found.idleAct === 'broom-air-guitar' ||
+              found.idleAct === 'broom-twirl' ||
+              found.idleAct === 'gem-gaze') &&
+            !found.toolIsDown
+          ) {
+            this.resetDwarfTool(found);
+          }
           found.idleAct = 'signature';
         }
         this.resetDwarfHat(found);
@@ -5181,7 +5229,7 @@ export class CharacterDirector {
       const dist = Math.hypot(this.pieceHopToX - this.pieceHopFromX, this.pieceHopToZ - this.pieceHopFromZ);
       this.pieceHopPhase = 'approach';
       this.pieceHopPhaseStart = t;
-      this.pieceHopPhaseDur = THREE.MathUtils.clamp(dist / 2.45, 0.65, 3.0);
+      this.pieceHopPhaseDur = THREE.MathUtils.clamp(dist / 1.15, 0.95, 4.5);
       return;
     }
 
@@ -5201,7 +5249,7 @@ export class CharacterDirector {
       const px = THREE.MathUtils.lerp(this.pieceHopFromX, this.pieceHopToX, ease);
       const pz = THREE.MathUtils.lerp(this.pieceHopFromZ, this.pieceHopToZ, ease);
       const baseY = this.getRoamSurfaceY(px, pz, d.homePos.y);
-      const stride = t * 12.2 + d.index;
+      const stride = t * 7.8 + d.index;
       d.root.position.x = px;
       d.root.position.z = pz;
       d.root.position.y = THREE.MathUtils.damp(d.root.position.y, baseY + Math.abs(Math.sin(stride)) * 0.12, 14, dt);
@@ -5632,8 +5680,103 @@ export class CharacterDirector {
       rArmX = -0.35;
       rArmZ = 0.45;
     } else {
-      lArmZ = -0.12 - Math.sin(t * 1.2) * 0.045;
-      rArmZ = 0.12 + Math.sin(t * 1.2) * 0.045;
+      // Diverse graceful off-match routines for Snow White while waiting between matches
+      if (canCottageVisit && !this.snowWhiteDancing && this.swCottagePhase === 'idle') {
+        if (this.swIdleAct !== 'gentle' && t - this.swIdleActStart >= this.swIdleActDuration) {
+          this.swIdleAct = 'gentle';
+          this.swIdleNextAt = t + 2.4 + Math.random() * 2.8;
+        } else if (this.swIdleAct === 'gentle' && t >= this.swIdleNextAt) {
+          const swPool: SwIdleAct[] = [
+            'curtsy',
+            'wave-clearing',
+            'conduct-hum',
+            'peek-shy',
+            'heart-sigh',
+            'canopy-stretch',
+            'admire-board',
+          ];
+          this.swIdleAct = swPool[Math.floor(Math.random() * swPool.length)];
+          this.swIdleActStart = t;
+          this.swIdleActDuration = 3.8 + Math.random() * 1.8;
+        }
+      } else {
+        this.swIdleAct = 'gentle';
+      }
+
+      if (this.swIdleAct !== 'gentle') {
+        const uSw = Math.min(
+          1,
+          (t - this.swIdleActStart) / Math.max(0.001, this.swIdleActDuration)
+        );
+        const envSw = Math.sin(uSw * Math.PI);
+        switch (this.swIdleAct) {
+          case 'curtsy':
+            posY -= 0.14 * envSw;
+            bodyX = 0.2 * envSw;
+            headX = 0.12 * envSw;
+            bodyZ = Math.sin(uSw * Math.PI * 2) * 0.05 * envSw;
+            lArmX = -0.35 * envSw;
+            rArmX = -0.35 * envSw;
+            lArmZ = -0.14 - 0.56 * envSw;
+            rArmZ = 0.14 + 0.56 * envSw;
+            break;
+          case 'wave-clearing':
+            bodyY = Math.sin(uSw * Math.PI * 2) * 0.34 * envSw;
+            rArmX = (-2.15 + Math.sin(t * 5.8) * 0.22) * envSw;
+            rArmZ = 0.14 + 0.38 * envSw;
+            lArmX = -0.25 * envSw;
+            lArmZ = -0.18;
+            headX = -0.06 * envSw;
+            break;
+          case 'conduct-hum':
+            bodyZ = Math.sin(t * 2.4) * 0.07 * envSw;
+            bodyY = Math.sin(t * 1.8) * 0.2 * envSw;
+            lArmX = (-1.15 + Math.sin(t * 3.6) * 0.34) * envSw;
+            rArmX = (-1.25 + Math.cos(t * 3.6) * 0.34) * envSw;
+            lArmZ = -0.14 - (0.34 + Math.cos(t * 2.4) * 0.14) * envSw;
+            rArmZ = 0.14 + (0.34 + Math.sin(t * 2.4) * 0.14) * envSw;
+            headX = -0.05 * envSw + Math.sin(t * 2.4) * 0.05 * envSw;
+            break;
+          case 'peek-shy':
+            headX = 0.08 * envSw;
+            bodyZ = Math.sin(t * 3.1) * 0.09 * envSw;
+            lArmX = -1.65 * envSw;
+            rArmX = -1.65 * envSw;
+            lArmZ = -0.14 + 0.44 * envSw;
+            rArmZ = 0.14 - 0.44 * envSw;
+            posY += Math.abs(Math.sin(t * 3.1)) * 0.045 * envSw;
+            break;
+          case 'heart-sigh':
+            bodyX = -0.06 * envSw;
+            headX = -0.16 * envSw;
+            lArmX = -1.18 * envSw;
+            rArmX = -1.18 * envSw;
+            lArmZ = -0.14 + 0.56 * envSw;
+            rArmZ = 0.14 - 0.56 * envSw;
+            posY += Math.sin(uSw * Math.PI) * 0.05;
+            break;
+          case 'canopy-stretch':
+            bodyX = -0.14 * envSw;
+            bodyY = Math.sin(uSw * Math.PI * 2) * 0.25 * envSw;
+            headX = -0.26 * envSw;
+            lArmX = -2.3 * envSw;
+            rArmX = -2.3 * envSw;
+            lArmZ = -0.14 - 0.28 * envSw;
+            rArmZ = 0.14 + 0.28 * envSw;
+            break;
+          case 'admire-board':
+            bodyX = 0.24 * envSw;
+            headX = 0.22 * envSw;
+            rArmX = -1.1 * envSw;
+            rArmZ = 0.14 - 0.34 * envSw;
+            lArmX = -0.42 * envSw;
+            lArmZ = -0.18;
+            break;
+        }
+      } else {
+        lArmZ = -0.12 - Math.sin(t * 1.2) * 0.045;
+        rArmZ = 0.12 + Math.sin(t * 1.2) * 0.045;
+      }
     }
 
     let swDampSpeed = 5.5;
@@ -5682,18 +5825,35 @@ export class CharacterDirector {
   }
 
   private pickNextIdleAct(d: DwarfEntity): DwarfIdleAct {
-    const pool: DwarfIdleAct[] = ['watch', 'cough', 'yawn', 'scratch'];
+    const pool: DwarfIdleAct[] = ['watch', 'cough', 'yawn', 'scratch', 'hat-tip', 'hat-tip'];
     if (!d.toolIsDown) {
-      pool.push('tool', 'tool');
+      pool.push('tool');
     }
     if (d.id !== 'dopey') {
-      pool.push('beard', 'beard');
+      pool.push('beard', 'beard-braid', 'beard-braid');
     }
     if (d.id === 'doc') {
       pool.push('pipe', 'pipe');
+      if (!d.toolIsDown) pool.push('lantern-inspect', 'lantern-inspect', 'lantern-inspect');
+    }
+    if (d.id === 'grumpy' && !d.toolIsDown) {
+      pool.push('pickaxe-lean-rest', 'pickaxe-lean-rest', 'pickaxe-lean-rest');
+    }
+    if (d.id === 'sleepy' && !d.toolIsDown) {
+      pool.push('pillow-hug-nap', 'pillow-hug-nap', 'pillow-hug-nap');
+    }
+    if (d.id === 'bashful' && !d.toolIsDown) {
+      pool.push('flower-sniff', 'flower-sniff', 'flower-sniff');
+    }
+    if (d.id === 'dopey' && !d.toolIsDown) {
+      pool.push('gem-gaze', 'gem-gaze', 'gem-gaze');
     }
     if (d.id === 'sneezy' && !d.toolIsDown) {
-      pool.push('sweep', 'sweep');
+      pool.push('sweep', 'broom-air-guitar', 'broom-air-guitar', 'broom-twirl', 'broom-twirl');
+    }
+    // Safe toast with the existing porcelain tea cup when right hand is free of tools
+    if (d.toolArm !== d.rightArm || d.toolIsDown) {
+      pool.push('cup-toast', 'cup-toast');
     }
     if (d.toolGroup && !d.toolIsDown) {
       pool.push('settool');
@@ -5885,7 +6045,11 @@ export class CharacterDirector {
       if (
         d.idleAct === 'settool' ||
         d.idleAct === 'picktool' ||
-        ((d.idleAct === 'tea' || d.idleAct === 'pipe') && d.toolIsDown)
+        ((d.idleAct === 'tea' || d.idleAct === 'pipe') && d.toolIsDown) ||
+        ((d.idleAct === 'broom-air-guitar' ||
+          d.idleAct === 'broom-twirl' ||
+          d.idleAct === 'gem-gaze') &&
+          !d.toolIsDown)
       ) {
         this.resetDwarfTool(d);
       }
@@ -5911,7 +6075,7 @@ export class CharacterDirector {
         d.idleActStart = t;
         d.idleActDuration = 2.8;
       } else if (t >= d.idleNextActAt && (this.waitingForFirstMove || t >= d.stillUntil)) {
-        const maxIdleConcurrent = 2;
+        const maxIdleConcurrent = this.waitingForFirstMove ? 3 : 2;
         if (
           this.socialScene !== null ||
           this.countActiveIdleActs(d.id) >= maxIdleConcurrent
@@ -5955,6 +6119,19 @@ export class CharacterDirector {
           else if (nextAct === 'scratch') d.idleActDuration = 3.8;
           else if (nextAct === 'beard') d.idleActDuration = 3.6;
           else if (nextAct === 'settool' || nextAct === 'picktool') d.idleActDuration = 2.8;
+          else if (nextAct === 'lantern-inspect') d.idleActDuration = 4.8;
+          else if (nextAct === 'pickaxe-lean-rest') d.idleActDuration = 4.6;
+          else if (nextAct === 'broom-air-guitar') d.idleActDuration = 5.2;
+          else if (nextAct === 'broom-twirl') d.idleActDuration = 4.4;
+          else if (nextAct === 'pillow-hug-nap') d.idleActDuration = 5.0;
+          else if (nextAct === 'flower-sniff') d.idleActDuration = 4.4;
+          else if (nextAct === 'gem-gaze') d.idleActDuration = 4.6;
+          else if (nextAct === 'hat-tip') d.idleActDuration = 3.8;
+          else if (nextAct === 'cup-toast') {
+            d.idleActDuration = 4.5;
+            d.teaLiquid.visible = true;
+            d.teaCup.visible = true;
+          } else if (nextAct === 'beard-braid') d.idleActDuration = 4.4;
           else if (nextAct === 'read') {
             this.bookPickedFromEdge = this.bookOnBoardEdge;
             d.idleActDuration = this.bookPickedFromEdge ? 185.6 : 183.6; // full 3 min reading + put book down on board edge!
@@ -6093,7 +6270,13 @@ export class CharacterDirector {
         if (d.idleAct === 'sweep') {
           this.resetSneezyBroomOffset();
         }
-        if ((d.idleAct === 'tea' || d.idleAct === 'pipe') && d.toolIsDown) {
+        if (
+          ((d.idleAct === 'tea' || d.idleAct === 'pipe') && d.toolIsDown) ||
+          ((d.idleAct === 'broom-air-guitar' ||
+            d.idleAct === 'broom-twirl' ||
+            d.idleAct === 'gem-gaze') &&
+            !d.toolIsDown)
+        ) {
           this.resetDwarfTool(d);
         }
         d.teaCup.visible = false;
@@ -7413,6 +7596,134 @@ export class CharacterDirector {
           bodyX = 0.08 * (1 - ease);
           headY = Math.sin(k * Math.PI * 3) * 0.24 * (1 - ease);
         }
+      } else if (d.idleAct === 'lantern-inspect' && d.id === 'doc' && !d.toolIsDown) {
+        // Raises glowing octagonal brass lantern and sweeps it thoughtfully across the clearing floor
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        const sweep = Math.sin(u * Math.PI * 2.5);
+        rArmX = -1.68 * env + Math.sin(u * Math.PI * 4) * 0.14 * env;
+        rArmZ = 0.1 + (0.42 * sweep - 0.12) * env;
+        lArmX = -0.35 * env;
+        bodyX = 0.2 * env;
+        headX = 0.24 * env;
+        headY = sweep * 0.45 * env;
+      } else if (d.idleAct === 'pickaxe-lean-rest' && d.id === 'grumpy' && !d.toolIsDown) {
+        // Plants pickaxe down, leans forward with both hands on shaft, stretches back & grumbles around
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        rArmX = -0.82 * env;
+        rArmZ = 0.1 - 0.34 * env;
+        lArmX = -0.88 * env;
+        lArmZ = -0.1 + 0.34 * env;
+        bodyX = 0.26 * env;
+        headX = -0.12 * env;
+        headY = Math.sin(t * 2.1) * 0.32 * env;
+        yOff = -0.05 * env;
+      } else if (d.idleAct === 'broom-air-guitar' && d.id === 'sneezy' && !d.toolIsDown) {
+        // Strums hay broom across waist like a wooden lute/guitar while bobbing & hopping cheerfully
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        const strum = Math.sin(t * 14.0);
+        rArmX = -0.85 * env;
+        rArmZ = 0.1 + 0.28 * env;
+        lArmX = (-1.05 + strum * 0.28) * env;
+        lArmZ = -0.1 + 0.46 * env;
+        bodyZ = Math.sin(t * 4.5) * 0.11 * env;
+        headX = 0.12 * Math.sin(t * 9.0) * env;
+        yOff += Math.abs(Math.sin(t * 4.5)) * 0.08 * env;
+        if (d.toolGroup) {
+          d.toolGroup.rotation.set(
+            d.toolHomeRot.x + 0.5 * env,
+            d.toolHomeRot.y - 0.65 * env,
+            d.toolHomeRot.z + 1.05 * env
+          );
+          d.toolGroup.position.set(
+            d.toolHomePos.x - 0.06 * env,
+            d.toolHomePos.y + 0.05 * env,
+            d.toolHomePos.z + 0.06 * env
+          );
+        }
+      } else if (d.idleAct === 'broom-twirl' && d.id === 'sneezy' && !d.toolIsDown) {
+        // Twirls hay broom like a parade baton in front, ending with a proud little nod
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        rArmX = -1.25 * env;
+        rArmZ = 0.1 + 0.24 * env;
+        lArmX = -0.35 * env;
+        bodyZ = Math.sin(u * Math.PI * 2) * 0.08 * env;
+        headY = Math.sin(u * Math.PI * 2) * 0.18 * env;
+        yOff += Math.abs(Math.sin(u * Math.PI * 3)) * 0.05 * env;
+        if (d.toolGroup) {
+          d.toolGroup.rotation.set(
+            d.toolHomeRot.x + u * Math.PI * 4 * env,
+            d.toolHomeRot.y,
+            d.toolHomeRot.z + 0.35 * env
+          );
+        }
+      } else if (d.idleAct === 'pillow-hug-nap' && d.id === 'sleepy' && !d.toolIsDown) {
+        // Hugs fluffy bedtime pillow up to cheek for a cozy standing micro-nap, then startles awake
+        const woke = u > 0.84;
+        if (!woke) {
+          const ease = Math.min(1, u / 0.2);
+          lArmX = -1.32 * ease;
+          lArmZ = -0.1 + 0.42 * ease;
+          rArmX = -1.08 * ease;
+          rArmZ = 0.1 - 0.42 * ease;
+          headZ = -0.28 * ease + Math.sin(t * 1.4) * 0.04 * ease;
+          headX = 0.16 * ease;
+          bodyZ = Math.sin(t * 1.4) * 0.06 * ease;
+        } else {
+          const wakeU = (u - 0.84) / 0.16;
+          const jump = Math.sin(wakeU * Math.PI);
+          yOff += jump * 0.14;
+          headX = -0.22 * jump;
+          lArmX = -0.4 * (1 - wakeU);
+          rArmX = -0.3 * (1 - wakeU);
+        }
+      } else if (d.idleAct === 'flower-sniff' && d.id === 'bashful' && !d.toolIsDown) {
+        // Brings daisy wildflower to nose, inhales deeply, sways shyly & smiles
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        lArmX = -1.52 * env;
+        lArmZ = -0.1 + 0.42 * env;
+        rArmX = -0.42 * env;
+        headX = (0.18 - Math.sin(u * Math.PI * 2) * 0.12) * env;
+        headZ = Math.sin(t * 2.2) * 0.1 * env;
+        bodyZ = Math.sin(t * 1.9) * 0.05 * env;
+        yOff += Math.max(0, Math.sin(u * Math.PI * 2)) * 0.03 * env;
+      } else if (d.idleAct === 'gem-gaze' && d.id === 'dopey' && !d.toolIsDown) {
+        // Holds glowing cyan crystal gem before eyes, marveling with delighted hops
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        rArmX = -1.58 * env;
+        rArmZ = 0.1 - 0.34 * env;
+        lArmX = -0.55 * env;
+        headX = 0.14 * env;
+        headZ = Math.sin(t * 3.1) * 0.18 * env;
+        yOff += Math.abs(Math.sin(t * 4.4)) * 0.075 * env;
+        if (d.toolGroup) {
+          d.toolGroup.rotation.set(
+            d.toolHomeRot.x + Math.sin(t * 3.6) * 0.4 * env,
+            d.toolHomeRot.y + u * Math.PI * 3,
+            d.toolHomeRot.z
+          );
+        }
+      } else if (d.idleAct === 'hat-tip' && d.hat) {
+        // Polite hat-tip flourish toward Snow White / player (exact palm grip in post-damp)
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        lArmX = (-1.92 - Math.sin(t * 4.2) * 0.14) * env;
+        lArmZ = -0.1 + 0.36 * env;
+        rArmX = -0.25 * env;
+        bodyX = 0.24 * env;
+        headX = 0.16 * env;
+      } else if (d.idleAct === 'cup-toast') {
+        // Raises existing porcelain tea cup in a joyful toast, sips, and lowers cleanly (cup aim in post-damp)
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        rArmX = u < 0.48 ? -1.85 * env : u < 0.78 ? -1.48 : -1.0 * (1 - (u - 0.78) / 0.22);
+        rArmZ = u < 0.48 ? 0.1 + 0.28 * env : 0.1 - 0.32 * env;
+        lArmX = -0.28 * env;
+        headX = u >= 0.48 && u < 0.78 ? -0.18 * env : 0.06 * env;
+        yOff += u < 0.48 ? Math.abs(Math.sin(u * Math.PI * 4)) * 0.045 * env : 0;
+      } else if (d.idleAct === 'beard-braid' && d.id !== 'dopey') {
+        // Two-handed beard combing & playful twirl (exact outer-surface world-space aim in post-damp)
+        const env = Math.sin(Math.min(1, u) * Math.PI);
+        headX = -0.12 * env;
+        headY = Math.sin(t * 2.0) * 0.14 * env;
+        bodyZ = Math.sin(t * 1.8) * 0.045 * env;
       }
     } else if (t < d.stillUntil && this.gameEndState === 'none') {
       // Calm hold-still stance (1–3+ min alternating rests) with only faint breathing
@@ -7665,7 +7976,7 @@ export class CharacterDirector {
             d.roamWaitUntil = t + 2.6 + Math.random() * 2.4;
           }
         } else {
-          const walkSpeed = d.roamSpeed * 1.28;
+          const walkSpeed = d.roamSpeed * 0.9;
           const step = Math.min(rDist, walkSpeed * dt);
           posX = d.root.position.x + (rdx / rDist) * step;
           posZ = d.root.position.z + (rdz / rDist) * step;
@@ -7673,15 +7984,15 @@ export class CharacterDirector {
           d.roamZ = posZ;
           rootRotY = Math.atan2(rdx, rdz);
           d.roamFaceYaw = rootRotY;
-          const stride = t * (8.4 + walkSpeed * 2.2) + d.index * 1.3;
-          yOff = Math.abs(Math.sin(stride)) * 0.1;
-          bodyX = 0.08;
-          bodyZ = Math.sin(stride) * 0.09;
-          lArmX = Math.sin(stride) * 0.44;
-          rArmX = -Math.sin(stride) * 0.44;
-          headY = Math.sin(t * 1.4 + d.index) * 0.18;
+          const stride = t * (6.2 + walkSpeed * 1.8) + d.index * 1.3;
+          yOff = Math.abs(Math.sin(stride)) * 0.085;
+          bodyX = 0.06;
+          bodyZ = Math.sin(stride) * 0.075;
+          lArmX = Math.sin(stride) * 0.38;
+          rArmX = -Math.sin(stride) * 0.38;
+          headY = Math.sin(t * 1.2 + d.index) * 0.16;
           roamDirectMove = true;
-          moveDamp = 10.5;
+          moveDamp = 8.0;
         }
       } else if (t < d.roamWaitUntil) {
         // Perform a diverse playful activity right where the dwarf stopped across the clearing or board!
@@ -7851,23 +8162,23 @@ export class CharacterDirector {
         // Distinct per-dwarf travel gait (skip, march, plod, waddle)
         const baseSpeed =
           d.id === 'dopey' || d.id === 'happy'
-            ? 2.15
+            ? 1.05
             : d.id === 'sleepy'
-              ? 1.18
-              : 1.72;
+              ? 0.72
+              : 0.9;
         const step = Math.min(navDist, baseSpeed * dt);
         if (navDist > 0.01) {
           posX = curX + (wdx / navDist) * step;
           posZ = curZ + (wdz / navDist) * step;
           rootRotY = Math.atan2(wdx, wdz);
         }
-        moveDamp = 14;
+        moveDamp = 8.5;
         const gaitFreq =
           d.id === 'dopey' || d.id === 'happy'
-            ? 14.5
+            ? 8.4
             : d.id === 'sleepy'
-              ? 8.0
-              : 11.8;
+              ? 5.8
+              : 7.2;
         const walkPhase = t * gaitFreq + d.index * 1.3;
         const bounceAmp = d.id === 'happy' || d.id === 'dopey' ? 0.2 : d.id === 'sleepy' ? 0.07 : 0.13;
         yOff = Math.abs(Math.sin(walkPhase)) * bounceAmp;
@@ -8387,8 +8698,29 @@ export class CharacterDirector {
       }
     }
 
+    // Zero-lag world-space placement of the porcelain tea cup during a cheerful pocket toast
+    if (d.idleAct === 'cup-toast' && d.teaCup.visible) {
+      d.root.updateMatrixWorld(true);
+      const uToast = (t - d.idleActStart) / Math.max(0.001, d.idleActDuration);
+      d.rightArm.localToWorld(_handWorld.set(0.068, -0.24, 0.11));
+      if (uToast < 0.46 || uToast >= 0.78) {
+        d.teaCup.position.copy(_handWorld);
+        d.teaCup.rotation.set(0, d.root.rotation.y, 0);
+      } else {
+        const sipU = (uToast - 0.46) / 0.32;
+        const sipWave = Math.sin(sipU * Math.PI);
+        const tilt = -0.44 * sipWave;
+        d.head.localToWorld(_mouthWorld.copy(DWARF_MOUTH_LOCAL[d.id]));
+        _cupDrinkQuat.setFromEuler(_cupDrinkEuler.set(tilt, d.root.rotation.y, 0));
+        _cupLipWorldOffset.copy(_cupLipLocal).applyQuaternion(_cupDrinkQuat);
+        _cupCenterDrink.copy(_mouthWorld).sub(_cupLipWorldOffset);
+        d.teaCup.position.lerpVectors(_handWorld, _cupCenterDrink, sipWave);
+        d.teaCup.rotation.set(tilt, d.root.rotation.y, 0);
+      }
+    }
+
     // Zero-lag world-space grip: locks the hat brim squarely inside the dwarf's left palm!
-    if (d.idleAct === 'scratch' && d.hat) {
+    if ((d.idleAct === 'scratch' || d.idleAct === 'hat-tip') && d.hat) {
       d.root.updateMatrixWorld(true);
       const uScratch = (t - d.idleActStart) / Math.max(0.001, d.idleActDuration);
 
@@ -8573,6 +8905,31 @@ export class CharacterDirector {
         );
         d.head.localToWorld(_beardTargetWorld.copy(_beardTargetLocal));
         this.aimArmToWorldPoint(arm, _beardTargetWorld, _beardHandLocal, ease);
+      }
+    }
+
+    // Zero-lag two-handed outer-beard combing & tip twirl
+    if (d.idleAct === 'beard-braid' && d.id !== 'dopey') {
+      const anchor = DWARF_BEARD_LOCAL[d.id];
+      if (anchor) {
+        const uBraid = (t - d.idleActStart) / Math.max(0.001, d.idleActDuration);
+        const reach =
+          uBraid < 0.18
+            ? uBraid / 0.18
+            : uBraid > 0.82
+              ? (1 - uBraid) / 0.18
+              : 1;
+        const ease = reach * reach * (3 - 2 * reach);
+        d.root.updateMatrixWorld(true);
+        const combY = Math.sin(t * 5.2) * 0.04;
+        const twist = Math.cos(t * 6.8) * 0.025;
+        _dRightHandLocalFallback.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
+        _beardTargetLocal.set(anchor.x - 0.055 + twist, anchor.y + combY, anchor.z + 0.026);
+        d.head.localToWorld(_beardTargetWorld.copy(_beardTargetLocal));
+        this.aimArmToWorldPoint(d.leftArm, _beardTargetWorld, d.leftHandLocal, ease);
+        _beardTargetLocal.set(anchor.x + 0.055 - twist, anchor.y - combY, anchor.z + 0.026);
+        d.head.localToWorld(_beardTargetWorld.copy(_beardTargetLocal));
+        this.aimArmToWorldPoint(d.rightArm, _beardTargetWorld, _dRightHandLocalFallback, ease);
       }
     }
 
@@ -9103,7 +9460,7 @@ export class CharacterDirector {
       } else if (elapsed < 8.2) {
         // Beat 4: Usual brisk oval chase cleanly behind Snow White & the lineup, trailing dust!
         const chaseU = (elapsed - 2.45) / 5.75;
-        const sneezyTheta = thetaStart + runDir * chaseU * Math.PI * 2.45;
+        const sneezyTheta = thetaStart + runDir * chaseU * Math.PI * 1.35;
         const lagTheta = Math.min(0.56, 0.22 + chaseU * 0.34);
         const victimTheta = sneezyTheta - runDir * lagTheta;
 
@@ -9117,8 +9474,8 @@ export class CharacterDirector {
         const vX = THREE.MathUtils.lerp(victim.homePos.x, vx, vEase);
         const vZ = THREE.MathUtils.lerp(victim.homePos.z, vz, vEase);
 
-        const strideP = Math.sin(t * 17.8);
-        const strideV = Math.sin(t * 18.6 + 0.7);
+        const strideP = Math.sin(t * 10.6);
+        const strideV = Math.sin(t * 11.2 + 0.7);
         this.dampDwarfPose(
           sneezy,
           px,
@@ -9382,7 +9739,7 @@ export class CharacterDirector {
         // Beat 4: Brisk playful chase along the open oval cleanly behind Snow White & the lineup!
         pullArm.scale.set(1, 1, 1);
         const chaseU = (elapsed - 3.05) / 4.75;
-        const pullerTheta = thetaStart + runDir * chaseU * Math.PI * 2.35;
+        const pullerTheta = thetaStart + runDir * chaseU * Math.PI * 1.35;
         const lagTheta = Math.min(0.56, 0.22 + chaseU * 0.34);
         const victimTheta = pullerTheta - runDir * lagTheta;
 
@@ -9396,8 +9753,8 @@ export class CharacterDirector {
         const vX = THREE.MathUtils.lerp(victim.homePos.x, vx, vEase);
         const vZ = THREE.MathUtils.lerp(victim.homePos.z, vz, vEase);
 
-        const strideP = Math.sin(t * 17.5);
-        const strideV = Math.sin(t * 18.2 + 0.7);
+        const strideP = Math.sin(t * 10.6);
+        const strideV = Math.sin(t * 11.2 + 0.7);
         this.dampDwarfPose(
           puller,
           px,
@@ -10298,6 +10655,16 @@ export class CharacterDirector {
           d.idleAct === 'sweep' ||
           d.idleAct === 'settool' ||
           d.idleAct === 'picktool' ||
+          d.idleAct === 'hat-tip' ||
+          d.idleAct === 'cup-toast' ||
+          d.idleAct === 'beard-braid' ||
+          d.idleAct === 'broom-air-guitar' ||
+          d.idleAct === 'broom-twirl' ||
+          d.idleAct === 'gem-gaze' ||
+          d.idleAct === 'lantern-inspect' ||
+          d.idleAct === 'pickaxe-lean-rest' ||
+          d.idleAct === 'pillow-hug-nap' ||
+          d.idleAct === 'flower-sniff' ||
           d.toolIsDown)
       ) {
         this.releasePeeOccupant(d.id);

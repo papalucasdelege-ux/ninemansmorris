@@ -1260,8 +1260,13 @@ export default function App() {
                   onClick={() => {
                     const next = !bgMusicEnabled;
                     setBgMusicEnabled(next);
-                    themeSongs.setBgMusicEnabled(next);
-                    themeSongs.sync(activeLang, soundOn);
+                    if (next) {
+                      engineRef.current?.setSoundEnabled(true);
+                      themeSongs.playMusicNow(activeLang, true);
+                    } else {
+                      themeSongs.setBgMusicEnabled(false);
+                      themeSongs.sync(activeLang, soundOn);
+                    }
                   }}
                   active={bgMusicEnabled && soundOn}
                 >

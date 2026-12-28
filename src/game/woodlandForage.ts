@@ -999,7 +999,7 @@ export class WoodlandForageDirector {
 
     const item = state.targetIdx >= 0 ? state.items[state.targetIdx] : null;
     if (state.phase === 'walk-to-item' && item) {
-      const done = this.stepWalkWaypoints(d, state, this.continuousMode ? 1.85 : 1.55, t, dt, false);
+      const done = this.stepWalkWaypoints(d, state, this.continuousMode ? 0.96 : 0.88, t, dt, false);
       if (done) {
         state.phase = 'pick-up';
         state.phaseStart = t;
@@ -1044,7 +1044,7 @@ export class WoodlandForageDirector {
         state.phaseStart = t;
       }
     } else if (state.phase === 'walk-to-pile' && item) {
-      const done = this.stepWalkWaypoints(d, state, this.continuousMode ? 1.72 : 1.48, t, dt, true);
+      const done = this.stepWalkWaypoints(d, state, this.continuousMode ? 0.90 : 0.84, t, dt, true);
       this.attachCarriedItem(d, item, state.role);
       if (done) {
         state.phase = 'place-item';
@@ -1110,7 +1110,7 @@ export class WoodlandForageDirector {
         }
       }
     } else if (state.phase === 'walk-home') {
-      const done = this.stepWalkWaypoints(d, state, 1.5, t, dt, false);
+      const done = this.stepWalkWaypoints(d, state, 0.86, t, dt, false);
       if (done) {
         if (state.toolHiddenByUs && d.toolGroup && !d.toolIsDown) {
           d.toolGroup.visible = true;
@@ -1170,7 +1170,7 @@ export class WoodlandForageDirector {
     d.root.position.z += (dz / dist) * step;
     this.dampYaw(d.root, Math.atan2(dx, dz), dt, 10);
 
-    const waddle = t * 11.5;
+    const waddle = t * 7.2;
     let baseY = d.homePos.y;
     if (this.continuousMode) {
       const cheb = Math.max(Math.abs(d.root.position.x), Math.abs(d.root.position.z));
@@ -1241,12 +1241,12 @@ export class WoodlandForageDirector {
       const dz = tz - d.root.position.z;
       const dist = Math.hypot(dx, dz);
 
-      const sprint = t * 15.0;
+      const sprint = t * 8.2;
       if (dist > 0.72) {
-        const step = Math.min(dist, 2.35 * dt);
+        const step = Math.min(dist, 1.08 * dt);
         d.root.position.x += (dx / dist) * step;
         d.root.position.z += (dz / dist) * step;
-        this.dampYaw(d.root, Math.atan2(dx, dz), dt, 12);
+        this.dampYaw(d.root, Math.atan2(dx, dz), dt, 8);
         let baseY = d.homePos.y;
         if (this.continuousMode) {
           const cheb = Math.max(Math.abs(d.root.position.x), Math.abs(d.root.position.z));
@@ -1359,11 +1359,11 @@ export class WoodlandForageDirector {
         this.chaser.nextStartAt = t + 20.0 + Math.random() * 14.0;
         return;
       }
-      const step = Math.min(dist, 1.75 * dt);
+      const step = Math.min(dist, 0.92 * dt);
       d.root.position.x += (dx / dist) * step;
       d.root.position.z += (dz / dist) * step;
-      this.dampYaw(d.root, Math.atan2(dx, dz), dt, 10);
-      const waddle = t * 12.0;
+      this.dampYaw(d.root, Math.atan2(dx, dz), dt, 8);
+      const waddle = t * 7.4;
       d.root.position.y = d.homePos.y + Math.abs(Math.sin(waddle)) * 0.11;
       d.body.rotation.x = 0.08;
       d.body.rotation.z = Math.sin(waddle) * 0.09;

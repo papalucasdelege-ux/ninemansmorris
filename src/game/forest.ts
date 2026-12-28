@@ -105,6 +105,16 @@ export class FairyTaleForestDirector {
     doorFacingY: -0.38,
   };
   private critters: CritterAgent[] = [];
+  private nestBirds: Array<{
+    root: THREE.Group;
+    head: THREE.Group;
+    leftWing: THREE.Group;
+    rightWing: THREE.Group;
+    baseY: number;
+    baseYaw: number;
+    phase: number;
+    isChick: boolean;
+  }> = [];
   private critterRand = mulberry32(20260717);
   private readonly _critterPos = new THREE.Vector3();
   private readonly _critterNext = new THREE.Vector3();
@@ -3134,7 +3144,14 @@ export class FairyTaleForestDirector {
       base: [number, number];
       leanTo: [number, number, number];
       rBase: number;
-      boughs: Array<{ pts: Array<[number, number, number]>; r0: number; r1: number; puffs: Array<[number, number, number, number]>; vines?: number }>;
+      boughs: Array<{
+        pts: Array<[number, number, number]>;
+        r0: number;
+        r1: number;
+        puffs: Array<[number, number, number, number]>;
+        vines?: number;
+        nestAt?: [number, number, number];
+      }>;
     }
 
     // Carefully placed outside board/reserves/characters and clear of side camera (9.6, 7.6, 6.8)
@@ -3298,6 +3315,60 @@ export class FairyTaleForestDirector {
           },
         ],
       },
+      // Right-lower sweeping oak framing the lower-right zoomed-out edge with a cozy bird nest
+      {
+        base: [10.65, 5.85],
+        leanTo: [9.35, 5.15, 4.95],
+        rBase: 0.56,
+        boughs: [
+          {
+            // Main lower-right visible branch holding the bird nest in clear open view from above
+            pts: [
+              [9.85, 3.05, 5.35],
+              [8.35, 3.32, 4.75],
+              [6.75, 3.05, 4.35],
+            ],
+            r0: 0.21,
+            r1: 0.065,
+            puffs: [
+              [9.15, 3.55, 5.35, 1.05],
+              [6.55, 2.95, 4.55, 0.72],
+            ],
+            vines: 3,
+            nestAt: [7.68, 3.28, 4.55],
+          },
+          {
+            // Second fanning lower-right bough for richer silhouette when zoomed out
+            pts: [
+              [9.55, 3.95, 5.1],
+              [8.25, 4.25, 5.85],
+              [7.05, 3.85, 6.25],
+            ],
+            r0: 0.17,
+            r1: 0.05,
+            puffs: [
+              [8.45, 4.45, 5.95, 0.96],
+              [7.15, 3.85, 6.3, 0.84],
+            ],
+            vines: 3,
+          },
+          {
+            // Upper-outer sweeping limb tying back into the right-side woodland canopy
+            pts: [
+              [9.35, 4.9, 4.95],
+              [8.25, 5.2, 4.0],
+              [7.45, 4.85, 3.35],
+            ],
+            r0: 0.19,
+            r1: 0.06,
+            puffs: [
+              [8.35, 5.25, 4.05, 1.1],
+              [7.55, 4.85, 3.35, 0.86],
+            ],
+            vines: 2,
+          },
+        ],
+      },
     ];
 
     const rootGeo = this.createTaperedBranchGeometry(
@@ -3389,6 +3460,11 @@ export class FairyTaleForestDirector {
           pivot.add(vine);
         }
 
+        // Cozy handcrafted bird nest with eggs, 2 nestlings & 3 perched songbirds on the right-lower bough
+        if (b.nestAt) {
+          this.buildBranchBirdNest(pivot, b.nestAt[0] - px, b.nestAt[1] - py, b.nestAt[2] - pz);
+        }
+
         this.swayingBoughs.push({
           obj: pivot,
           baseRotZ: pivot.rotation.z,
@@ -3401,6 +3477,166 @@ export class FairyTaleForestDirector {
 
       this.group.add(treeGrp);
     });
+  }
+
+  /**
+   * Builds a woven twig & moss nest nestled on a lower-right framing bough with speckled eggs,
+   * two bobbing nestlings, and three perched adult songbirds animated smoothly in update().
+   */
+  private buildBranchBirdNest(parent: THREE.Group, lx: number, ly: number, lz: number): void {
+    const nestGroup = new THREE.Group();
+    nestGroup.position.set(lx, ly, lz);
+
+    const twigMat = this.mat(0x6e4c2e, 0.96);
+    const twigDarkMat = this.mat(0x4f351e, 0.98);
+    const mossMat = this.mat(0x5d823b, 0.94);
+    const eggMat = this.mat(0xdcebf2, 0.55);
+    const beakMat = this.mat(0xe69e35, 0.65);
+    const darkMat = this.mat(0x1f1b18, 0.5);
+
+    // Sculpted mossy fork twigs cradling the nest bowl
+    const forkGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.045, 0.62, 6));
+    const forkL = new THREE.Mesh(forkGeo, twigDarkMat);
+    forkL.position.set(-0.18, -0.02, 0.14);
+    forkL.rotation.set(0.32, 0.15, -0.92);
+    const forkR = new THREE.Mesh(forkGeo, twigDarkMat);
+    forkR.position.set(0.18, -0.01, -0.14);
+    forkR.rotation.set(-0.28, -0.12, 0.88);
+    nestGroup.add(forkL, forkR);
+
+    // Soft layered woven bowl + mossy rim ring
+    const cupGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.19, 0.14, 14, 1, false));
+    const cup = this.shadowObj(new THREE.Mesh(cupGeo, twigMat), true, true);
+    cup.position.y = 0.06;
+    const innerGeo = this.trackGeo(new THREE.CircleGeometry(0.23, 12));
+    innerGeo.rotateX(-Math.PI / 2);
+    const inner = new THREE.Mesh(innerGeo, twigDarkMat);
+    inner.position.y = 0.125;
+    const rimGeo = this.trackGeo(new THREE.TorusGeometry(0.255, 0.052, 8, 16));
+    rimGeo.rotateX(Math.PI / 2);
+    const rim = this.shadowObj(new THREE.Mesh(rimGeo, twigMat), true, true);
+    rim.position.y = 0.125;
+    const mossRimGeo = this.trackGeo(new THREE.TorusGeometry(0.285, 0.032, 6, 14));
+    mossRimGeo.rotateX(Math.PI / 2);
+    const mossRim = new THREE.Mesh(mossRimGeo, mossMat);
+    mossRim.position.y = 0.095;
+    nestGroup.add(cup, inner, rim, mossRim);
+
+    // Scattered woven twigs poking naturally around the nest perimeter
+    const stickGeo = this.trackGeo(new THREE.CylinderGeometry(0.012, 0.014, 0.34, 5));
+    stickGeo.rotateZ(Math.PI / 2);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + (i % 2) * 0.18;
+      const stick = new THREE.Mesh(stickGeo, i % 3 === 0 ? twigDarkMat : twigMat);
+      stick.position.set(Math.cos(ang) * 0.25, 0.09 + (i % 3) * 0.022, Math.sin(ang) * 0.25);
+      stick.rotation.y = -ang + Math.PI / 2 + ((i % 2) - 0.5) * 0.35;
+      stick.rotation.z = ((i % 3) - 1) * 0.18;
+      nestGroup.add(stick);
+    }
+
+    // Three pale blue-white eggs tucked in the nest floor
+    const eggGeo = this.trackGeo(new THREE.SphereGeometry(0.048, 8, 7));
+    eggGeo.scale(0.85, 1.18, 0.85);
+    const eggSpots: Array<[number, number, number]> = [
+      [-0.08, 0.15, -0.05],
+      [0.09, 0.148, -0.07],
+      [0.01, 0.152, 0.09],
+    ];
+    eggSpots.forEach(([ex, ey, ez], i) => {
+      const egg = new THREE.Mesh(eggGeo, eggMat);
+      egg.position.set(ex, ey, ez);
+      egg.rotation.set(0.28, i * 1.1, 0.22);
+      nestGroup.add(egg);
+    });
+
+    // Helper for sculpted perched songbirds & baby nestlings
+    const bodyGeo = this.trackGeo(new THREE.SphereGeometry(0.105, 9, 8));
+    bodyGeo.scale(0.86, 0.82, 1.28);
+    const headGeo = this.trackGeo(new THREE.SphereGeometry(0.068, 8, 7));
+    const beakGeo = this.trackGeo(new THREE.ConeGeometry(0.02, 0.062, 5));
+    beakGeo.rotateX(Math.PI / 2);
+    const eyeGeo = this.trackGeo(new THREE.SphereGeometry(0.011, 6, 5));
+    const tailGeo = this.trackGeo(new THREE.BoxGeometry(0.075, 0.016, 0.15));
+    const wingGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.018, 0.105));
+    wingGeo.translate(0.075, 0, -0.01);
+
+    const addBird = (
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      scale: number,
+      bodyHex: number,
+      bellyHex: number,
+      isChick: boolean,
+      phase: number
+    ): void => {
+      const root = new THREE.Group();
+      root.position.set(x, y, z);
+      root.rotation.y = yaw;
+      root.scale.setScalar(scale);
+
+      const bMat = this.mat(bodyHex, 0.82);
+      const blMat = this.mat(bellyHex, 0.86);
+
+      const body = this.shadowObj(new THREE.Mesh(bodyGeo, bMat), true, false);
+      const belly = new THREE.Mesh(bodyGeo, blMat);
+      belly.scale.set(0.82, 0.72, 0.86);
+      belly.position.set(0, -0.022, 0.014);
+
+      const head = new THREE.Group();
+      head.position.set(0, 0.055, 0.1);
+      const hMesh = new THREE.Mesh(headGeo, bMat);
+      const beak = new THREE.Mesh(beakGeo, beakMat);
+      beak.position.set(0, -0.002, 0.078);
+      const eyeL = new THREE.Mesh(eyeGeo, darkMat);
+      eyeL.position.set(-0.04, 0.02, 0.042);
+      const eyeR = new THREE.Mesh(eyeGeo, darkMat);
+      eyeR.position.set(0.04, 0.02, 0.042);
+      head.add(hMesh, beak, eyeL, eyeR);
+
+      const tail = new THREE.Mesh(tailGeo, bMat);
+      tail.position.set(0, 0.02, -0.155);
+      tail.rotation.x = 0.34;
+
+      const leftWing = new THREE.Group();
+      leftWing.position.set(0.055, 0.02, 0);
+      leftWing.add(new THREE.Mesh(wingGeo, bMat));
+      const rightWing = new THREE.Group();
+      rightWing.position.set(-0.055, 0.02, 0);
+      const rMesh = new THREE.Mesh(wingGeo, bMat);
+      rMesh.scale.x = -1;
+      rightWing.add(rMesh);
+
+      root.add(body, belly, head, tail, leftWing, rightWing);
+      nestGroup.add(root);
+
+      this.nestBirds.push({
+        root,
+        head,
+        leftWing,
+        rightWing,
+        baseY: y,
+        baseYaw: yaw,
+        phase,
+        isChick,
+      });
+    };
+
+    // Two fluffy baby nestlings peeking happily inside the cup
+    addBird(-0.075, 0.185, 0.025, -2.35, 0.72, 0xdfc16a, 0xf7e9b5, true, 0.4);
+    addBird(0.085, 0.185, 0.035, -2.85, 0.68, 0xc99c62, 0xf2dfc2, true, 2.1);
+
+    // Mother robin perched on the nest rim tending her chicks
+    addBird(-0.23, 0.215, -0.12, -1.9, 1.02, 0x5c4636, 0xc95232, false, 1.1);
+
+    // Father fairy-tale bluebird perched on the branch just beside the nest
+    addBird(0.46, 0.16, 0.14, -2.5, 1.05, 0x3b78b8, 0xebd9b8, false, 3.4);
+
+    // Golden finch perched slightly further out along the curved lower-right limb
+    addBird(-0.62, 0.04, -0.16, -2.1, 0.96, 0xe6be3c, 0xf7e8a4, false, 4.9);
+
+    parent.add(nestGroup);
   }
 
   private buildFireflies(): void {
@@ -3998,6 +4234,30 @@ export class FairyTaleForestDirector {
 
     // Living woodland songbirds (synced to intro loop calls!), butterflies, and bumblebees
     this.updateCritters(t, introSec);
+
+    // Cozy right-lower branch nest birds: gentle chirping hops, head turns & soft wing flutters
+    for (let i = 0; i < this.nestBirds.length; i++) {
+      const b = this.nestBirds[i];
+      const ph = b.phase;
+      if (b.isChick) {
+        const chirp = Math.max(0, Math.sin(t * 4.4 + ph * 1.9));
+        b.root.position.y = b.baseY + chirp * 0.038;
+        b.head.rotation.x = -0.25 - chirp * 0.32;
+        b.head.rotation.y = Math.sin(t * 2.2 + ph) * 0.38;
+        const flutter = Math.sin(t * 14.0 + ph) * (0.14 + chirp * 0.32);
+        b.leftWing.rotation.z = flutter;
+        b.rightWing.rotation.z = -flutter;
+      } else {
+        const hopPulse = Math.max(0, Math.sin(t * 0.95 + ph) - 0.84) / 0.16;
+        b.root.position.y = b.baseY + Math.sin(hopPulse * Math.PI) * 0.045;
+        b.root.rotation.y = b.baseYaw + Math.sin(t * 0.65 + ph) * 0.24;
+        b.head.rotation.y = Math.sin(t * 1.7 + ph * 2.1) * 0.48;
+        b.head.rotation.x = Math.sin(t * 1.2 + ph) * 0.18;
+        const wingBeat = hopPulse > 0.01 ? Math.sin(t * 18.0 + ph) * 0.42 : Math.sin(t * 2.1 + ph) * 0.05;
+        b.leftWing.rotation.z = 0.08 + wingBeat;
+        b.rightWing.rotation.z = -0.08 - wingBeat;
+      }
+    }
   }
 
   public dispose(): void {
@@ -4014,5 +4274,6 @@ export class FairyTaleForestDirector {
     this.smokeWisps.length = 0;
     this.swayingBoughs.length = 0;
     this.critters.length = 0;
+    this.nestBirds.length = 0;
   }
 }

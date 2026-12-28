@@ -92,6 +92,7 @@ class ThemeSongsController {
   private fadeTimer: number | null = null;
   private introMonitorTimer: number | null = null;
   private introFadingOut = false;
+  private fullIntroPlayback = false;
   private targetVolume = 0.22;
   private lastNewMatchMs = 0;
   private lastLanguage: Language = 'en';
@@ -155,11 +156,22 @@ class ThemeSongsController {
   }
 
   private startIntroMonitor(): void {
+    if (this.fullIntroPlayback) {
+      this.stopIntroMonitor();
+      return;
+    }
     if (this.introMonitorTimer !== null || typeof window === 'undefined') return;
     this.introMonitorTimer = window.setInterval(() => {
       const intro = this.tracks.intro;
       const el = intro.audio;
-      if (this.activeTrack !== 'intro' || !el || el.paused || el.ended || intro.finished) {
+      if (
+        this.fullIntroPlayback ||
+        this.activeTrack !== 'intro' ||
+        !el ||
+        el.paused ||
+        el.ended ||
+        intro.finished
+      ) {
         this.stopIntroMonitor();
         return;
       }
@@ -213,6 +225,7 @@ class ThemeSongsController {
           this.wantPlay = false;
           this.activeTrack = null;
           this.introFadingOut = false;
+          if (id === 'intro') this.fullIntroPlayback = false;
           this.stopIntroMonitor();
           this.detachGestureListeners();
           this.clearFade();
@@ -359,6 +372,7 @@ class ThemeSongsController {
     const intro = this.tracks.intro;
     intro.finished = false;
     this.introFadingOut = false;
+    this.fullIntroPlayback = false;
     this.stopIntroMonitor();
     this.clearFade();
     if (intro.audio) {
@@ -405,6 +419,7 @@ class ThemeSongsController {
   public playMusicNow(language: Language, soundEnabled: boolean): void {
     this.bgMusicEnabled = true;
     writeStoredBool(STORAGE_KEY_BG_MUSIC, true);
+    this.fullIntroPlayback = true;
 
     const intro = this.tracks.intro;
     intro.finished = false;
