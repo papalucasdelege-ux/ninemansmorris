@@ -403,6 +403,10 @@ export class WoodlandForageDirector {
       [-0.03, 0.15, 0.02, 0.42, 0.08],
       [0.01, 0.18, -0.03, 1.62, -0.07],
       [0.0, 0.212, 0.01, -0.18, 0.06],
+      [-0.02, 0.244, -0.02, 0.94, -0.05],
+      [0.02, 0.274, 0.03, -1.08, 0.04],
+      [-0.01, 0.304, -0.01, 0.36, -0.03],
+      [0.01, 0.334, 0.02, -0.52, 0.05],
     ];
 
     const items: GroundItem[] = [];
@@ -439,7 +443,7 @@ export class WoodlandForageDirector {
       stick.scale.setScalar(sc);
       this.group.add(stick);
 
-      const [px, py, pz, pYaw, pTilt] = pileOffsets[i];
+      const [px, py, pz, pYaw, pTilt] = pileOffsets[i % pileOffsets.length];
       items.push({
         mesh: stick,
         homeX: hx,
@@ -580,7 +584,7 @@ export class WoodlandForageDirector {
       flower.scale.setScalar(sc);
       this.group.add(flower);
 
-      const [bx, bz, tiltZ, tiltX] = bouquetSlots[i];
+      const [bx, bz, tiltZ, tiltX] = bouquetSlots[i % bouquetSlots.length];
       flowers.push({
         mesh: flower,
         homeX: hx,

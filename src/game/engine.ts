@@ -696,6 +696,7 @@ export class MorrisEngine {
       this.webglError = null;
       this.startRenderLoop();
     } catch (err) {
+      console.error('[MorrisEngine] initWebGL failed:', err);
       const msg = err instanceof Error ? err.message : 'WebGL initialization failed';
       this.webglError = msg;
       this.emitSnapshot();
