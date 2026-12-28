@@ -26,13 +26,25 @@ function extractCoord(notation?: string): string | null {
   return null;
 }
 
+const EVENT_VARIANT_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
+  mill: 8,
+  doubleMill: 8,
+  capture: 8,
+  playerMill: 8,
+  playerCapture: 8,
+  grumpyAnger: 8,
+  desperation: 8,
+  flyingStart: 8,
+};
+
 /**
  * Builds the ordered list of locally baked Aoede MP3 clip keys for any
  * Snow White message. No artificial stitched fillers are inserted, and
  * natural micro-overlaps keep multi-part lines sounding fluid and connected.
  */
 export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): ClipPart[] {
-  const seq = (((msg.variantIndex ?? msg.id) % 3) + 3) % 3;
+  const count = EVENT_VARIANT_COUNTS[msg.key] ?? 3;
+  const seq = (((msg.variantIndex ?? msg.id) % count) + count) % count;
   const dwarf: DwarfId = msg.dwarfId ?? 'doc';
   const dwarfKey = `dwarf_${dwarf}`;
   const coord = extractCoord(msg.notation);
@@ -104,7 +116,9 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       }
       break;
     case 'mill':
-      if (seq === 0) {
+      if (seq >= 3) {
+        push(`mill_${seq}`, 0);
+      } else if (seq === 0) {
         push('mill_0_pre', -0.035);
         if (coordKey) push(coordKey, 0.03);
         push('mill_0_mid', -0.02);
@@ -121,7 +135,9 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       }
       break;
     case 'doubleMill':
-      if (seq === 0) {
+      if (seq >= 3) {
+        push(`doubleMill_${seq}`, 0);
+      } else if (seq === 0) {
         push('doubleMill_0_pre', -0.035);
         if (coordKey) push(coordKey, 0.04);
         push('doubleMill_0_mid', 0);
@@ -136,7 +152,9 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       }
       break;
     case 'capture':
-      if (seq === 0) {
+      if (seq >= 3) {
+        push(`capture_${seq}`, 0);
+      } else if (seq === 0) {
         push(dwarfKey, 0.025);
         push('capture_0_mid', -0.035);
         if (coordKey) push(coordKey, 0);

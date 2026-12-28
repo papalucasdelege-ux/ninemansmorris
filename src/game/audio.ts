@@ -752,6 +752,66 @@ class WoodAudioEngine {
     }
   }
 
+  /** Dry hollow oak woodpecker knock / rapid drumming tap, stereo-panned toward the right trunk. */
+  public playWoodpeckerPeck(intensity = 1.0, isDrum = false, pan = 0.65): void {
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const varFreq = 0.93 + Math.random() * 0.14;
+
+    const out: AudioNode = ctx.createStereoPanner
+      ? (() => {
+          const p = ctx.createStereoPanner();
+          p.pan.value = Math.max(-1, Math.min(1, pan));
+          p.connect(ctx.destination);
+          return p;
+        })()
+      : ctx.destination;
+
+    // 1. Hollow resonant oak trunk body knock
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = 'triangle';
+    const baseHz = (isDrum ? 560 : 475) * varFreq;
+    bodyOsc.frequency.setValueAtTime(baseHz * 1.45, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(baseHz * 0.62, now + 0.028);
+
+    const bodyGain = ctx.createGain();
+    const vol = (isDrum ? 0.095 : 0.13) * intensity;
+    bodyGain.gain.setValueAtTime(0.0001, now);
+    bodyGain.gain.linearRampToValueAtTime(vol, now + 0.002);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(out);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.04);
+
+    // 2. Crisp dry hardwood click/snap overtone
+    const bufLen = Math.max(128, Math.floor(ctx.sampleRate * 0.016));
+    const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.22));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((isDrum ? 1680 : 1420) * varFreq, now);
+    bp.Q.setValueAtTime(3.2, now);
+
+    const clickGain = ctx.createGain();
+    clickGain.gain.setValueAtTime(vol * 1.35, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+
+    noise.connect(bp);
+    bp.connect(clickGain);
+    clickGain.connect(out);
+    noise.start(now);
+    noise.stop(now + 0.02);
+  }
+
   /**
    * Seven distinct stereo-panned pairs of clapping hands across the dwarf arc
    * plus one cheerful celebratory finger-whistle (from Happy) when the player wins.

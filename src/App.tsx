@@ -169,6 +169,7 @@ export default function App() {
   latestSwTextRef.current = latestSwText;
   const latestSwMsgRef = useRef<SnowWhiteMessage | null>(null);
   latestSwMsgRef.current = latestSwMsg;
+  const lastSpokenKeyRef = useRef<string | null>(null);
   const soundOn = snapshot?.soundEnabled ?? true;
 
   const speakSnowWhiteLine = useCallback(
@@ -200,6 +201,7 @@ export default function App() {
           swTalkTimerRef.current = null;
         }
         setSwTalking(false);
+        engineRef.current?.notifySnowWhiteSpeechEnded();
       };
 
       const targetMsg = msgOverride ?? latestSwMsgRef.current;
@@ -223,6 +225,9 @@ export default function App() {
   // Animate Snow White's lips & speak in the chosen language whenever a new message arrives or language changes
   useEffect(() => {
     if (latestSwMsgId === null) return;
+    const key = `${latestSwMsgId}:${activeLang}`;
+    if (lastSpokenKeyRef.current === key) return;
+    lastSpokenKeyRef.current = key;
     speakSnowWhiteLine(latestSwTextRef.current, activeLang, false, latestSwMsgRef.current);
   }, [latestSwMsgId, activeLang, speakSnowWhiteLine]);
 
@@ -235,7 +240,9 @@ export default function App() {
   }, [storyModalOpen, activeLang, speakSnowWhiteLine]);
 
   useEffect(() => {
-    if (!swVoiceEnabled || !soundOn) {
+    const voiceActive = swVoiceEnabled && soundOn;
+    engineRef.current?.setSnowWhiteVoiceActive(voiceActive);
+    if (!voiceActive) {
       aoedePlayer.stop();
       princessVoice.stop();
     }
@@ -427,19 +434,14 @@ export default function App() {
                 className="h-9 w-9 shrink-0 rounded-lg border border-[#e3c284]/35 shadow-md sm:h-11 sm:w-11 sm:rounded-xl"
               />
               <div className="flex min-w-0 flex-col">
-                <div className="flex items-baseline gap-2">
-                  <h1 className="font-display whitespace-nowrap text-2xl font-semibold leading-tight tracking-wide text-[#f6ead3] sm:text-3xl">
-                    {t.title}
-                  </h1>
-                  <span className="font-mono-tabular whitespace-nowrap text-xs font-normal tracking-normal text-[#d9b879]/85 sm:text-sm">
-                    v1.0.0
-                  </span>
-                </div>
-                <p className="truncate text-[11px] leading-snug tracking-wide text-[#cbb593]/90 sm:text-xs">
-                  copyright by Jan Rom 2026
-                </p>
-                <p className="font-display truncate text-xs italic text-[#d9b879] sm:text-sm">
+                <h1 className="font-display whitespace-nowrap text-2xl font-semibold leading-tight tracking-wide text-[#f6ead3] sm:text-3xl">
+                  {t.title}
+                </h1>
+                <p className="font-display truncate text-xs italic leading-snug tracking-wide text-[#d9b879] sm:text-sm">
                   {t.storySubtitle}
+                </p>
+                <p className="font-display truncate text-xs italic leading-snug tracking-wide text-[#d9b879] sm:text-sm">
+                  v1.0.0 · copyright by Jan Rom 2026
                 </p>
               </div>
             </div>
@@ -600,7 +602,10 @@ export default function App() {
           onToggleVoice={() => {
             setSwVoiceEnabled((prev) => {
               const next = !prev;
-              if (!next) princessVoice.stop();
+              if (!next) {
+                aoedePlayer.stop();
+                princessVoice.stop();
+              }
               return next;
             });
           }}
@@ -1213,46 +1218,46 @@ export default function App() {
         />
       )}
 
-      {/* Auto-retracting transparent mouse controls guide on the right edge */}
+      {/* Auto-retracting compact transparent mouse controls guide on the right edge */}
       {snapshot && !drawerOpen && (
         <aside
           aria-hidden={!mouseMenuVisible}
-          className={`pointer-events-none fixed bottom-12 right-3 z-20 hidden w-[212px] rounded-xl border border-[#e3c284]/25 bg-[#140e0a]/35 px-3 py-2.5 text-[#f7ebd6] shadow-lg transition-all duration-300 sm:block ${
+          className={`pointer-events-none fixed bottom-12 right-2 z-20 hidden w-fit max-w-[138px] rounded-md border border-[#e3c284]/20 bg-[#140e0a]/30 px-1.5 py-1 text-[#f7ebd6] shadow-md transition-all duration-300 sm:block lg:right-3 lg:max-w-[228px] lg:rounded-lg lg:px-2 lg:py-1 ${
             mouseMenuVisible
-              ? 'translate-x-0 opacity-100'
-              : 'translate-x-[calc(100%+18px)] opacity-0'
+              ? 'translate-x-0 opacity-95'
+              : 'translate-x-[calc(100%+16px)] opacity-0'
           }`}
         >
-          <div className="mb-2 flex items-center gap-2 border-b border-[#e3c284]/20 pb-1.5">
+          <div className="mb-0.5 flex items-center gap-1 border-b border-[#e3c284]/15 pb-0.5">
             <svg
-              width="20"
-              height="26"
+              width="10"
+              height="13"
               viewBox="0 0 20 26"
               fill="none"
               aria-hidden="true"
-              className="shrink-0 text-[#f1cb80]"
+              className="shrink-0 text-[#f1cb80] lg:h-[14px] lg:w-[11px]"
             >
-              <rect x="2" y="1.5" width="16" height="23" rx="8" stroke="currentColor" strokeWidth="1.4" />
-              <line x1="10" y1="1.5" x2="10" y2="11" stroke="currentColor" strokeWidth="1.2" />
-              <line x1="2" y1="11" x2="18" y2="11" stroke="currentColor" strokeWidth="1.1" strokeOpacity="0.6" />
+              <rect x="2" y="1.5" width="16" height="23" rx="8" stroke="currentColor" strokeWidth="1.8" />
+              <line x1="10" y1="1.5" x2="10" y2="11" stroke="currentColor" strokeWidth="1.4" />
+              <line x1="2" y1="11" x2="18" y2="11" stroke="currentColor" strokeWidth="1.3" strokeOpacity="0.6" />
               <rect x="8.5" y="4.5" width="3" height="4.8" rx="1.5" fill="currentColor" />
             </svg>
-            <span className="text-[11px] font-semibold tracking-wide text-[#f6d796]">
+            <span className="truncate text-[8px] font-semibold tracking-wide text-[#f6d796] lg:text-[9px]">
               {t.mouseMenuTitle}
             </span>
           </div>
-          <ul className="space-y-1.5 text-[10.5px] leading-tight">
-            <li className="flex flex-col">
+          <ul className="space-y-0.5 text-[7.5px] leading-tight lg:text-[8.5px]">
+            <li className="truncate">
               <span className="font-semibold text-[#ffe4ab]">{t.mouseLeftClick}</span>
-              <span className="text-[#e7d6ba]/85">{t.mouseLeftClickDesc}</span>
+              <span className="hidden text-[#e7d6ba]/80 lg:inline"> · {t.mouseLeftClickDesc}</span>
             </li>
-            <li className="flex flex-col">
+            <li className="truncate">
               <span className="font-semibold text-[#ffe4ab]">{t.mouseWheel}</span>
-              <span className="text-[#e7d6ba]/85">{t.mouseWheelDesc}</span>
+              <span className="hidden text-[#e7d6ba]/80 lg:inline"> · {t.mouseWheelDesc}</span>
             </li>
-            <li className="flex flex-col">
+            <li className="truncate">
               <span className="font-semibold text-[#ffe4ab]">{t.mouseWheelPress}</span>
-              <span className="text-[#e7d6ba]/85">{t.mouseWheelPressDesc}</span>
+              <span className="hidden text-[#e7d6ba]/80 lg:inline"> · {t.mouseWheelPressDesc}</span>
             </li>
           </ul>
         </aside>

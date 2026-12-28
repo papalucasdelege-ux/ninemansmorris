@@ -38,6 +38,7 @@ import { GiantFootDirector } from './giantFoot.ts';
 import { FallingLeavesDirector } from './fallingLeaves.ts';
 import { WormBirdDirector } from './wormBird.ts';
 import { CuckooDirector } from './cuckoo.ts';
+import { WoodpeckerDirector } from './woodpecker.ts';
 import { DragonflyDirector } from './dragonfly.ts';
 import { WoodAntDirector } from './ants.ts';
 import { woodAudio } from './audio.ts';
@@ -259,6 +260,7 @@ export class MorrisEngine {
   private fallingLeavesDirector: FallingLeavesDirector | null = null;
   private wormBirdDirector: WormBirdDirector | null = null;
   private cuckooDirector: CuckooDirector | null = null;
+  private woodpeckerDirector: WoodpeckerDirector | null = null;
   private dragonflyDirector: DragonflyDirector | null = null;
   private antsDirector: WoodAntDirector | null = null;
   private shakeIntensity = 0;
@@ -304,6 +306,8 @@ export class MorrisEngine {
   private webglError: string | null = null;
   private aiThinking = false;
   private aiThinkTicksRemaining = 0;
+  private waitingForWelcomeSpeech = false;
+  private swVoiceActive = true;
   private gameEndRecorded = false;
   private millPulseTimer = 0;
 
@@ -622,6 +626,16 @@ export class MorrisEngine {
         onCall: () => woodAudio.playCuckooCall(),
       });
       this.cuckooDirector.setVisible(this.showForest && this.showNatureAnimations);
+      this.woodpeckerDirector = new WoodpeckerDirector(
+        scene,
+        this.isMobile,
+        !this.isMobile && !this.isSoftwareGl,
+        {
+          onPeck: (intensity, isDrum, pan) =>
+            woodAudio.playWoodpeckerPeck(intensity, isDrum, pan),
+        }
+      );
+      this.woodpeckerDirector.setVisible(this.showForest && this.showNatureAnimations);
       this.dragonflyDirector = new DragonflyDirector(scene, this.isMobile);
       this.dragonflyDirector.setVisible(this.showForest && this.showNatureAnimations);
       this.antsDirector = new WoodAntDirector(scene, this.isMobile);
@@ -1641,8 +1655,8 @@ export class MorrisEngine {
   private buildCoordinateLabels(scene: THREE.Scene): void {
     const group = new THREE.Group();
     this.coordsGroup = group;
-    // Fit cleanly right inside the flat top of the dark outer frame rail (~0.288 wide)
-    const planeGeo = new THREE.PlaneGeometry(0.58, 0.58);
+    // Fit cleanly right inside the flat top of the dark outer frame rail (~0.288 wide), 1/6 smaller
+    const planeGeo = new THREE.PlaneGeometry(0.48, 0.48);
     planeGeo.rotateX(-Math.PI / 2);
     this.geometries.push(planeGeo);
 
@@ -2609,6 +2623,11 @@ export class MorrisEngine {
     // Keep Snow White's desperation dance-suppression state continuously synchronized
     this.isSnowWhiteDesperate = this.computeSnowWhiteDesperate(nextState);
     this.characterDirector?.setDesperate(this.isSnowWhiteDesperate);
+    this.characterDirector?.setWaitingForFirstMove(
+      nextState.moveHistory.length === 0 &&
+        nextState.winner === null &&
+        nextState.drawReason === null
+    );
 
     if (
       (nextState.winner !== null || nextState.drawReason !== null) &&
@@ -2678,14 +2697,17 @@ export class MorrisEngine {
       this.aiThinking = true;
       const isOpeningAiMove = this.gameState.moveHistory.length === 0 && !this.gameState.pendingCapture;
       const holdForSpeech = this.pendingGrumpyAnger || this.pendingDesperationSpeech;
+      const holdForWelcome = isOpeningAiMove && this.waitingForWelcomeSpeech && this.swVoiceActive;
       this.pendingDesperationSpeech = false;
       this.aiThinkTicksRemaining = this.gameState.pendingCapture
         ? 5
         : holdForSpeech
           ? 58
-          : isOpeningAiMove
-            ? 11
-            : 6;
+          : holdForWelcome
+            ? 60
+            : isOpeningAiMove
+              ? 14
+              : 6;
       if (this.gameState.turn === this.getSnowWhiteSide()) {
         if (!this.isSnowWhiteDesperate) {
           this.characterDirector?.setMood('thinking', 1.2);
@@ -2908,6 +2930,7 @@ export class MorrisEngine {
       this.giantFootDirector?.update(dt);
       this.fallingLeavesDirector?.update(t, dt);
       this.wormBirdDirector?.update(t, dt);
+      this.woodpeckerDirector?.update(t, dt);
       if (this.camera) {
         this.cuckooDirector?.update(t, dt, this.camera);
         this.dragonflyDirector?.update(t, dt, this.camera);
@@ -3172,6 +3195,7 @@ export class MorrisEngine {
     this.characterDirector?.cancelAllTasks();
     this.characterDirector?.setDesperate(false);
     this.characterDirector?.setGameEnd('none');
+    this.characterDirector?.setWaitingForFirstMove(true);
     this.moveCoordFiles.clear();
     this.moveCoordRanks.clear();
     this.moveCoordUntilMs = 0;
@@ -3216,6 +3240,9 @@ export class MorrisEngine {
     this.isSnowWhiteDesperate = this.computeSnowWhiteDesperate(this.gameState);
     this.characterDirector?.setDesperate(this.isSnowWhiteDesperate);
     this.characterDirector?.setGameEnd('none');
+    this.characterDirector?.setWaitingForFirstMove(
+      this.gameState.moveHistory.length === 0
+    );
     this.pieces.forEach((p) => {
       p.dwarfCarryUntil = 0;
     });
@@ -3249,7 +3276,18 @@ export class MorrisEngine {
     notation?: string
   ): void {
     this.snowWhiteMood = mood;
-    const variantIndex = this.storyVariantCounters[key] ?? 0;
+    if (key === 'welcome') {
+      this.waitingForWelcomeSpeech = true;
+    } else {
+      this.waitingForWelcomeSpeech = false;
+    }
+    const existing = this.storyVariantCounters[key];
+    const variantIndex =
+      existing !== undefined
+        ? existing
+        : key === 'welcome'
+          ? 0
+          : Math.floor(Math.random() * 8);
     this.storyVariantCounters[key] = variantIndex + 1;
     this.snowWhiteMessages.push({
       id: this.nextStoryMsgId++,
@@ -3263,6 +3301,25 @@ export class MorrisEngine {
     });
     if (this.snowWhiteMessages.length > 36) {
       this.snowWhiteMessages.shift();
+    }
+  }
+
+  public setSnowWhiteVoiceActive(active: boolean): void {
+    this.swVoiceActive = active;
+    if (!active && this.waitingForWelcomeSpeech) {
+      this.waitingForWelcomeSpeech = false;
+      if (this.aiThinking && this.aiThinkTicksRemaining > 10) {
+        this.aiThinkTicksRemaining = 10;
+      }
+    }
+  }
+
+  public notifySnowWhiteSpeechEnded(): void {
+    if (!this.waitingForWelcomeSpeech) return;
+    this.waitingForWelcomeSpeech = false;
+    if (this.aiThinking && this.aiThinkTicksRemaining > 4) {
+      // Gentle natural pause after her greeting finishes before her first move
+      this.aiThinkTicksRemaining = 4;
     }
   }
 
@@ -3292,6 +3349,7 @@ export class MorrisEngine {
     this.fallingLeavesDirector?.setVisible(this.showForest && showNature);
     this.wormBirdDirector?.setVisible(this.showForest && showNature);
     this.cuckooDirector?.setVisible(this.showForest && showNature);
+    this.woodpeckerDirector?.setVisible(this.showForest && showNature);
     this.dragonflyDirector?.setVisible(this.showForest && showNature);
     this.antsDirector?.setVisible(this.showForest && showNature);
     if (!this.scene) return;
@@ -3394,6 +3452,7 @@ export class MorrisEngine {
       this.fallingLeavesDirector?.setVisible(false);
       this.wormBirdDirector?.setVisible(false);
       this.cuckooDirector?.setVisible(false);
+      this.woodpeckerDirector?.setVisible(false);
       this.dragonflyDirector?.setVisible(false);
       this.antsDirector?.setVisible(false);
       this.scene.background = this.voidBgColor;
@@ -3479,6 +3538,7 @@ export class MorrisEngine {
       this.fallingLeavesDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.wormBirdDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.cuckooDirector?.setVisible(prevForestVis && this.showNatureAnimations);
+      this.woodpeckerDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.dragonflyDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.antsDirector?.setVisible(prevForestVis && this.showNatureAnimations);
       this.scene.background = prevBg;
@@ -4000,6 +4060,8 @@ export class MorrisEngine {
     this.wormBirdDirector = null;
     this.cuckooDirector?.dispose();
     this.cuckooDirector = null;
+    this.woodpeckerDirector?.dispose();
+    this.woodpeckerDirector = null;
     this.dragonflyDirector?.dispose();
     this.dragonflyDirector = null;
     this.antsDirector?.dispose();

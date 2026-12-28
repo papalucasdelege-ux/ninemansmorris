@@ -162,7 +162,7 @@ export function BoardFallback2D({ snapshot, onNodeClick }: BoardFallback2DProps)
                     x={cx}
                     y={cy + 36}
                     textAnchor="middle"
-                    fontSize={12}
+                    fontSize={10}
                     fill={isWalnutField ? '#f4e3c4' : '#3b2617'}
                     fontFamily="IBM Plex Mono, monospace"
                   >

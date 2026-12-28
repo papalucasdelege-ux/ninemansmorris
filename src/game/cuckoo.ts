@@ -913,8 +913,8 @@ export class CuckooDirector {
   private leftDist = 3.8;
   private leftScale = 1.02;
 
-  private static readonly CUCKOO_SCALE = 0.84;
-  private static readonly LEFT_CUCKOO_SCALE = 0.62;
+  private static readonly CUCKOO_SCALE = 0.42;
+  private static readonly LEFT_CUCKOO_SCALE = 0.31;
 
   private onCall: (() => void) | null = null;
 

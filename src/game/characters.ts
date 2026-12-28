@@ -263,7 +263,7 @@ const DWARF_BEARD_LOCAL: Partial<Record<DwarfId, THREE.Vector3>> = {
   doc: new THREE.Vector3(-0.055, 0.03, 0.312),
   grumpy: new THREE.Vector3(-0.045, 0.02, 0.44),
   happy: new THREE.Vector3(0.04, 0.03, 0.35),
-  bashful: new THREE.Vector3(0.015, 0.015, 0.34),
+  bashful: new THREE.Vector3(0.035, 0.015, 0.335),
   sleepy: new THREE.Vector3(0.035, -0.02, 0.395),
   sneezy: new THREE.Vector3(-0.04, 0.045, 0.358),
 };
@@ -439,6 +439,7 @@ export class CharacterDirector {
   private pickaxeStrikeDone = false;
   public onPickaxeStrike: (() => void) | null = null;
   private forageDirector: WoodlandForageDirector;
+  private waitingForFirstMove = true;
 
   // Handcrafted wooden rocking chair beside the left side upper edge of the board (visible from startup)
   private rockingChairBase: THREE.Group | null = null;
@@ -1367,9 +1368,9 @@ export class CharacterDirector {
         idleAct: 'signature',
         idleActStart: 0,
         idleActDuration: 0,
-        // Only 1–2 dwarfs start holding still (~1–1.7 min); the other 5 stay lively and active
-        idleNextActAt: [11, 19, 27, 68, 105, 5, 15][idx % 7],
-        stillUntil: [0, 0, 0, 68, 105, 0, 0][idx % 7],
+        // Start lively right away with staggered timing so every dwarf joins his own activity while waiting
+        idleNextActAt: [1.0, 0.5, 1.8, 2.2, 2.8, 0.3, 1.2][idx % 7],
+        stillUntil: 0,
         lastIdleAct: 'signature',
         coughSoundPlayed: false,
         toolGroup,
@@ -2267,11 +2268,11 @@ export class CharacterDirector {
         head.add(eye, brow, blush);
       }
 
-      // Billowing soft beard swept modestly to one side, tilted forward cleanly clear of chest
+      // Billowing soft beard centered squarely along the face axis, tilted forward cleanly clear of chest
       const beard = this.addShadow(new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.18, 0.28, 10)), beardMat));
-      beard.rotation.set(Math.PI - 0.34, 0, -0.22);
+      beard.rotation.set(Math.PI - 0.34, 0, 0);
       beard.scale.set(0.98, 0.96, 0.56);
-      beard.position.set(-0.04, 0.025, 0.215);
+      beard.position.set(0, 0.025, 0.215);
       head.add(beard);
 
       // Soft warm chestnut-auburn hair tucked neatly beneath Bashful's drooping cap
@@ -3835,6 +3836,11 @@ export class CharacterDirector {
     }
   }
 
+  public setWaitingForFirstMove(waiting: boolean): void {
+    this.waitingForFirstMove = waiting;
+    this.forageDirector.setContinuousMode(waiting);
+  }
+
   public setGameEnd(state: 'none' | 'win' | 'lose' | 'draw'): void {
     this.stopBoardDance(this.lastAnimTime);
     this.gameEndState = state;
@@ -4688,6 +4694,10 @@ export class CharacterDirector {
       }
     }
 
+    if (this.gameEndState !== 'none' && !this.boardDanceActive && this.bootDangerTimer === 0) {
+      this.resolvePostMatchSeparation(dt);
+    }
+
     this.updateSocialScene(t, dt);
     this.forageDirector.update(t, dt, (id) => {
       if (
@@ -4736,6 +4746,100 @@ export class CharacterDirector {
         s.posArr[b + 2] += s.velArr[b + 2] * dt;
       }
       (s.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
+  /**
+   * Zero-allocation soft collision separation keeping post-match roaming dwarfs from
+   * clipping into each other, Doc's rocking chair, Snow White, or the board rail.
+   */
+  private resolvePostMatchSeparation(dt: number): void {
+    const minDwarfDist = 1.38;
+    const minSwDist = 1.28;
+    const minChairDist = 1.36;
+    const maxStep = Math.min(0.45, Math.max(0.08, dt * 3.4));
+    const sw = this.snowWhite;
+
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const a = this.dwarfs[i];
+      if (!a.postMatchActive || !a.root.visible) continue;
+      const aFixed = a.id === 'doc' && this.docRockingSeated;
+
+      for (let j = i + 1; j < this.dwarfs.length; j++) {
+        const b = this.dwarfs[j];
+        if (!b.postMatchActive || !b.root.visible) continue;
+        const bFixed = b.id === 'doc' && this.docRockingSeated;
+        if (aFixed && bFixed) continue;
+
+        let dx = b.root.position.x - a.root.position.x;
+        let dz = b.root.position.z - a.root.position.z;
+        let dist = Math.hypot(dx, dz);
+        if (dist >= minDwarfDist) continue;
+        if (dist < 0.001) {
+          dx = (j - i) % 2 === 0 ? 1 : -1;
+          dz = 0.25;
+          dist = Math.hypot(dx, dz);
+        }
+        const push = Math.min(maxStep, (minDwarfDist - dist) * 0.55);
+        const nx = dx / dist;
+        const nz = dz / dist;
+        if (aFixed) {
+          b.root.position.x += nx * push * 1.8;
+          b.root.position.z += nz * push * 1.8;
+        } else if (bFixed) {
+          a.root.position.x -= nx * push * 1.8;
+          a.root.position.z -= nz * push * 1.8;
+        } else {
+          a.root.position.x -= nx * push;
+          a.root.position.z -= nz * push;
+          b.root.position.x += nx * push;
+          b.root.position.z += nz * push;
+        }
+      }
+
+      if (aFixed) continue;
+
+      // Keep roaming dwarfs clear of Snow White
+      if (sw && sw.root.visible) {
+        let dx = a.root.position.x - sw.root.position.x;
+        let dz = a.root.position.z - sw.root.position.z;
+        let dist = Math.hypot(dx, dz);
+        if (dist < minSwDist) {
+          if (dist < 0.001) {
+            dx = a.root.position.x < 0 ? -1 : 1;
+            dz = -0.35;
+            dist = Math.hypot(dx, dz);
+          }
+          const push = Math.min(maxStep * 1.4, minSwDist - dist);
+          a.root.position.x += (dx / dist) * push;
+          a.root.position.z += (dz / dist) * push;
+        }
+      }
+
+      // Keep roaming dwarfs clear of the wooden rocking chair even before Doc sits down
+      if (this.rockingChairBase) {
+        const dx = a.root.position.x - this.rockingChairX;
+        const dz = a.root.position.z - this.rockingChairZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist < minChairDist && dist > 0.001) {
+          const push = Math.min(maxStep * 1.4, minChairDist - dist);
+          a.root.position.x += (dx / dist) * push;
+          a.root.position.z += (dz / dist) * push;
+        }
+      }
+
+      // Keep clear of board outer rail & safely inside viewport clearing
+      if (Math.abs(a.root.position.x) < 4.92 && a.root.position.z > -4.92) {
+        const pushBack = -4.92 - a.root.position.z;
+        const pushSide = (a.root.position.x < 0 ? -4.92 : 4.92) - a.root.position.x;
+        if (Math.abs(pushBack) < Math.abs(pushSide)) {
+          a.root.position.z = -4.92;
+        } else {
+          a.root.position.x = a.root.position.x < 0 ? -4.92 : 4.92;
+        }
+      }
+      a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.45, 6.45);
+      a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -7.45, -1.85);
     }
   }
 
@@ -5156,8 +5260,16 @@ export class CharacterDirector {
         d.idleActStart = t;
         d.idleActDuration = 2.8;
       } else if (t >= d.idleNextActAt && t >= d.stillUntil) {
-        if (this.socialScene !== null || this.countActiveIdleActs(d.id) >= 2) {
-          d.idleNextActAt = t + 4.5 + Math.random() * 5.0;
+        const isForagingDwarf =
+          this.waitingForFirstMove &&
+          (d.id === 'sneezy' || d.id === 'grumpy' || d.id === 'dopey');
+        const maxIdleConcurrent = this.waitingForFirstMove ? 5 : 2;
+        if (
+          isForagingDwarf ||
+          this.socialScene !== null ||
+          this.countActiveIdleActs(d.id) >= maxIdleConcurrent
+        ) {
+          d.idleNextActAt = t + (isForagingDwarf ? 2.5 : 4.5 + Math.random() * 5.0);
         } else {
           let nextAct = this.pickNextIdleAct(d);
           if (
@@ -6739,47 +6851,55 @@ export class CharacterDirector {
     if (!fleeSpot && d.postMatchActive && this.gameEndState !== 'none') {
       type PostStation = { x: number; z: number; rotY: number; dur: number; act: number };
       const itineraries: Record<DwarfId, readonly PostStation[]> = {
+        // Each dwarf has his own dedicated, non-overlapping territory (pairwise min distance >= 1.44)
+        // Doc stays seated in the wooden rocking chair at (-5.18, -4.25); fallback stations match clearing bounds
         doc: [
-          { x: -4.65, z: -5.85, rotY: -2.05, dur: 8.5, act: 0 }, // notes & spectacles
-          { x: -2.05, z: -6.55, rotY: 0.25, dur: 7.5, act: 1 },  // surveyor scan
-          { x: 2.65, z: -5.45, rotY: 0.0, dur: 8.0, act: 2 },    // board post-mortem
-          { x: -5.15, z: -4.45, rotY: -1.45, dur: 7.5, act: 3 }, // botanical crouch
+          { x: -5.18, z: -4.25, rotY: 0.72, dur: 8.5, act: 0 },
+          { x: -5.18, z: -4.25, rotY: 0.72, dur: 7.5, act: 1 },
+          { x: -5.18, z: -4.25, rotY: 0.72, dur: 8.0, act: 2 },
+          { x: -5.18, z: -4.25, rotY: 0.72, dur: 7.5, act: 3 },
         ],
+        // Far-west quarry corner (north-west of Doc's rocking chair)
         grumpy: [
-          { x: -5.25, z: -2.75, rotY: -1.68, dur: 8.0, act: 0 }, // pickaxe chopping (clear of rocking chair)
-          { x: -4.95, z: -5.75, rotY: 0.95, dur: 7.0, act: 1 },  // arms-crossed grumble
-          { x: -3.45, z: -6.75, rotY: -2.3, dur: 8.5, act: 2 },  // shoulder stretch patrol
-          { x: -5.35, z: -1.85, rotY: -1.75, dur: 7.5, act: 3 }, // heave-ho boulder shove
+          { x: -6.25, z: -7.05, rotY: 0.95, dur: 8.0, act: 0 },  // pickaxe chopping
+          { x: -6.15, z: -5.75, rotY: 1.15, dur: 7.0, act: 1 },  // arms-crossed grumble
+          { x: -5.20, z: -6.95, rotY: 0.45, dur: 8.5, act: 2 },  // shoulder stretch patrol
+          { x: -5.15, z: -5.90, rotY: 0.68, dur: 7.5, act: 3 },  // heave-ho boulder shove
         ],
-        happy: [
-          { x: 4.95, z: -5.95, rotY: 1.92, dur: 7.5, act: 0 },  // joyful jig & arm pumps
-          { x: 1.85, z: -6.45, rotY: 0.15, dur: 8.0, act: 1 },  // full-circle spin & bow
-          { x: 4.85, z: -4.65, rotY: 1.45, dur: 7.0, act: 2 },  // skipping claps
-          { x: -1.05, z: -5.55, rotY: 0.55, dur: 8.0, act: 3 }, // chatty laugh & wave
-        ],
+        // North-west meadow nook
         bashful: [
-          { x: -3.15, z: -6.55, rotY: -2.48, dur: 8.0, act: 0 }, // shy peek-a-boo
-          { x: 3.85, z: -6.15, rotY: 1.25, dur: 8.5, act: 1 },   // tending blooms
-          { x: -0.85, z: -6.75, rotY: 0.15, dur: 7.5, act: 2 },  // tiptoe flower sniff
-          { x: 4.95, z: -5.25, rotY: 1.85, dur: 7.5, act: 3 },   // gentle meadow wave
+          { x: -3.65, z: -7.15, rotY: 0.42, dur: 8.0, act: 0 },  // shy peek-a-boo
+          { x: -3.55, z: -5.40, rotY: 0.18, dur: 8.5, act: 1 },  // tending blooms
+          { x: -3.75, z: -6.25, rotY: 0.55, dur: 7.5, act: 2 },  // tiptoe flower sniff
+          { x: -2.95, z: -7.05, rotY: 0.25, dur: 7.5, act: 3 },  // gentle meadow wave
         ],
-        sleepy: [
-          { x: 3.15, z: -6.55, rotY: 2.48, dur: 9.0, act: 0 },  // standing snooze + jerk awake
-          { x: 1.25, z: -6.85, rotY: 0.45, dur: 7.5, act: 1 },  // giant stretch & yawn
-          { x: 5.05, z: -5.65, rotY: 1.75, dur: 8.5, act: 2 },  // lazy head-bob sway
-          { x: 2.15, z: -5.55, rotY: 0.1, dur: 8.0, act: 3 },   // half-asleep board lean
-        ],
-        sneezy: [
-          { x: 5.25, z: -3.1, rotY: 1.32, dur: 8.0, act: 0 },   // wide sweeping twist
-          { x: 3.75, z: -5.45, rotY: -0.25, dur: 7.0, act: 1 }, // pre-sneeze windup & achoo
-          { x: 5.3, z: -1.75, rotY: 1.55, dur: 7.5, act: 2 },   // dusting off tunic
-          { x: 4.55, z: -6.65, rotY: 2.25, dur: 8.0, act: 3 },  // brisk knee-lift march
-        ],
+        // Center-west playful zone (clear of Snow White at (0.1, -5.88))
         dopey: [
-          { x: -1.25, z: -6.85, rotY: 0.28, dur: 7.0, act: 0 },  // ground poke + surprise hop
-          { x: 0.55, z: -6.75, rotY: 3.05, dur: 7.5, act: 1 },   // silly windmill arms & frog-hop
-          { x: -2.75, z: -5.65, rotY: 0.05, dur: 7.5, act: 2 },  // peek over back rail
-          { x: 2.85, z: -6.15, rotY: 1.45, dur: 8.0, act: 3 },   // dizzy twirl & wobble
+          { x: -1.35, z: -7.10, rotY: 0.32, dur: 7.0, act: 0 },  // ground poke + surprise hop
+          { x: -1.35, z: -5.35, rotY: 0.08, dur: 7.5, act: 1 },  // silly windmill arms & frog-hop
+          { x: -1.55, z: -6.25, rotY: 0.48, dur: 7.5, act: 2 },  // playful tiptoe bounce
+          { x: -0.75, z: -7.25, rotY: -0.15, dur: 8.0, act: 3 }, // dizzy twirl & wobble
+        ],
+        // Center-east sunlit clearing
+        happy: [
+          { x: 1.65, z: -5.40, rotY: -0.15, dur: 7.5, act: 0 },  // joyful jig & arm pumps
+          { x: 2.25, z: -7.15, rotY: -0.25, dur: 8.0, act: 1 },  // full-circle spin & bow
+          { x: 2.55, z: -5.85, rotY: -0.45, dur: 7.0, act: 2 },  // skipping claps
+          { x: 1.75, z: -6.60, rotY: 0.12, dur: 8.0, act: 3 },   // chatty laugh & wave
+        ],
+        // North-east quiet corner
+        sleepy: [
+          { x: 4.15, z: -7.15, rotY: -0.48, dur: 9.0, act: 0 },  // standing snooze + jerk awake
+          { x: 4.25, z: -5.45, rotY: -0.22, dur: 7.5, act: 1 },  // giant stretch & yawn
+          { x: 4.70, z: -6.30, rotY: -0.78, dur: 8.5, act: 2 },  // lazy head-bob sway
+          { x: 3.95, z: -6.25, rotY: -0.15, dur: 8.0, act: 3 },  // half-asleep board lean
+        ],
+        // Far-east clearing & outer flank
+        sneezy: [
+          { x: 6.20, z: -7.05, rotY: -0.98, dur: 8.0, act: 0 },  // wide sweeping twist
+          { x: 6.25, z: -5.55, rotY: -1.18, dur: 7.0, act: 1 },  // pre-sneeze windup & achoo
+          { x: 5.85, z: -3.85, rotY: -1.48, dur: 7.5, act: 2 },  // dusting off tunic
+          { x: 6.05, z: -2.25, rotY: -1.55, dur: 8.0, act: 3 },  // brisk knee-lift march
         ],
       };
 
@@ -6808,8 +6928,8 @@ export class CharacterDirector {
       const dstOnFlank = station.z > -4.85;
       if (curOnFlank !== dstOnFlank) {
         const cornerSign = (curOnFlank ? curX : station.x) < 0 ? -1 : 1;
-        const cornerX = cornerSign * 5.05;
-        const cornerZ = -5.25;
+        const cornerX = cornerSign * 5.85;
+        const cornerZ = -5.15;
         if (Math.hypot(cornerX - curX, cornerZ - curZ) > 0.35) {
           navX = cornerX;
           navZ = cornerZ;

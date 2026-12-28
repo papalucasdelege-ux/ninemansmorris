@@ -387,6 +387,8 @@ export class GiantFootDirector {
     this.buildFootprintPool();
     this.buildDustPool();
 
+    this.bootGroup.rotation.order = 'YXZ';
+    this.bootGroup2.rotation.order = 'YXZ';
     this.bootGroup.visible = false;
     this.bootGroup2.visible = false;
     this.group.add(this.bootGroup, this.bootGroup2);
@@ -933,76 +935,102 @@ export class GiantFootDirector {
   }
 
   /**
-   * Computes a second giant shoe impact strictly aligned with the first boot's heading,
-   * placed a full giant stride away along the exact walking line inside the viewport.
+   * Computes a matching pair of giant shoe impacts strictly aligned with the boot's heading
+   * and ordered back-to-front along the toe direction (+fwd) so step 2 always strides FORWARD
+   * past step 1 rather than landing behind it.
    */
-  private pickComplementaryTarget(step1: GiantStepSpec): GiantStepSpec {
-    const yaw = step1.yaw;
+  private buildAlignedStridePair(target: GiantStepSpec): [GiantStepSpec, GiantStepSpec] {
+    const yaw = target.yaw;
     // Boot toe points toward local +Z; rotated by rotation.y = yaw:
     // Forward (toe) unit vector is (sin(yaw), cos(yaw)).
-    // In right-handed coordinates (+Y up), person's RIGHT vector is fwd x up = (-cos(yaw), sin(yaw))!
+    // In right-handed coordinates (+Y up), person's RIGHT vector is fwd x up = (-cos(yaw), sin(yaw)).
     const fwdX = Math.sin(yaw);
     const fwdZ = Math.cos(yaw);
     const rightX = -Math.cos(yaw);
     const rightZ = Math.sin(yaw);
 
     // Natural hip-width lateral offset:
-    // - If step1 is LEFT (isLeft=true), place RIGHT foot (+1 * right) to its right side.
-    // - If step1 is RIGHT (isLeft=false), place LEFT foot (-1 * right) to its left side.
-    // Inner medial arches then face cleanly inward toward each other like a real pair of boots!
-    const hipSign = step1.isLeft ? 1 : -1;
-    const hipOffset = 0.86;
-    const baseX = step1.x + rightX * hipSign * hipOffset;
-    const baseZ = step1.z + rightZ * hipSign * hipOffset;
+    // - If target is LEFT (isLeft=true), place RIGHT foot (+1 * right) to its right side.
+    // - If target is RIGHT (isLeft=false), place LEFT foot (-1 * right) to its left side.
+    // Inner medial arches then face cleanly inward toward each other like a real pair of boots.
+    const hipSign = target.isLeft ? 1 : -1;
+    const hipOffset = 1.32;
+    const baseX = target.x + rightX * hipSign * hipOffset;
+    const baseZ = target.z + rightZ * hipSign * hipOffset;
 
-    const minX = -4.9;
-    const maxX = 4.9;
-    const minZ = -4.75;
-    const maxZ = 2.05;
+    const minX = -5.75;
+    const maxX = 5.75;
+    const minZ = -6.0;
+    const maxZ = 2.85;
 
-    // Measure the maximum straight-line stride distance available inside the viewport
-    // for BOTH forward (+1) and backward (-1) along the exact aligned walking line.
-    const maxDistInDir = (dir: 1 | -1): number => {
+    const maxDistInDir = (originX: number, originZ: number, dir: 1 | -1): number => {
       const dx = dir * fwdX;
       const dz = dir * fwdZ;
-      let tMax = 10;
-      if (dx > 0.0001) tMax = Math.min(tMax, (maxX - baseX) / dx);
-      else if (dx < -0.0001) tMax = Math.min(tMax, (minX - baseX) / dx);
-      if (dz > 0.0001) tMax = Math.min(tMax, (maxZ - baseZ) / dz);
-      else if (dz < -0.0001) tMax = Math.min(tMax, (minZ - baseZ) / dz);
+      let tMax = 14;
+      if (dx > 0.0001) tMax = Math.min(tMax, (maxX - originX) / dx);
+      else if (dx < -0.0001) tMax = Math.min(tMax, (minX - originX) / dx);
+      if (dz > 0.0001) tMax = Math.min(tMax, (maxZ - originZ) / dz);
+      else if (dz < -0.0001) tMax = Math.min(tMax, (minZ - originZ) / dz);
       return Math.max(0, tMax);
     };
 
-    const maxFwd = maxDistInDir(1);
-    const maxBack = maxDistInDir(-1);
-    // Prefer stepping backward (deeper into the clearing away from the camera) when it fits a giant stride,
-    // otherwise step straight forward along the exact same line so nothing clips outside the viewport.
-    const dir: 1 | -1 = maxBack >= 4.6 ? -1 : maxFwd >= maxBack ? 1 : -1;
+    const maxFwd = maxDistInDir(baseX, baseZ, 1);
+    const maxBack = maxDistInDir(baseX, baseZ, -1);
+    // Pick whichever end fits a full giant stride inside the viewport; if the partner falls
+    // behind `target`, we swap their step order below so the giant ALWAYS walks forward (+fwd).
+    const dir: 1 | -1 = maxFwd >= maxBack ? 1 : -1;
     const maxAvail = dir === 1 ? maxFwd : maxBack;
 
-    // Giant stride distance (target ~5.2 to 6.4 units along the exact heading, capped cleanly to stay inside bounds)
-    const desiredStride = 5.2 + Math.random() * 1.2;
-    const stride = Math.min(desiredStride, Math.max(4.0, maxAvail - 0.1));
+    // Footprint plane is 5.55 units long: 7.4..8.8 center-to-center guarantees a generous gap
+    const desiredStride = 7.4 + Math.random() * 1.4;
+    let tShift = 0;
+    if (maxAvail < desiredStride) {
+      // Shift both footprints back along the exact walking line if room exists on the target side
+      const roomBehindTarget = maxDistInDir(target.x, target.z, dir === 1 ? -1 : 1);
+      tShift = Math.min(desiredStride - maxAvail, Math.max(0, roomBehindTarget - 0.1));
+    }
+    const stride = Math.min(desiredStride, Math.max(6.2, maxAvail + tShift - 0.1));
 
-    const x2 = baseX + dir * stride * fwdX;
-    const z2 = baseZ + dir * stride * fwdZ;
+    const shiftedTargetX = target.x - dir * tShift * fwdX;
+    const shiftedTargetZ = target.z - dir * tShift * fwdZ;
+    const shiftedOnBoard = Math.abs(shiftedTargetX) <= 3.7 && Math.abs(shiftedTargetZ) <= 3.7;
+    const adjTarget: GiantStepSpec = {
+      ...target,
+      x: shiftedTargetX,
+      z: shiftedTargetZ,
+      onBoard: shiftedOnBoard,
+      surfaceY: shiftedOnBoard ? this.boardSurfaceY : -0.068,
+    };
 
-    const onBoard = Math.abs(x2) <= 3.7 && Math.abs(z2) <= 3.7;
-    const surfaceY = onBoard ? this.boardSurfaceY : -0.068;
-    return {
+    const x2 = baseX - dir * tShift * fwdX + dir * stride * fwdX;
+    const z2 = baseZ - dir * tShift * fwdZ + dir * stride * fwdZ;
+    const onBoard2 = Math.abs(x2) <= 3.7 && Math.abs(z2) <= 3.7;
+    const partner: GiantStepSpec = {
       id: 1,
       x: x2,
       z: z2,
-      surfaceY,
-      onBoard,
-      isLeft: !step1.isLeft,
-      yaw, // Strictly aligned with the first shoe impact heading
+      surfaceY: onBoard2 ? this.boardSurfaceY : -0.068,
+      onBoard: onBoard2,
+      isLeft: !target.isLeft,
+      yaw,
     };
+
+    // Always place the rear foot as step 1 (id 0) and the forward foot as step 2 (id 1)
+    if (dir < 0) {
+      return [
+        { ...partner, id: 0 },
+        { ...adjTarget, id: 1 },
+      ];
+    }
+    return [{ ...adjTarget, id: 0 }, partner];
   }
 
   private beginCenterStomp(): void {
-    const spec = this.pendingStep ?? this.pickStompTarget();
-    const spec2 = this.pendingStep2 ?? this.pickComplementaryTarget(spec);
+    let spec = this.pendingStep;
+    let spec2 = this.pendingStep2;
+    if (!spec || !spec2) {
+      [spec, spec2] = this.buildAlignedStridePair(this.pickStompTarget());
+    }
     this.pendingStep = null;
     this.pendingStep2 = null;
     this.activeStep = spec;
@@ -1088,12 +1116,22 @@ export class GiantFootDirector {
     }
     group.scale.set(1, 1, 1);
 
+    const fwdX = Math.sin(step.yaw);
+    const fwdZ = Math.cos(step.yaw);
+    group.rotation.order = 'YXZ';
+
     if (elapsed < tDesc) {
       const u = elapsed / tDesc;
       const ease = u * u * u;
+      // Forward heel-strike descent: swings in from behind, heel slightly lower than toe
+      const swing = -1.35 * (1 - ease);
       group.visible = true;
-      group.position.set(step.x, step.surfaceY + (1 - ease) * 10.5, step.z);
-      group.rotation.set(0.24 * (1 - ease), step.yaw, 0);
+      group.position.set(
+        step.x + fwdX * swing,
+        step.surfaceY + (1 - ease) * 10.5,
+        step.z + fwdZ * swing
+      );
+      group.rotation.set(-0.22 * (1 - ease), step.yaw, 0);
       return false;
     }
     if (elapsed < tHold) {
@@ -1113,9 +1151,15 @@ export class GiantFootDirector {
       }
       const u = (elapsed - tHold) / GiantFootDirector.STEP_LIFT_SEC;
       const ease = u * u;
+      // Forward toe-off lift: heel rises first, toes trail downward as foot strides ahead
+      const swing = 1.45 * ease;
       group.visible = true;
-      group.position.set(step.x, step.surfaceY + ease * 11.5, step.z);
-      group.rotation.set(-0.26 * ease, step.yaw, 0);
+      group.position.set(
+        step.x + fwdX * swing,
+        step.surfaceY + ease * 11.5,
+        step.z + fwdZ * swing
+      );
+      group.rotation.set(0.28 * ease, step.yaw, 0);
       return false;
     }
     if (!alreadyStamped) {
@@ -1177,8 +1221,9 @@ export class GiantFootDirector {
           });
           // Hold a crisp dramatic beat after the nearest approach step before boot 1 descends
           if (idx === list.length - 1) {
-            this.pendingStep = this.pickStompTarget();
-            this.pendingStep2 = this.pickComplementaryTarget(this.pendingStep);
+            const [s1, s2] = this.buildAlignedStridePair(this.pickStompTarget());
+            this.pendingStep = s1;
+            this.pendingStep2 = s2;
             this.onTargetChosen?.({
               x: this.pendingStep.x,
               z: this.pendingStep.z,

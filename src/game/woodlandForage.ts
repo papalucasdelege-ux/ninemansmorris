@@ -95,26 +95,34 @@ interface ChaserState {
   swipeYaw: number;
 }
 
-// Stick spots (left meadow & back-left clearing — clear of board [-4.5,4.5]^2, side pieces, & well inside camera frame)
+// Fallen oak stick spots (right meadow & back-right clearing — clear of board, side pieces, & well inside camera frame)
 const STICK_SPOTS: ReadonlyArray<[number, number, number, number]> = [
-  [-6.15, -5.05, 0.42, 1.0],
-  [-5.62, -6.28, -1.12, 0.92],
-  [-3.55, -6.72, 0.78, 1.06],
-  [-2.25, -6.82, -0.35, 0.88],
-  [-6.42, -3.15, 1.38, 0.98],
-  [-6.35, -1.55, -0.62, 0.95],
-  [-4.75, -6.92, 0.25, 1.04],
+  [5.55, -5.15, 0.42, 1.0],
+  [5.25, -6.45, -1.12, 0.92],
+  [3.85, -6.25, 0.78, 1.06],
+  [2.45, -6.45, -0.35, 0.88],
+  [6.48, -3.55, 1.38, 0.98],
+  [6.35, -1.05, -0.62, 0.95],
+  [4.95, -6.95, 0.25, 1.04],
 ];
 
-// Wildflower spots (right meadow & back-right clearing — symmetric, clear of board & side pieces, strictly in frame)
+// 14 vibrant wildflowers disseminated throughout the visible screen around the board
+// (verified clear of board [-4.72,4.72]^2, Doc's rocking chair, basket, bottom dock, and inside 16:9 & 4:3 frames)
 const FLOWER_SPOTS: ReadonlyArray<[number, number, number, number]> = [
-  [5.95, -5.08, 0.2, 1.0],
-  [5.38, -6.28, 1.1, 1.04],
-  [3.48, -6.72, -0.7, 0.96],
-  [2.15, -6.82, 0.5, 1.02],
-  [6.36, -2.98, 1.8, 1.0],
-  [6.28, -1.48, -0.4, 0.94],
-  [4.68, -6.9, 0.9, 1.06],
+  [-6.15, -6.25, 0.35, 1.0],   // far back-left
+  [-5.85, -5.15, 1.15, 0.96],  // near left basket
+  [-6.45, -2.55, -0.65, 1.04], // outer left edge
+  [-6.20,  0.45, 0.82, 0.98],  // lower-left meadow
+  [-5.35,  2.55, -0.3, 1.02],  // front-left clearing
+  [-3.35, -6.85, 0.6, 0.95],   // back-left arc
+  [-1.85, -6.95, 1.4, 1.04],   // back center-left
+  [-0.35, -7.05, -0.8, 0.98],  // center-back behind Snow White
+  [ 1.55, -6.95, 0.45, 1.02],  // back center-right
+  [ 3.15, -6.85, -1.1, 0.96],  // back-right arc
+  [ 5.85, -6.35, 0.95, 1.0],   // far back-right
+  [ 6.45, -2.45, 1.75, 1.02],  // outer right edge
+  [ 6.18,  0.55, -0.5, 0.96],  // lower-right meadow
+  [ 5.15,  2.65, 0.25, 1.0],   // front-right clearing
 ];
 
 const FLOWER_COLORS: readonly number[] = [
@@ -127,8 +135,9 @@ const FLOWER_COLORS: readonly number[] = [
   0x84d2f6, // sky forget-me-not
 ];
 
-const STICK_PILE_POS = new THREE.Vector3(-5.08, GROUND_Y, -5.35);
-const FLOWER_BASKET_POS = new THREE.Vector3(4.55, GROUND_Y, -5.35);
+// Woven flower basket sits on the LEFT side for Sneezy; stick bundle sits symmetrically on the RIGHT for Grumpy
+const FLOWER_BASKET_POS = new THREE.Vector3(-4.65, GROUND_Y, -5.45);
+const STICK_PILE_POS = new THREE.Vector3(4.65, GROUND_Y, -5.45);
 
 const _tmpVec = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
@@ -162,31 +171,46 @@ function getBarkCanvasTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Smoothly builds a 1–2 segment board-avoiding route around [-4.7, 4.7] x [-4.7, 4.7]. */
+/**
+ * Smoothly builds a board-avoiding perimeter route around [-4.7, 4.7]^2 (and clear of
+ * Doc's rocking chair on the left upper corner at (-5.18, -4.25)).
+ */
 function buildSafeRoute(
   fromX: number,
   fromZ: number,
   toX: number,
   toZ: number,
-  sideSign: -1 | 1
+  _sideSign: -1 | 1
 ): Array<{ x: number; z: number }> {
-  const cornerX = sideSign * 5.25;
-  const cornerZ = -5.45;
-  const fromOnFlank = fromZ > -4.65;
-  const toOnFlank = toZ > -4.65;
-  if (fromOnFlank !== toOnFlank) {
-    return [
-      { x: cornerX, z: cornerZ },
-      { x: toX, z: toZ },
-    ];
+  const pts: Array<{ x: number; z: number }> = [];
+  const fromFlank = fromZ > -4.65;
+  const toFlank = toZ > -4.65;
+  const fromSide: -1 | 1 = fromX < 0 ? -1 : 1;
+  const toSide: -1 | 1 = toX < 0 ? -1 : 1;
+  const cornerZ = -5.6;
+  const safeCornerX = (s: -1 | 1) => (s < 0 ? -6.05 : 5.65);
+
+  if (fromFlank && toFlank && fromSide !== toSide) {
+    // Route out around the back clearing to reach the opposite flank
+    pts.push({ x: safeCornerX(fromSide), z: cornerZ });
+    pts.push({ x: safeCornerX(toSide), z: cornerZ });
+    pts.push({ x: toX, z: toZ });
+  } else if (fromFlank && !toFlank) {
+    pts.push({ x: safeCornerX(fromSide), z: cornerZ });
+    pts.push({ x: toX, z: toZ });
+  } else if (!fromFlank && toFlank) {
+    pts.push({ x: safeCornerX(toSide), z: cornerZ });
+    pts.push({ x: toX, z: toZ });
+  } else {
+    pts.push({ x: toX, z: toZ });
   }
-  return [{ x: toX, z: toZ }];
+  return pts;
 }
 
 /**
  * Autonomous woodland foraging props & choreography:
- * - Grumpy gathers 7 fallen oak sticks into a crisscrossed bundle.
- * - Bashful picks 7 colorful wildflowers into a woven meadow basket.
+ * - Sneezy picks 14 wildflowers disseminated across the clearing into the left-side wicker basket.
+ * - Grumpy gathers 7 fallen oak sticks into a crisscrossed bundle on the right clearing.
  * - Dopey chases 3 fluttering storybook butterflies with a crafted net.
  * All items exist visibly from frame 1 and stay strictly inside the camera frame.
  */
@@ -214,6 +238,7 @@ export class WoodlandForageDirector {
   private readonly sparkLife = 0.72;
 
   private lastTime = 0;
+  private continuousMode = true;
 
   constructor(
     parent: THREE.Group,
@@ -288,7 +313,7 @@ export class WoodlandForageDirector {
       phase: 'idle',
       phaseStart: 0,
       phaseDur: 0,
-      nextStartAt: 2.0,
+      nextStartAt: 0.9,
       targetIdx: -1,
       items: sticks,
       pileOrigin: STICK_PILE_POS,
@@ -300,11 +325,11 @@ export class WoodlandForageDirector {
 
     this.flowerCollector = {
       role: 'flowers',
-      dwarfId: 'bashful',
+      dwarfId: 'sneezy',
       phase: 'idle',
       phaseStart: 0,
       phaseDur: 0,
-      nextStartAt: 3.6,
+      nextStartAt: 0.35,
       targetIdx: -1,
       items: flowers,
       pileOrigin: FLOWER_BASKET_POS,
@@ -319,7 +344,7 @@ export class WoodlandForageDirector {
       phase: 'idle',
       phaseStart: 0,
       phaseDur: 0,
-      nextStartAt: 5.0,
+      nextStartAt: 1.4,
       targetButterfly: 0,
       swipesDone: 0,
       maxSwipes: 3,
@@ -479,7 +504,7 @@ export class WoodlandForageDirector {
     const centerGeo = this.trackGeo(new THREE.SphereGeometry(0.048, 8, 6));
     centerGeo.scale(1, 0.55, 1);
 
-    // Fanned bouquet angles inside the basket
+    // Lush fanned bouquet slots inside the left-side wicker basket for all 14 disseminated flowers
     const bouquetSlots: ReadonlyArray<[number, number, number, number]> = [
       [0.0, 0.0, 0.0, 0.0],
       [-0.08, -0.05, 0.28, -0.22],
@@ -488,6 +513,13 @@ export class WoodlandForageDirector {
       [0.08, 0.06, -0.24, 0.24],
       [0.0, -0.09, 0.05, -0.34],
       [0.01, 0.09, -0.04, 0.32],
+      [-0.12, 0.01, 0.38, -0.04],
+      [0.12, 0.02, -0.38, 0.06],
+      [-0.05, -0.12, 0.16, -0.44],
+      [0.06, -0.11, -0.18, -0.42],
+      [-0.11, 0.09, 0.34, 0.36],
+      [0.11, 0.09, -0.32, 0.34],
+      [0.0, 0.04, -0.08, 0.12],
     ];
 
     const flowers: GroundItem[] = [];
@@ -784,6 +816,16 @@ export class WoodlandForageDirector {
     this.chaser.nextStartAt = Math.max(this.chaser.nextStartAt, resumeAt);
   }
 
+  public setContinuousMode(active: boolean): void {
+    this.continuousMode = active;
+    if (active) {
+      const soon = this.lastTime + 0.6;
+      if (this.flowerCollector.phase === 'idle') this.flowerCollector.nextStartAt = Math.min(this.flowerCollector.nextStartAt, soon);
+      if (this.stickCollector.phase === 'idle') this.stickCollector.nextStartAt = Math.min(this.stickCollector.nextStartAt, soon + 0.4);
+      if (this.chaser.phase === 'idle') this.chaser.nextStartAt = Math.min(this.chaser.nextStartAt, soon + 0.8);
+    }
+  }
+
   public setVisible(show: boolean): void {
     this.group.visible = show;
     if (!show) {
@@ -900,7 +942,7 @@ export class WoodlandForageDirector {
       state.nextStartAt = Math.max(state.nextStartAt, t + 2.5);
     }
 
-    const sideSign: -1 | 1 = state.role === 'sticks' ? -1 : 1;
+    const sideSign: -1 | 1 = state.role === 'flowers' ? -1 : 1;
 
     if (state.phase === 'idle') {
       if (t < state.nextStartAt) return;
@@ -943,7 +985,7 @@ export class WoodlandForageDirector {
 
     const item = state.targetIdx >= 0 ? state.items[state.targetIdx] : null;
     if (state.phase === 'walk-to-item' && item) {
-      const done = this.stepWalkWaypoints(d, state, 1.55, t, dt, false);
+      const done = this.stepWalkWaypoints(d, state, this.continuousMode ? 1.85 : 1.55, t, dt, false);
       if (done) {
         state.phase = 'pick-up';
         state.phaseStart = t;
@@ -971,8 +1013,9 @@ export class WoodlandForageDirector {
         this.attachCarriedItem(d, item, state.role);
       }
       if (k >= 1.0) {
-        const dropX = state.pileOrigin.x + (state.role === 'sticks' ? -0.34 : 0.34);
-        const dropZ = state.pileOrigin.z - 0.14;
+        // Stand slightly beside the left-side flower basket or right-side stick pile
+        const dropX = state.pileOrigin.x + (state.role === 'flowers' ? -0.36 : 0.36);
+        const dropZ = state.pileOrigin.z - 0.16;
         state.waypoints = buildSafeRoute(
           d.root.position.x,
           d.root.position.z,
@@ -985,7 +1028,7 @@ export class WoodlandForageDirector {
         state.phaseStart = t;
       }
     } else if (state.phase === 'walk-to-pile' && item) {
-      const done = this.stepWalkWaypoints(d, state, 1.48, t, dt, true);
+      const done = this.stepWalkWaypoints(d, state, this.continuousMode ? 1.72 : 1.48, t, dt, true);
       this.attachCarriedItem(d, item, state.role);
       if (done) {
         state.phase = 'place-item';
@@ -1027,11 +1070,11 @@ export class WoodlandForageDirector {
       d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, -0.35, 8, dt);
       if (k >= 1.0) {
         const remaining = state.items.some((it) => it.state === 'ground');
-        if (remaining && Math.random() < 0.55) {
-          // Sometimes immediately grab another stick/flower for lively continuous play
+        if (remaining && (this.continuousMode || Math.random() < 0.55)) {
+          // Immediately grab another stick/flower while waiting for the first move (or 55% in-match)
           state.phase = 'idle';
           state.targetIdx = -1;
-          state.nextStartAt = t + 0.3;
+          state.nextStartAt = t + 0.25;
         } else {
           state.waypoints = [{ x: d.homePos.x, z: d.homePos.z }];
           state.wpIdx = 0;
@@ -1049,7 +1092,7 @@ export class WoodlandForageDirector {
         state.toolHiddenByUs = false;
         state.phase = 'idle';
         state.targetIdx = -1;
-        state.nextStartAt = t + 6.5 + Math.random() * 5.5;
+        state.nextStartAt = t + (this.continuousMode ? 0.9 : 6.5 + Math.random() * 5.5);
       }
     }
   }
@@ -1250,7 +1293,7 @@ export class WoodlandForageDirector {
         }
         this.chaser.toolHiddenByUs = false;
         this.chaser.phase = 'idle';
-        this.chaser.nextStartAt = t + 9.0 + Math.random() * 7.0;
+        this.chaser.nextStartAt = t + (this.continuousMode ? 1.4 : 9.0 + Math.random() * 7.0);
         return;
       }
       const step = Math.min(dist, 1.75 * dt);
