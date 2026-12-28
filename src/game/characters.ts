@@ -7459,8 +7459,24 @@ export class CharacterDirector {
 
     const fleeSpot = this.bootDangerTimer > 0 ? this.dwarfFleeMap.get(d.id) : undefined;
     let moveDamp = 7;
+    let roamDirectMove = false;
+    const isForageControlled =
+      !fleeSpot &&
+      this.waitingForFirstMove &&
+      this.gameEndState === 'none' &&
+      this.forageDirector.isDwarfActive(d.id);
 
-    // Pre-match free clearing roaming: all 7 dwarfs wander across the entire forest clearing instead of lining up
+    if (isForageControlled) {
+      d.roamX = d.root.position.x;
+      d.roamZ = d.root.position.z;
+      d.roamLastCheckX = d.root.position.x;
+      d.roamLastCheckZ = d.root.position.z;
+      d.roamStuckTime = 0;
+      d.roamFaceYaw = d.root.rotation.y;
+      return;
+    }
+
+    // Pre-match free clearing roaming: all 7 dwarfs wander across the entire forest clearing & board instead of lining up
     if (
       !fleeSpot &&
       this.pieceHopDwarfId !== d.id &&
@@ -7551,6 +7567,7 @@ export class CharacterDirector {
           lArmX = Math.sin(stride) * 0.44;
           rArmX = -Math.sin(stride) * 0.44;
           headY = Math.sin(t * 1.4 + d.index) * 0.18;
+          roamDirectMove = true;
           moveDamp = 10.5;
         }
       } else if (t >= d.roamWaitUntil) {
@@ -8142,6 +8159,10 @@ export class CharacterDirector {
       d.root.position.x = posX;
       d.root.position.z = posZ;
       d.root.rotation.y = rootRotY;
+    } else if (roamDirectMove) {
+      d.root.position.x = posX;
+      d.root.position.z = posZ;
+      d.root.rotation.y = THREE.MathUtils.damp(d.root.rotation.y, rootRotY, moveDamp, dt);
     } else {
       d.root.position.x = THREE.MathUtils.damp(d.root.position.x, posX, moveDamp, dt);
       d.root.position.z = THREE.MathUtils.damp(d.root.position.z, posZ, moveDamp, dt);

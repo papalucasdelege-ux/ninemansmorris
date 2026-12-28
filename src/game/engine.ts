@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
+  ADJ_STANDARD,
+  ADJ_WITH_DIAGONALS,
   BOARD_HALF_SIZE,
   BOARD_OUTER_HALF_SIZE,
   BOARD_SURFACE_Y,
@@ -8,6 +10,8 @@ import {
   GROUND_Y,
   NODE_COUNT,
   NODE_LABELS,
+  NODE_MILLS_STANDARD,
+  NODE_MILLS_WITH_DIAGONALS,
   NODE_WORLD_POS,
   OPPONENT,
   STANDARD_EDGES,
@@ -343,6 +347,9 @@ export class MorrisEngine {
   private pendingGrumpyAnger = false;
   private isSnowWhiteDesperate = false;
   private lastDesperationMoveNum = -99;
+  private lastTakingLeadMoveNum = -99;
+  private lastMillBlockedMoveNum = -99;
+  private lastNearlyTrappedMoveNum = -99;
   private pendingDesperationSpeech = false;
 
   // Bound event listeners
@@ -2686,6 +2693,90 @@ export class MorrisEngine {
         nextState.drawReason === null
     );
 
+    // Additional positive/negative tactical commentary (played sequentially via speech queue)
+    const gameEndedNow = nextState.winner !== null || nextState.drawReason !== null;
+    if (!gameEndedNow) {
+      const oppSide: Player = OPPONENT[snowWhiteSide];
+      const moveNum = nextState.moveHistory.length;
+      const hasDiag = VARIANT_INFO[nextState.rules.variant].hasDiagonals;
+      const nodeMills = hasDiag ? NODE_MILLS_WITH_DIAGONALS : NODE_MILLS_STANDARD;
+      const adj = hasDiag ? ADJ_WITH_DIAGONALS : ADJ_STANDARD;
+      const swTotalNext = nextState.unplaced[snowWhiteSide] + nextState.onBoard[snowWhiteSide];
+      const oppTotalNext = nextState.unplaced[oppSide] + nextState.onBoard[oppSide];
+      const leadNext = swTotalNext - oppTotalNext;
+
+      if (isSnowWhiteMove && move.type === 'capture') {
+        const swTotalPrev = prevState.unplaced[snowWhiteSide] + prevState.onBoard[snowWhiteSide];
+        const oppTotalPrev = prevState.unplaced[oppSide] + prevState.onBoard[oppSide];
+        const leadPrev = swTotalPrev - oppTotalPrev;
+        if (
+          leadNext >= 2 &&
+          (leadPrev < 2 || moveNum - this.lastTakingLeadMoveNum >= 5) &&
+          moveNum - this.lastTakingLeadMoveNum >= 3
+        ) {
+          this.lastTakingLeadMoveNum = moveNum;
+          this.pushSnowWhiteMessage('takingLead', 'mill', undefined, notation);
+        }
+      } else if (
+        isSnowWhiteMove &&
+        !nextState.pendingCapture &&
+        (move.type === 'place' || move.type === 'move' || move.type === 'fly') &&
+        moveNum - this.lastMillBlockedMoveNum >= 3
+      ) {
+        const oppCanPlace = prevState.unplaced[oppSide] > 0;
+        const oppCanFly =
+          !oppCanPlace && prevState.onBoard[oppSide] === 3 && prevState.rules.allowFlying;
+        let blockedMill = false;
+        for (const triplet of nodeMills[move.to]) {
+          const other0 = triplet[0] === move.to ? triplet[1] : triplet[0];
+          const other1 =
+            triplet[2] === move.to ? triplet[1] : triplet[1] === other0 ? triplet[2] : triplet[2];
+          if (
+            prevState.board[other0] === oppSide &&
+            prevState.board[other1] === oppSide &&
+            prevState.board[move.to] === null
+          ) {
+            if (oppCanPlace || oppCanFly) {
+              blockedMill = true;
+              break;
+            }
+            const hasAdjacentThreatPiece = adj[move.to].some(
+              (nb) => nb !== other0 && nb !== other1 && prevState.board[nb] === oppSide
+            );
+            if (hasAdjacentThreatPiece) {
+              blockedMill = true;
+              break;
+            }
+          }
+        }
+        if (blockedMill) {
+          this.lastMillBlockedMoveNum = moveNum;
+          this.pushSnowWhiteMessage('millBlocked', 'surprised', undefined, notation);
+        }
+      } else if (
+        !isSnowWhiteMove &&
+        !nextState.pendingCapture &&
+        nextState.turn === snowWhiteSide &&
+        !this.isSnowWhiteDesperate &&
+        nextState.unplaced[snowWhiteSide] === 0 &&
+        nextState.onBoard[snowWhiteSide] > 3 &&
+        moveNum - this.lastNearlyTrappedMoveNum >= 4
+      ) {
+        let legalSlides = 0;
+        for (let i = 0; i < NODE_COUNT; i++) {
+          if (nextState.board[i] === snowWhiteSide) {
+            for (const nb of adj[i]) {
+              if (nextState.board[nb] === null) legalSlides++;
+            }
+          }
+        }
+        if (legalSlides >= 1 && legalSlides <= 2) {
+          this.lastNearlyTrappedMoveNum = moveNum;
+          this.pushSnowWhiteMessage('nearlyTrapped', 'surprised', undefined, notation);
+        }
+      }
+    }
+
     if (
       (nextState.winner !== null || nextState.drawReason !== null) &&
       !this.gameEndRecorded
@@ -3254,6 +3345,9 @@ export class MorrisEngine {
     this.pendingGrumpyAnger = false;
     this.isSnowWhiteDesperate = false;
     this.lastDesperationMoveNum = -99;
+    this.lastTakingLeadMoveNum = -99;
+    this.lastMillBlockedMoveNum = -99;
+    this.lastNearlyTrappedMoveNum = -99;
     this.pendingDesperationSpeech = false;
     this.pushSnowWhiteMessage('welcome', 'welcome');
     this.characterDirector?.cancelAllTasks();

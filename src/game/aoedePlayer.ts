@@ -35,6 +35,9 @@ const EVENT_VARIANT_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
   grumpyAnger: 8,
   desperation: 8,
   flyingStart: 8,
+  takingLead: 4,
+  millBlocked: 4,
+  nearlyTrapped: 4,
 };
 
 /**
@@ -191,6 +194,15 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'flyingStart':
       push(`flyingStart_${seq}`, 0);
+      break;
+    case 'takingLead':
+      push(`takingLead_${seq}`, 0);
+      break;
+    case 'millBlocked':
+      push(`millBlocked_${seq}`, 0);
+      break;
+    case 'nearlyTrapped':
+      push(`nearlyTrapped_${seq}`, 0);
       break;
     case 'win':
       push(`win_${seq}`, 0);

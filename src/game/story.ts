@@ -364,6 +364,24 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, MessageVar
       () => 'Only three left standing! Oh, my heart is racing — watch where we land next!',
       () => 'Not a single piece to spare now — at least the whole wide board is ours to leap!',
     ],
+    takingLead: [
+      () => 'Ooh, look at the board now — we’re pulling ahead by a cozy little margin!',
+      () => 'Happy is doing a tiny jig! Things are tipping warmly in our favor!',
+      () => 'My goodness, we’re ahead on pieces! Let’s keep our wits sharp and play kindly.',
+      () => 'Even Doc’s spectacles are sparkling — we’ve found a lovely rhythm!',
+    ],
+    millBlocked: [
+      () => 'Phew! Just in time — I slipped right into that mill before it closed!',
+      () => 'Aha! Spotted that clever line and gently stepped across the doorway!',
+      () => 'Goodness, that was close! Even Grumpy nodded at that timely block!',
+      () => 'Not this time, my friend! I tucked a stone right between those two.',
+    ],
+    nearlyTrapped: [
+      () => 'Oh dear, you’re squeezing our elbows in — we barely have room to slide!',
+      () => 'My goodness, every path feels crowded! I have to pick my next step very carefully!',
+      () => 'Uh-oh, our little stones are getting hemmed in — Sleepy, wake up and help us look!',
+      () => 'Oh, this is getting snug! One tiny opening left, so let’s tiptoe through it!',
+    ],
     win: [
       () => 'Hurrah! All Seven Dwarfs are cheering across the clearing. Thank you for such a lovely match!',
       () => 'What a joyful win! Come back and play with us in the woods anytime.',
@@ -486,6 +504,24 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, MessageVar
       () => 'Nur noch drei übrig! Mein Herz klopft ganz schnell — schau nur, wohin wir springen!',
       () => 'Kein einziger Stein darf mehr verloren gehen — dafür gehört uns jetzt das ganze Brett!',
     ],
+    takingLead: [
+      () => 'Schau nur aufs Brett — wir liegen jetzt mit einem gemütlichen kleinen Vorsprung vorn!',
+      () => 'Happy macht schon ein kleines Tänzchen! Das Blatt wendet sich freundlich zu uns!',
+      () => 'Meine Güte, wir führen nach Steinen! Bleiben wir wachsam und spielen ganz fein weiter.',
+      () => 'Sogar Docs Brille funkelt vor Freude — wir haben einen wunderbaren Rhythmus gefunden!',
+    ],
+    millBlocked: [
+      () => 'Puh! Gerade noch rechtzeitig — ich bin noch in die Mühle geschlüpft, bevor sie zuging!',
+      () => 'Aha! Diese kluge Reihe habe ich entdeckt und mich sanft in den Weg gestellt!',
+      () => 'Meine Güte, das war knapp! Sogar Grumpy hat bei diesem Block genickt!',
+      () => 'Diesmal nicht, mein Freund! Da habe ich schnell einen Stein dazwischengeschoben.',
+    ],
+    nearlyTrapped: [
+      () => 'Ach herrje, du rückst uns ganz schön auf die Pelle — wir haben kaum noch Platz zum Ziehen!',
+      () => 'Meine Güte, jeder Weg wirkt so eng! Den nächsten Schritt muss ich ganz genau wählen!',
+      () => 'Oh weh, unsere Steinchen werden eingeklemmt — Sleepy, wach auf und hilf uns suchen!',
+      () => 'Oh, wird das kuschelig eng! Ein winziges Schlupfloch bleibt noch — also ganz behutsam!',
+    ],
     win: [
       () => 'Hurra! Alle sieben Zwerge jubeln auf der Lichtung. Danke für diese schöne Partie!',
       () => 'Was für ein fröhlicher Sieg! Komm bald wieder in den Wald auf eine Runde.',
@@ -607,6 +643,24 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, MessageVar
       () => 'Bonté divine, c’est notre dernière aile ! Lancez de tout votre cœur, les nains !',
       () => 'Il n’en reste plus que trois ! Mon cœur bat si vite — regardez où nous atterrissons !',
       () => 'Plus un seul pion à perdre — au moins tout le plateau nous appartient pour bondir !',
+    ],
+    takingLead: [
+      () => 'Regardez le plateau maintenant — nous prenons une jolie petite avance !',
+      () => 'Happy esquisse déjà une petite gigue ! Le vent tourne gentiment en notre faveur !',
+      () => 'Bonté divine, nous avons l’avantage ! Gardons l’esprit clair et jouons en douceur.',
+      () => 'Même les lunettes de Doc brillent de joie — nous avons trouvé un merveilleux rythme !',
+    ],
+    millBlocked: [
+      () => 'Ouf ! Juste à temps — je me suis glissée dans ce moulin avant qu’il ne se referme !',
+      () => 'Aha ! J’ai repéré cette jolie ligne et j’ai doucement fermé la porte !',
+      () => 'Bonté du ciel, c’était tout juste ! Même Grumpy a approuvé ce blocage !',
+      () => 'Pas cette fois, mon ami ! J’ai glissé un pion juste entre vos deux.',
+    ],
+    nearlyTrapped: [
+      () => 'Oh là là, vous nous serrez de tout près — nous avons à peine la place de glisser !',
+      () => 'Bonté divine, chaque chemin semble encombré ! Je dois choisir mon prochain pas avec soin !',
+      () => 'Oh mince, nos petits pions sont coincés — Sleepy, réveille-toi et aide-nous à chercher !',
+      () => 'Oh, comme c’est étroit ! Une minuscule ouverture reste — passons-y sur la pointe des pieds !',
     ],
     win: [
       () => 'Hourra ! Tous les sept nains dansent de joie. Merci pour cette belle partie !',

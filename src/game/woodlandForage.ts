@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND_Y } from './constants.ts';
+import { BOARD_HALF_SIZE, BOARD_OUTER_HALF_SIZE, BOARD_SURFACE_Y, GROUND_Y } from './constants.ts';
 import type { DwarfId } from './types.ts';
 
 export interface ForageDwarfRig {
@@ -967,13 +967,15 @@ export class WoodlandForageDirector {
       }
       const target = state.items[bestIdx];
       state.targetIdx = bestIdx;
-      state.waypoints = buildSafeRoute(
-        d.root.position.x,
-        d.root.position.z,
-        target.homeX,
-        target.homeZ,
-        sideSign
-      );
+      state.waypoints = this.continuousMode
+        ? [{ x: target.homeX, z: target.homeZ }]
+        : buildSafeRoute(
+            d.root.position.x,
+            d.root.position.z,
+            target.homeX,
+            target.homeZ,
+            sideSign
+          );
       state.wpIdx = 0;
       state.phase = 'walk-to-item';
       state.phaseStart = t;
@@ -1016,13 +1018,15 @@ export class WoodlandForageDirector {
         // Stand slightly beside the left-side flower basket or right-side stick pile
         const dropX = state.pileOrigin.x + (state.role === 'flowers' ? -0.36 : 0.36);
         const dropZ = state.pileOrigin.z - 0.16;
-        state.waypoints = buildSafeRoute(
-          d.root.position.x,
-          d.root.position.z,
-          dropX,
-          dropZ,
-          sideSign
-        );
+        state.waypoints = this.continuousMode
+          ? [{ x: dropX, z: dropZ }]
+          : buildSafeRoute(
+              d.root.position.x,
+              d.root.position.z,
+              dropX,
+              dropZ,
+              sideSign
+            );
         state.wpIdx = 0;
         state.phase = 'walk-to-pile';
         state.phaseStart = t;
@@ -1155,7 +1159,18 @@ export class WoodlandForageDirector {
     this.dampYaw(d.root, Math.atan2(dx, dz), dt, 10);
 
     const waddle = t * 11.5;
-    d.root.position.y = d.homePos.y + Math.abs(Math.sin(waddle)) * 0.11;
+    let baseY = d.homePos.y;
+    if (this.continuousMode) {
+      const cheb = Math.max(Math.abs(d.root.position.x), Math.abs(d.root.position.z));
+      if (cheb <= BOARD_HALF_SIZE) baseY = BOARD_SURFACE_Y + 0.06;
+      else if (cheb <= BOARD_OUTER_HALF_SIZE + 0.14) baseY = 0.472;
+    }
+    d.root.position.y = THREE.MathUtils.damp(
+      d.root.position.y,
+      baseY + Math.abs(Math.sin(waddle)) * 0.11,
+      14,
+      dt
+    );
     d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, 0.11, 9, dt);
     d.body.rotation.z = Math.sin(waddle) * 0.09;
     d.head.rotation.x = THREE.MathUtils.damp(d.head.rotation.x, 0.04, 8, dt);

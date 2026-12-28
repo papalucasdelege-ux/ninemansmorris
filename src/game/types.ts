@@ -208,6 +208,9 @@ export type SnowWhiteMessageKey =
   | 'grumpyAnger'
   | 'desperation'
   | 'flyingStart'
+  | 'takingLead'
+  | 'millBlocked'
+  | 'nearlyTrapped'
   | 'win'
   | 'lose'
   | 'draw';
