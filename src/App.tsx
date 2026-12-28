@@ -120,10 +120,6 @@ export default function App() {
   const [dwarfHover, setDwarfHover] = useState<{ id: DwarfId; x: number; y: number } | null>(null);
   const [mouseMenuVisible, setMouseMenuVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [downloadPromptOpen, setDownloadPromptOpen] = useState(false);
-  const [downloadCode, setDownloadCode] = useState('');
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [downloadBusy, setDownloadBusy] = useState(false);
   const lastVersionTapRef = useRef(0);
   const mouseIdleTimerRef = useRef<number | null>(null);
   const swTalkTimerRef = useRef<number | null>(null);
@@ -564,18 +560,24 @@ export default function App() {
                 </p>
                 <p
                   onDoubleClick={() => {
-                    setDownloadCode('');
-                    setDownloadError(null);
-                    setDownloadPromptOpen(true);
+                    const a = document.createElement('a');
+                    a.href = './api/download-bundle';
+                    a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
                   }}
                   onPointerUp={(e) => {
                     if (e.pointerType !== 'touch') return;
                     const nowMs = Date.now();
                     if (nowMs - lastVersionTapRef.current < 420) {
                       lastVersionTapRef.current = 0;
-                      setDownloadCode('');
-                      setDownloadError(null);
-                      setDownloadPromptOpen(true);
+                      const a = document.createElement('a');
+                      a.href = './api/download-bundle';
+                      a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
                     } else {
                       lastVersionTapRef.current = nowMs;
                     }
@@ -1453,100 +1455,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Discreet almost-transparent secret code prompt for desktop download (double-click/tap version number) */}
-      {downloadPromptOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/15 px-4"
-          onClick={() => setDownloadPromptOpen(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setDownloadPromptOpen(false);
-          }}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (downloadBusy) return;
-              const trimmed = downloadCode.trim();
-              if (!trimmed) {
-                setDownloadError('Invalid code');
-                return;
-              }
-              setDownloadBusy(true);
-              setDownloadError(null);
-              try {
-                const res = await fetch('/api/download-bundle', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ code: trimmed }),
-                });
-                if (!res.ok) {
-                  if (res.status === 429) {
-                    setDownloadError('Too many attempts. Try later.');
-                  } else if (res.status === 404) {
-                    setDownloadError('Archive unavailable');
-                  } else {
-                    setDownloadError('Invalid code');
-                  }
-                  return;
-                }
-                const blob = await res.blob();
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                setDownloadPromptOpen(false);
-                setDownloadCode('');
-                setDownloadError(null);
-              } catch {
-                setDownloadError('Download failed');
-              } finally {
-                setDownloadBusy(false);
-              }
-            }}
-            className="flex w-full max-w-[260px] flex-col gap-2 rounded-xl border border-[#e3c284]/25 bg-black/20 p-3.5 text-[#f6ead3] shadow-lg backdrop-blur-[2px]"
-          >
-            <input
-              type="password"
-              autoFocus
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={downloadCode}
-              onChange={(e) => {
-                setDownloadCode(e.target.value);
-                if (downloadError) setDownloadError(null);
-              }}
-              placeholder="Code"
-              aria-label="Download code"
-              className="w-full rounded-md border border-[#e3c284]/30 bg-black/25 px-2.5 py-1.5 font-mono text-sm tracking-widest text-[#f6ead3] placeholder-[#cbb593]/50 focus:border-[#d9b166]/70 focus:outline-none"
-            />
-            {downloadError && (
-              <span className="text-[11px] text-[#f4a5a5]/90">{downloadError}</span>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDownloadPromptOpen(false)}
-                className="rounded-md px-2.5 py-1 text-xs text-[#cbb593] hover:bg-white/10"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={downloadBusy}
-                className="rounded-md border border-[#d9b166]/45 bg-[#d9b166]/25 px-3 py-1 text-xs font-medium text-[#f6ead3] hover:bg-[#d9b166]/40 disabled:opacity-50"
-              >
-                {downloadBusy ? '...' : 'OK'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }

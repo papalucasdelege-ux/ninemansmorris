@@ -1,6 +1,5 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,49 +160,18 @@ function isAllowedOrigin(req: Request): boolean {
   }
 }
 
-function safeEqualText(a: string, b: string): boolean {
-  const digestA = crypto.createHash('sha256').update(a, 'utf8').digest();
-  const digestB = crypto.createHash('sha256').update(b, 'utf8').digest();
-  return crypto.timingSafeEqual(digestA, digestB);
-}
-
-function isValidDownloadCode(submitted: string): boolean {
-  const normalized = submitted.trim().toLowerCase();
-  if (!normalized || normalized.length > 64) return false;
-
-  const configured = (process.env.DOWNLOAD_CODE || '').trim().toLowerCase();
-  if (configured) {
-    return safeEqualText(normalized, configured);
-  }
-
-  // Dynamic fallback matching "klm" + 2-digit day + 2-digit minutes (with +/-1 min skew tolerance).
-  const nowMs = Date.now();
-  let matched = false;
-  for (const offsetMs of [-60_000, 0, 60_000]) {
-    const dt = new Date(nowMs + offsetMs);
-    const dd = String(dt.getDate()).padStart(2, '0');
-    const mm = String(dt.getMinutes()).padStart(2, '0');
-    if (safeEqualText(normalized, `klm${dd}${mm}`)) {
-      matched = true;
-    }
-  }
-  return matched;
-}
-
 const allowVoiceRequest = createRateLimiter(20, 60_000);
-const allowDownloadAttempt = createRateLimiter(8, 15 * 60_000);
 
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Baseline security headers (intentionally omitting X-Frame-Options for iframe preview support).
+  // Baseline security headers (intentionally omitting X-Frame-Options/CORP for iframe preview support).
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     next();
   });
 
@@ -217,20 +185,7 @@ async function startServer(): Promise<void> {
     next(err);
   });
 
-  app.post('/api/download-bundle', (req, res) => {
-    if (!isAllowedOrigin(req)) {
-      res.status(403).json({ error: 'Forbidden origin.' });
-      return;
-    }
-    if (!allowDownloadAttempt(req)) {
-      res.status(429).json({ error: 'Too many attempts. Please try again later.' });
-      return;
-    }
-    const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
-    if (!isValidDownloadCode(rawCode)) {
-      res.status(403).json({ error: 'Invalid code.' });
-      return;
-    }
+  app.get('/api/download-bundle', (_req, res) => {
     const bundlePath = path.resolve(SERVER_ASSETS_DIR, BUNDLE_FILENAME);
     if (!bundlePath.startsWith(SERVER_ASSETS_DIR + path.sep)) {
       res.status(403).json({ error: 'Invalid bundle path.' });
