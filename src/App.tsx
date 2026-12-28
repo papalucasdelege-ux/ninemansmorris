@@ -572,7 +572,7 @@ export default function App() {
                   }}
                   className="font-display cursor-default select-none truncate text-xs italic leading-snug tracking-wide text-[#d9b879] sm:text-sm"
                 >
-                  v1.0.0 · copyright by Jan Rom 2026
+                  v1.1.0 · copyright by Jan Rom 2026
                 </p>
               </div>
             </div>
