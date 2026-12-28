@@ -307,7 +307,11 @@ export class MorrisEngine {
   private aiThinking = false;
   private aiThinkTicksRemaining = 0;
   private waitingForWelcomeSpeech = false;
+  private welcomeSpeechMsgId: number | null = null;
+  private welcomeFallbackTimer: number | null = null;
   private swVoiceActive = true;
+  private pendingSpokenActions = new Map<number, () => void>();
+  private pendingSpokenActionTimers = new Map<number, number>();
   private gameEndRecorded = false;
   private millPulseTimer = 0;
 
@@ -501,6 +505,16 @@ export class MorrisEngine {
         this.pendingGrumpyAnger = false;
         this.pushSnowWhiteMessage('grumpyAnger', 'surprised', 'grumpy');
         this.emitSnapshot();
+      };
+      this.characterDirector.onPieceHopLand = (player, slotIndex) => {
+        if (this.disposed) return;
+        const piece = this.pieces.find(
+          (p) => p.player === player && p.slotIndex === slotIndex && p.node === null
+        );
+        if (piece) {
+          piece.group.position.y = piece.baseY - 0.11;
+        }
+        woodAudio.playSelect();
       };
       this.forestDirector = new FairyTaleForestDirector(
         scene,
@@ -2435,113 +2449,156 @@ export class MorrisEngine {
         (p) => p.player === move.player && p.node === null && !p.captured && p.visible
       );
       const dropPos = this.getNodeWorldPosition(move.to);
-      if (piece) {
-        piece.node = move.to;
-        piece.targetPos.copy(dropPos);
-        piece.baseY = dropPos.y;
-        const pickPos = piece.group.position.clone();
-        if (isSnowWhiteMove && this.characterDirector && this.showCharacters) {
+      if (isSnowWhiteMove) {
+        const useDwarfs = Boolean(this.characterDirector && this.showCharacters);
+        if (useDwarfs && this.characterDirector) {
+          primaryDwarf = this.characterDirector.pickNextDwarfId();
+        }
+        const pickPos = piece ? piece.group.position.clone() : dropPos.clone();
+        if (piece) {
+          piece.node = move.to;
+          piece.targetPos.copy(dropPos);
+          piece.baseY = dropPos.y;
           piece.animActive = false;
-          piece.dwarfCarryUntil = nowMs + 1650;
-          const info = this.characterDirector.dispatchBlackMoveChoreography(
-            'place',
-            piece.group,
-            pickPos,
-            dropPos,
-            dropPos.y
-          );
-          primaryDwarf = info.dwarfId;
-        } else {
+          if (useDwarfs) {
+            // Keep piece resting patiently at its pick spot until Snow White finishes pronouncing her direction!
+            piece.dwarfCarryUntil = nowMs + 16000;
+          }
+        }
+        const msgId = this.pushSnowWhiteMessage('place', 'placing', primaryDwarf, notation);
+        this.queueActionAfterSpeech(msgId, () => {
+          const tNow = performance.now();
+          if (piece && useDwarfs && this.characterDirector) {
+            piece.dwarfCarryUntil = tNow + 1650;
+            this.characterDirector.dispatchBlackMoveChoreography(
+              'place',
+              piece.group,
+              pickPos,
+              dropPos,
+              dropPos.y,
+              primaryDwarf
+            );
+          } else if (piece) {
+            this.animatePieceTo(piece, dropPos, 340, 1.35);
+          }
+          woodAudio.playPlace();
+          this.showMoveDirectionCoords(notation, useDwarfs ? 1650 : 1500);
+        });
+      } else {
+        if (piece) {
+          piece.node = move.to;
+          piece.targetPos.copy(dropPos);
+          piece.baseY = dropPos.y;
           this.animatePieceTo(piece, dropPos, 340, 1.35);
         }
-      }
-      woodAudio.playPlace();
-      if (isSnowWhiteMove) {
-        this.showMoveDirectionCoords(
-          notation,
-          this.characterDirector && this.showCharacters ? 1650 : 1500
-        );
-        this.pushSnowWhiteMessage('place', 'placing', primaryDwarf, notation);
+        woodAudio.playPlace();
       }
     } else if (move.type === 'move' || move.type === 'fly') {
       const piece = this.pieces.find((p) => p.node === move.from && p.visible);
       const dropPos = this.getNodeWorldPosition(move.to);
-      if (piece) {
-        const pickPos = piece.group.position.clone();
-        piece.node = move.to;
-        piece.targetPos.copy(dropPos);
-        piece.baseY = dropPos.y;
-        if (isSnowWhiteMove && this.characterDirector && this.showCharacters) {
-          piece.animActive = false;
-          piece.dwarfCarryUntil = nowMs + (move.type === 'fly' ? 1950 : 1650);
-          const info = this.characterDirector.dispatchBlackMoveChoreography(
-            move.type === 'fly' ? 'fly' : 'move',
-            piece.group,
-            pickPos,
-            dropPos,
-            dropPos.y
-          );
-          primaryDwarf = info.dwarfId;
-        } else {
-          this.animatePieceTo(
-            piece,
-            dropPos,
-            move.type === 'fly' ? 420 : 280,
-            move.type === 'fly' ? 2.1 : 0.45
-          );
-        }
-      }
-      woodAudio.playMove(move.type === 'fly');
+      const isFly = move.type === 'fly';
       if (isSnowWhiteMove) {
-        this.showMoveDirectionCoords(
-          notation,
-          this.characterDirector && this.showCharacters
-            ? move.type === 'fly'
-              ? 1950
-              : 1650
-            : 1500
-        );
-        this.pushSnowWhiteMessage(
-          move.type === 'fly' ? 'throw' : 'move',
-          move.type === 'fly' ? 'throwing' : 'moving',
+        const useDwarfs = Boolean(this.characterDirector && this.showCharacters);
+        if (useDwarfs && this.characterDirector) {
+          primaryDwarf = this.characterDirector.pickNextDwarfId();
+        }
+        const pickPos = piece ? piece.group.position.clone() : dropPos.clone();
+        if (piece) {
+          piece.node = move.to;
+          piece.targetPos.copy(dropPos);
+          piece.baseY = dropPos.y;
+          piece.animActive = false;
+          if (useDwarfs) {
+            piece.dwarfCarryUntil = nowMs + 16000;
+          }
+        }
+        const msgId = this.pushSnowWhiteMessage(
+          isFly ? 'throw' : 'move',
+          isFly ? 'throwing' : 'moving',
           primaryDwarf,
           notation
         );
+        this.queueActionAfterSpeech(msgId, () => {
+          const tNow = performance.now();
+          if (piece && useDwarfs && this.characterDirector) {
+            piece.dwarfCarryUntil = tNow + (isFly ? 1950 : 1650);
+            this.characterDirector.dispatchBlackMoveChoreography(
+              isFly ? 'fly' : 'move',
+              piece.group,
+              pickPos,
+              dropPos,
+              dropPos.y,
+              primaryDwarf
+            );
+          } else if (piece) {
+            this.animatePieceTo(piece, dropPos, isFly ? 420 : 280, isFly ? 2.1 : 0.45);
+          }
+          woodAudio.playMove(isFly);
+          this.showMoveDirectionCoords(notation, useDwarfs ? (isFly ? 1950 : 1650) : 1500);
+        });
+      } else {
+        if (piece) {
+          piece.node = move.to;
+          piece.targetPos.copy(dropPos);
+          piece.baseY = dropPos.y;
+          this.animatePieceTo(piece, dropPos, isFly ? 420 : 280, isFly ? 2.1 : 0.45);
+        }
+        woodAudio.playMove(isFly);
       }
     } else if (move.type === 'capture') {
       const piece = this.pieces.find((p) => p.node === move.to && p.visible);
-      if (piece) {
-        const opp = piece.player;
-        const pickPos = piece.group.position.clone();
-        piece.node = null;
-        piece.captured = true;
-        const capIdx = Math.max(0, nextState.capturedCount[OPPONENT[opp]] - 1);
-        const dropPos = this.getCapturedVoidPosition(opp, capIdx);
-        piece.targetPos.copy(dropPos);
-        piece.baseY = dropPos.y;
-        if (isSnowWhiteMove && this.characterDirector && this.showCharacters) {
+      if (isSnowWhiteMove) {
+        const useDwarfs = Boolean(this.characterDirector && this.showCharacters);
+        if (useDwarfs && this.characterDirector) {
+          primaryDwarf = this.characterDirector.pickNextDwarfId();
+        }
+        let pickPos = new THREE.Vector3();
+        let dropPos = new THREE.Vector3();
+        if (piece) {
+          const opp = piece.player;
+          pickPos = piece.group.position.clone();
+          piece.node = null;
+          piece.captured = true;
+          const capIdx = Math.max(0, nextState.capturedCount[OPPONENT[opp]] - 1);
+          dropPos = this.getCapturedVoidPosition(opp, capIdx);
+          piece.targetPos.copy(dropPos);
+          piece.baseY = dropPos.y;
           piece.animActive = false;
-          piece.dwarfCarryUntil = nowMs + 1700;
-          const info = this.characterDirector.dispatchBlackMoveChoreography(
-            'capture',
-            piece.group,
-            pickPos,
-            dropPos,
-            dropPos.y
-          );
-          primaryDwarf = info.dwarfId;
-        } else {
+          if (useDwarfs) {
+            piece.dwarfCarryUntil = nowMs + 16000;
+          }
+        }
+        const msgId = this.pushSnowWhiteMessage('capture', 'capture', primaryDwarf, notation);
+        this.queueActionAfterSpeech(msgId, () => {
+          const tNow = performance.now();
+          if (piece && useDwarfs && this.characterDirector) {
+            piece.dwarfCarryUntil = tNow + 1700;
+            this.characterDirector.dispatchBlackMoveChoreography(
+              'capture',
+              piece.group,
+              pickPos,
+              dropPos,
+              dropPos.y,
+              primaryDwarf
+            );
+          } else if (piece) {
+            this.animatePieceTo(piece, dropPos, 460, 1.85);
+          }
+          woodAudio.playCapture();
+          this.showMoveDirectionCoords(notation, useDwarfs ? 1700 : 1500);
+        });
+      } else {
+        if (piece) {
+          const opp = piece.player;
+          piece.node = null;
+          piece.captured = true;
+          const capIdx = Math.max(0, nextState.capturedCount[OPPONENT[opp]] - 1);
+          const dropPos = this.getCapturedVoidPosition(opp, capIdx);
+          piece.targetPos.copy(dropPos);
+          piece.baseY = dropPos.y;
           this.animatePieceTo(piece, dropPos, 460, 1.85);
         }
-      }
-      woodAudio.playCapture();
-      if (isSnowWhiteMove) {
-        this.showMoveDirectionCoords(
-          notation,
-          this.characterDirector && this.showCharacters ? 1700 : 1500
-        );
-        this.pushSnowWhiteMessage('capture', 'capture', primaryDwarf, notation);
-      } else {
+        woodAudio.playCapture();
         const grumpyStrikes = this.characterDirector?.triggerOpponentReaction('capture') ?? false;
         const droppedToFlying =
           prevState.unplaced[snowWhiteSide] === 0 &&
@@ -2697,17 +2754,18 @@ export class MorrisEngine {
       this.aiThinking = true;
       const isOpeningAiMove = this.gameState.moveHistory.length === 0 && !this.gameState.pendingCapture;
       const holdForSpeech = this.pendingGrumpyAnger || this.pendingDesperationSpeech;
-      const holdForWelcome = isOpeningAiMove && this.waitingForWelcomeSpeech && this.swVoiceActive;
+      const holdForWelcome =
+        isOpeningAiMove && this.waitingForWelcomeSpeech && this.swVoiceActive && this.soundEnabled;
       this.pendingDesperationSpeech = false;
       this.aiThinkTicksRemaining = this.gameState.pendingCapture
         ? 5
         : holdForSpeech
           ? 58
           : holdForWelcome
-            ? 60
+            ? 8
             : isOpeningAiMove
               ? 14
-              : 6;
+              : 10;
       if (this.gameState.turn === this.getSnowWhiteSide()) {
         if (!this.isSnowWhiteDesperate) {
           this.characterDirector?.setMood('thinking', 1.2);
@@ -2730,7 +2788,12 @@ export class MorrisEngine {
         this.millPulseTimer = Math.max(0, this.millPulseTimer - 0.1);
       }
 
-      if (this.aiThinking && this.aiThinkTicksRemaining > 0) {
+      // Strictly wait until Snow White finishes her greeting AND any spoken direction finishes before ticking AI moves
+      const holdingForVoice =
+        this.swVoiceActive &&
+        this.soundEnabled &&
+        (this.waitingForWelcomeSpeech || this.pendingSpokenActions.size > 0);
+      if (this.aiThinking && this.aiThinkTicksRemaining > 0 && !holdingForVoice) {
         this.aiThinkTicksRemaining--;
         if (this.aiThinkTicksRemaining === 0) {
           const { move: best, trace } = chooseBestMoveWithTrace(this.gameState, this.difficulty, true);
@@ -3186,6 +3249,7 @@ export class MorrisEngine {
     this.calcStepAccumSec = 0;
     this.calcCursorMs = 0;
     this.calcPlaying = false;
+    this.clearPendingSpokenActions(false);
     this.snowWhiteMessages = [];
     this.pendingGrumpyAnger = false;
     this.isSnowWhiteDesperate = false;
@@ -3229,6 +3293,7 @@ export class MorrisEngine {
 
   public undo(): void {
     if (this.undoStack.length === 0) return;
+    this.clearPendingSpokenActions(false);
     this.redoStack.push(this.gameState);
     this.gameState = this.undoStack.pop()!;
     this.selectedNode = null;
@@ -3253,6 +3318,7 @@ export class MorrisEngine {
 
   public redo(): void {
     if (this.redoStack.length === 0) return;
+    this.clearPendingSpokenActions(false);
     this.undoStack.push(this.gameState);
     this.gameState = this.redoStack.pop()!;
     this.selectedNode = null;
@@ -3269,17 +3335,74 @@ export class MorrisEngine {
     this.emitSnapshot();
   }
 
+  private queueActionAfterSpeech(msgId: number, action: () => void, maxWaitMs = 12000): void {
+    if (!this.swVoiceActive || !this.soundEnabled) {
+      action();
+      return;
+    }
+    this.pendingSpokenActions.set(msgId, action);
+    const timer = window.setTimeout(() => {
+      this.pendingSpokenActionTimers.delete(msgId);
+      this.runPendingSpokenAction(msgId);
+    }, maxWaitMs);
+    this.pendingSpokenActionTimers.set(msgId, timer);
+  }
+
+  private runPendingSpokenAction(msgId: number): void {
+    const timer = this.pendingSpokenActionTimers.get(msgId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.pendingSpokenActionTimers.delete(msgId);
+    }
+    const action = this.pendingSpokenActions.get(msgId);
+    if (!action) return;
+    this.pendingSpokenActions.delete(msgId);
+    if (!this.disposed) {
+      action();
+    }
+  }
+
+  private clearPendingSpokenActions(executeRemaining: boolean): void {
+    if (this.welcomeFallbackTimer !== null) {
+      window.clearTimeout(this.welcomeFallbackTimer);
+      this.welcomeFallbackTimer = null;
+    }
+    this.waitingForWelcomeSpeech = false;
+    this.welcomeSpeechMsgId = null;
+    this.pendingSpokenActionTimers.forEach((timer) => window.clearTimeout(timer));
+    this.pendingSpokenActionTimers.clear();
+    if (executeRemaining) {
+      const actions = Array.from(this.pendingSpokenActions.values());
+      this.pendingSpokenActions.clear();
+      for (const act of actions) {
+        if (!this.disposed) act();
+      }
+    } else {
+      this.pendingSpokenActions.clear();
+    }
+  }
+
   private pushSnowWhiteMessage(
     key: SnowWhiteMessageKey,
     mood: SnowWhiteMood,
     dwarfId?: DwarfId,
     notation?: string
-  ): void {
+  ): number {
     this.snowWhiteMood = mood;
+    const msgId = this.nextStoryMsgId++;
     if (key === 'welcome') {
       this.waitingForWelcomeSpeech = true;
-    } else {
-      this.waitingForWelcomeSpeech = false;
+      this.welcomeSpeechMsgId = msgId;
+      if (this.welcomeFallbackTimer !== null) {
+        window.clearTimeout(this.welcomeFallbackTimer);
+      }
+      this.welcomeFallbackTimer = window.setTimeout(() => {
+        this.welcomeFallbackTimer = null;
+        if (this.welcomeSpeechMsgId === msgId) {
+          this.waitingForWelcomeSpeech = false;
+          this.welcomeSpeechMsgId = null;
+        }
+      }, 16000);
     }
     const existing = this.storyVariantCounters[key];
     const variantIndex =
@@ -3290,7 +3413,7 @@ export class MorrisEngine {
           : Math.floor(Math.random() * 8);
     this.storyVariantCounters[key] = variantIndex + 1;
     this.snowWhiteMessages.push({
-      id: this.nextStoryMsgId++,
+      id: msgId,
       moveNumber: this.gameState.moveHistory.length,
       mood,
       key,
@@ -3302,24 +3425,38 @@ export class MorrisEngine {
     if (this.snowWhiteMessages.length > 36) {
       this.snowWhiteMessages.shift();
     }
+    return msgId;
   }
 
   public setSnowWhiteVoiceActive(active: boolean): void {
     this.swVoiceActive = active;
-    if (!active && this.waitingForWelcomeSpeech) {
+    if (!active) {
+      this.clearPendingSpokenActions(true);
+      if (this.aiThinking && this.aiThinkTicksRemaining > 8) {
+        this.aiThinkTicksRemaining = 8;
+      }
+    }
+  }
+
+  public notifySnowWhiteSpeechCompleted(msgId: number): void {
+    // Release the exact dwarf action ONLY now that Snow White finished speaking this sentence!
+    this.runPendingSpokenAction(msgId);
+    if (this.waitingForWelcomeSpeech && (this.welcomeSpeechMsgId === msgId || this.welcomeSpeechMsgId === null)) {
+      if (this.welcomeFallbackTimer !== null) {
+        window.clearTimeout(this.welcomeFallbackTimer);
+        this.welcomeFallbackTimer = null;
+      }
       this.waitingForWelcomeSpeech = false;
-      if (this.aiThinking && this.aiThinkTicksRemaining > 10) {
-        this.aiThinkTicksRemaining = 10;
+      this.welcomeSpeechMsgId = null;
+      if (this.aiThinking && this.aiThinkTicksRemaining > 5) {
+        this.aiThinkTicksRemaining = 5;
       }
     }
   }
 
   public notifySnowWhiteSpeechEnded(): void {
-    if (!this.waitingForWelcomeSpeech) return;
-    this.waitingForWelcomeSpeech = false;
-    if (this.aiThinking && this.aiThinkTicksRemaining > 4) {
-      // Gentle natural pause after her greeting finishes before her first move
-      this.aiThinkTicksRemaining = 4;
+    if (this.welcomeSpeechMsgId !== null) {
+      this.notifySnowWhiteSpeechCompleted(this.welcomeSpeechMsgId);
     }
   }
 
@@ -4046,6 +4183,7 @@ export class MorrisEngine {
       }
     }
 
+    this.clearPendingSpokenActions(false);
     this.characterDirector?.dispose();
     this.characterDirector = null;
 

@@ -123,6 +123,12 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const mouseIdleTimerRef = useRef<number | null>(null);
   const swTalkTimerRef = useRef<number | null>(null);
+  const speechQueueRef = useRef<SnowWhiteMessage[]>([]);
+  const speechBusyRef = useRef(false);
+  const lastEnqueuedMsgIdRef = useRef(0);
+  const activeSpeechTokenRef = useRef(0);
+  const speechGapTimerRef = useRef<number | null>(null);
+  const [activeSpokenMsg, setActiveSpokenMsg] = useState<SnowWhiteMessage | null>(null);
   const prevStoryModalOpenRef = useRef(false);
 
   // Mount imperative Three.js engine exactly once
@@ -163,46 +169,72 @@ export default function App() {
   const swMessages = snapshot?.snowWhiteMessages;
   const latestSwMsg =
     swMessages && swMessages.length > 0 ? swMessages[swMessages.length - 1] : null;
-  const latestSwMsgId = latestSwMsg?.id ?? null;
-  const latestSwText = latestSwMsg ? formatSnowWhiteMessage(latestSwMsg, activeLang) : '';
+  const currentDisplayedMsg = activeSpokenMsg ?? latestSwMsg;
+  const latestSwText = currentDisplayedMsg ? formatSnowWhiteMessage(currentDisplayedMsg, activeLang) : '';
   const latestSwTextRef = useRef('');
   latestSwTextRef.current = latestSwText;
   const latestSwMsgRef = useRef<SnowWhiteMessage | null>(null);
   latestSwMsgRef.current = latestSwMsg;
-  const lastSpokenKeyRef = useRef<string | null>(null);
+  const activeLangRef = useRef<Language>(activeLang);
+  activeLangRef.current = activeLang;
+  const swVoiceEnabledRef = useRef(swVoiceEnabled);
+  swVoiceEnabledRef.current = swVoiceEnabled;
   const soundOn = snapshot?.soundEnabled ?? true;
+  const soundOnRef = useRef(soundOn);
+  soundOnRef.current = soundOn;
+
+  const drainSpeechQueueRef = useRef<() => void>(() => {});
 
   const speakSnowWhiteLine = useCallback(
-    (text: string, lang: Language, forceVoice = false, msgOverride?: SnowWhiteMessage | null) => {
+    (
+      text: string,
+      lang: Language,
+      forceVoice = false,
+      msgOverride?: SnowWhiteMessage | null,
+      onComplete?: () => void
+    ) => {
       const clean = text.trim();
-      if (!clean) return;
+      if (!clean) {
+        onComplete?.();
+        return;
+      }
 
       if (swTalkTimerRef.current !== null) {
         window.clearTimeout(swTalkTimerRef.current);
         swTalkTimerRef.current = null;
       }
 
-      const fallbackDuration = Math.min(7500, Math.max(3200, clean.length * 55));
-      setSwTalking(true);
-      swTalkTimerRef.current = window.setTimeout(() => {
-        setSwTalking(false);
-        swTalkTimerRef.current = null;
-      }, fallbackDuration);
-
-      const shouldSpeak = forceVoice || (swVoiceEnabled && soundOn);
-      if (!shouldSpeak) return;
-
-      const onStart = () => {
-        setSwTalking(true);
-      };
-      const onEnd = () => {
+      const token = ++activeSpeechTokenRef.current;
+      let completed = false;
+      const completeOnce = () => {
+        if (completed || token !== activeSpeechTokenRef.current) return;
+        completed = true;
         if (swTalkTimerRef.current !== null) {
           window.clearTimeout(swTalkTimerRef.current);
           swTalkTimerRef.current = null;
         }
         setSwTalking(false);
-        engineRef.current?.notifySnowWhiteSpeechEnded();
+        onComplete?.();
       };
+
+      const shouldSpeak = forceVoice || (swVoiceEnabledRef.current && soundOnRef.current);
+      if (!shouldSpeak) {
+        const silentMs = Math.min(2400, Math.max(900, clean.length * 25));
+        setSwTalking(true);
+        swTalkTimerRef.current = window.setTimeout(completeOnce, silentMs);
+        return;
+      }
+
+      const fallbackDuration = Math.min(13000, Math.max(4500, clean.length * 105));
+      setSwTalking(true);
+      swTalkTimerRef.current = window.setTimeout(completeOnce, fallbackDuration);
+
+      const onStart = () => {
+        if (token === activeSpeechTokenRef.current) {
+          setSwTalking(true);
+        }
+      };
+      const onEnd = completeOnce;
 
       const targetMsg = msgOverride ?? latestSwMsgRef.current;
       if (targetMsg) {
@@ -210,41 +242,113 @@ export default function App() {
         void aoedePlayer
           .playMessage(targetMsg, lang, { onStart, onEnd })
           .then((played) => {
+            if (token !== activeSpeechTokenRef.current || completed) return;
             if (!played && princessVoice.isSupported()) {
               princessVoice.speak(clean, lang, { onStart, onEnd });
+            } else if (!played) {
+              completeOnce();
             }
           });
       } else if (princessVoice.isSupported()) {
         aoedePlayer.stop();
         princessVoice.speak(clean, lang, { onStart, onEnd });
+      } else {
+        completeOnce();
       }
     },
-    [swVoiceEnabled, soundOn]
+    []
   );
 
-  // Animate Snow White's lips & speak in the chosen language whenever a new message arrives or language changes
-  useEffect(() => {
-    if (latestSwMsgId === null) return;
-    const key = `${latestSwMsgId}:${activeLang}`;
-    if (lastSpokenKeyRef.current === key) return;
-    lastSpokenKeyRef.current = key;
-    speakSnowWhiteLine(latestSwTextRef.current, activeLang, false, latestSwMsgRef.current);
-  }, [latestSwMsgId, activeLang, speakSnowWhiteLine]);
+  drainSpeechQueueRef.current = () => {
+    if (speechBusyRef.current) return;
+    const nextMsg = speechQueueRef.current.shift();
+    if (!nextMsg) {
+      setActiveSpokenMsg(null);
+      return;
+    }
+    speechBusyRef.current = true;
+    setActiveSpokenMsg(nextMsg);
+    const lang = activeLangRef.current;
+    const text = formatSnowWhiteMessage(nextMsg, lang);
+    speakSnowWhiteLine(text, lang, false, nextMsg, () => {
+      engineRef.current?.notifySnowWhiteSpeechCompleted(nextMsg.id);
+      if (speechGapTimerRef.current !== null) {
+        window.clearTimeout(speechGapTimerRef.current);
+      }
+      speechGapTimerRef.current = window.setTimeout(() => {
+        speechGapTimerRef.current = null;
+        speechBusyRef.current = false;
+        drainSpeechQueueRef.current();
+      }, 180);
+    });
+  };
 
-  // Also animate & speak her current line when her messages modal transitions open
+  // Strict FIFO sequential queue: play every new Snow White sentence one after another, never simultaneously
+  useEffect(() => {
+    if (!swMessages || swMessages.length === 0) return;
+    const highestId = swMessages[swMessages.length - 1].id;
+    // Detect match reset (e.g. New Game cleared message history)
+    if (highestId < lastEnqueuedMsgIdRef.current) {
+      activeSpeechTokenRef.current++;
+      if (speechGapTimerRef.current !== null) {
+        window.clearTimeout(speechGapTimerRef.current);
+        speechGapTimerRef.current = null;
+      }
+      if (swTalkTimerRef.current !== null) {
+        window.clearTimeout(swTalkTimerRef.current);
+        swTalkTimerRef.current = null;
+      }
+      aoedePlayer.stop();
+      princessVoice.stop();
+      speechQueueRef.current = [];
+      speechBusyRef.current = false;
+      lastEnqueuedMsgIdRef.current = 0;
+    }
+    let added = false;
+    for (let i = 0; i < swMessages.length; i++) {
+      const m = swMessages[i];
+      if (m.id > lastEnqueuedMsgIdRef.current) {
+        speechQueueRef.current.push(m);
+        lastEnqueuedMsgIdRef.current = m.id;
+        added = true;
+      }
+    }
+    if (added) {
+      drainSpeechQueueRef.current();
+    }
+  }, [swMessages]);
+
+  // Also animate & speak her current line when her messages modal transitions open (only if idle)
   useEffect(() => {
     const opened = storyModalOpen && !prevStoryModalOpenRef.current;
     prevStoryModalOpenRef.current = storyModalOpen;
-    if (!opened || !latestSwTextRef.current) return;
-    speakSnowWhiteLine(latestSwTextRef.current, activeLang, false, latestSwMsgRef.current);
+    if (!opened || !latestSwMsgRef.current || speechBusyRef.current) return;
+    const msg = latestSwMsgRef.current;
+    speechBusyRef.current = true;
+    setActiveSpokenMsg(msg);
+    speakSnowWhiteLine(formatSnowWhiteMessage(msg, activeLang), activeLang, false, msg, () => {
+      speechBusyRef.current = false;
+      drainSpeechQueueRef.current();
+    });
   }, [storyModalOpen, activeLang, speakSnowWhiteLine]);
 
   useEffect(() => {
     const voiceActive = swVoiceEnabled && soundOn;
     engineRef.current?.setSnowWhiteVoiceActive(voiceActive);
     if (!voiceActive) {
+      activeSpeechTokenRef.current++;
+      if (speechGapTimerRef.current !== null) {
+        window.clearTimeout(speechGapTimerRef.current);
+        speechGapTimerRef.current = null;
+      }
       aoedePlayer.stop();
       princessVoice.stop();
+      while (speechQueueRef.current.length > 0) {
+        const queued = speechQueueRef.current.shift();
+        if (queued) engineRef.current?.notifySnowWhiteSpeechCompleted(queued.id);
+      }
+      speechBusyRef.current = false;
+      setSwTalking(false);
     }
   }, [swVoiceEnabled, soundOn]);
 
@@ -262,7 +366,7 @@ export default function App() {
   }, [swTalking, swVoiceEnabled, soundOn]);
 
   // Smoothly blend in slightly transparent board coordinates mentioned while Snow White speaks
-  const latestSwNotation = latestSwMsg?.notation ?? '';
+  const latestSwNotation = currentDisplayedMsg?.notation ?? '';
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -281,11 +385,15 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      activeSpeechTokenRef.current++;
       aoedePlayer.stop();
       princessVoice.stop();
       themeSongs.dispose();
       if (swTalkTimerRef.current !== null) {
         window.clearTimeout(swTalkTimerRef.current);
+      }
+      if (speechGapTimerRef.current !== null) {
+        window.clearTimeout(speechGapTimerRef.current);
       }
     };
   }, []);

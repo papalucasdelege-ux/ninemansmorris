@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOARD_SURFACE_Y, GROUND_Y, NODE_WORLD_POS } from './constants.ts';
+import { BOARD_HALF_SIZE, BOARD_OUTER_HALF_SIZE, BOARD_SURFACE_Y, GROUND_Y, NODE_WORLD_POS } from './constants.ts';
 import { woodAudio } from './audio.ts';
 import { WoodlandForageDirector } from './woodlandForage.ts';
 import type { DwarfId, Player, SnowWhiteMood } from './types.ts';
@@ -104,6 +104,9 @@ interface DwarfEntity extends ArticulatedRig {
   roamWaitUntil: number;
   roamFaceYaw: number;
   roamSpeed: number;
+  roamLastCheckX: number;
+  roamLastCheckZ: number;
+  roamStuckTime: number;
 }
 
 interface DwarfTask {
@@ -208,8 +211,9 @@ const DWARF_HOMES: Record<DwarfId, [number, number, number]> = {
   dopey: [3.38, 0.24, -5.3],
 };
 
-// Wide, unobstructed forest clearing destinations (verified 16:9 & 4:3 safe, clear of board, chair, basket & stick pile)
+// Wide, unobstructed forest clearing & board destinations (non-match free roam covers full board, lower/left/right edges & clearing)
 const CLEARING_ROAM_SPOTS: ReadonlyArray<[number, number]> = [
+  // Back forest clearing
   [-5.95, -6.55],
   [-4.55, -7.15],
   [-3.25, -6.85],
@@ -226,10 +230,41 @@ const CLEARING_ROAM_SPOTS: ReadonlyArray<[number, number]> = [
   [2.15, -5.75],
   [3.65, -5.95],
   [5.75, -4.9],
-  [-6.4, -3.75],
-  [6.4, -3.75],
-  [-6.55, -2.05],
-  [6.55, -2.05],
+  // Left edge rail & left meadow flank
+  [-6.4, -3.55],
+  [-5.55, -1.6],
+  [-5.45, 0.75],
+  [-5.5, 2.95],
+  [-4.36, -1.1],
+  [-4.36, 2.1],
+  // Right edge rail & right meadow flank
+  [6.4, -3.55],
+  [5.55, -1.6],
+  [5.45, 0.75],
+  [5.5, 2.95],
+  [4.36, -1.1],
+  [4.36, 2.1],
+  // Board surface (inlaid wood playfield — clear during non-match idle)
+  [-2.95, -2.95],
+  [0.0, -3.1],
+  [2.95, -2.95],
+  [-2.4, -0.55],
+  [0.0, 0.0],
+  [2.45, -0.4],
+  [-2.85, 2.25],
+  [-0.35, 2.15],
+  [2.65, 2.35],
+  [0.0, -1.35],
+  // Lower border rail & front clearing apron
+  [-3.35, 4.36],
+  [-1.15, 4.36],
+  [1.25, 4.36],
+  [3.35, 4.36],
+  [-4.2, 5.25],
+  [-1.95, 5.45],
+  [0.15, 5.35],
+  [2.25, 5.45],
+  [4.35, 5.15],
 ];
 
 const DWARF_ROAM_SPEED: Record<DwarfId, number> = {
@@ -483,8 +518,25 @@ export class CharacterDirector {
   private pickaxeTargetZ = 0;
   private pickaxeStrikeDone = false;
   public onPickaxeStrike: (() => void) | null = null;
+  public onPieceHopLand: ((player: Player, slotIndex: number) => void) | null = null;
   private forageDirector: WoodlandForageDirector;
   private waitingForFirstMove = true;
+
+  // Non-match playful routine: one dwarf hops across all 9 resting side game pieces (0..8)
+  private pieceHopDwarfId: DwarfId | null = null;
+  private pieceHopPlayer: Player = 'light';
+  private pieceHopPhase: 'idle' | 'approach' | 'jump' | 'land' | 'exit' = 'idle';
+  private pieceHopIndex = 0;
+  private pieceHopPhaseStart = 0;
+  private pieceHopPhaseDur = 0.5;
+  private pieceHopFromX = 0;
+  private pieceHopFromY = 0.24;
+  private pieceHopFromZ = 0;
+  private pieceHopToX = 0;
+  private pieceHopToY = 0.24;
+  private pieceHopToZ = 0;
+  private pieceHopNextAt = 5.5;
+  private pieceHopCursor = 0;
   private swCottagePhase:
     | 'idle'
     | 'walk-to-door'
@@ -1463,6 +1515,9 @@ export class CharacterDirector {
         roamWaitUntil: 0,
         roamFaceYaw: 0,
         roamSpeed: DWARF_ROAM_SPEED[id],
+        roamLastCheckX: homePos.x,
+        roamLastCheckZ: homePos.z,
+        roamStuckTime: 0,
       });
     });
   }
@@ -3917,16 +3972,24 @@ export class CharacterDirector {
     if (waiting) {
       this.swNextCottageAt = this.lastAnimTime + 8.5 + Math.random() * 4.0;
       this.swStrollNextAt = this.lastAnimTime + 2.0;
+      this.pieceHopNextAt = this.lastAnimTime + 5.5;
+      this.pieceHopDwarfId = null;
+      this.pieceHopPhase = 'idle';
       for (const d of this.dwarfs) {
         d.roamInitialized = false;
         d.roamWaitUntil = 0;
+        d.roamStuckTime = 0;
       }
     } else {
+      // Cancel any in-progress resting-piece hopping cleanly
+      this.pieceHopDwarfId = null;
+      this.pieceHopPhase = 'idle';
       // Return dwarfs to classic lineup & gracefully bring Snow White back out of the cottage
       for (const d of this.dwarfs) {
         d.roamActive = false;
         d.roamWaypoints.length = 0;
         d.roamWpIdx = 0;
+        d.roamStuckTime = 0;
         d.roamX = d.homePos.x;
         d.roamZ = d.homePos.z;
       }
@@ -4795,6 +4858,7 @@ export class CharacterDirector {
 
     for (let i = 0; i < this.dwarfs.length; i++) {
       const d = this.dwarfs[i];
+      if (this.pieceHopDwarfId === d.id && !d.task) continue;
       if (d.task) {
         this.updateDwarfTask(d, now, t, dt);
       } else {
@@ -4810,13 +4874,15 @@ export class CharacterDirector {
       this.resolvePostMatchSeparation(dt);
     }
 
+    this.updatePieceHop(t, dt);
     this.updateSocialScene(t, dt);
     this.forageDirector.update(t, dt, (id) => {
       if (
         !this.visible ||
         this.gameEndState !== 'none' ||
         this.boardDanceActive ||
-        this.bootDangerTimer > 0
+        this.bootDangerTimer > 0 ||
+        this.pieceHopDwarfId === id
       ) {
         return false;
       }
@@ -4830,6 +4896,8 @@ export class CharacterDirector {
         d.root.visible
       );
     });
+    // Always keep Snow White and every dwarf cleanly separated (even during active play, carrying, roaming & butterfly chases)
+    this.resolveSnowWhiteDwarfSeparation();
     this.updateSteam(t, dt);
     if (this.rockingChairPivot && (!this.docRockingSeated || this.gameEndState === 'none' || this.bootDangerTimer > 0)) {
       this.docRockingAngle = THREE.MathUtils.damp(this.docRockingAngle, 0, 5.0, dt);
@@ -4865,9 +4933,48 @@ export class CharacterDirector {
    * Zero-allocation soft collision separation keeping post-match roaming dwarfs from
    * clipping into each other, Doc's rocking chair, Snow White, or the board rail.
    */
+  private resolveSnowWhiteDwarfSeparation(): void {
+    const sw = this.snowWhite;
+    if (!sw || !sw.root.visible) return;
+    const roamMode = this.waitingForFirstMove && this.gameEndState === 'none';
+
+    for (let i = 0; i < this.dwarfs.length; i++) {
+      const d = this.dwarfs[i];
+      if (!d.root.visible) continue;
+      if (this.pieceHopDwarfId === d.id) continue;
+      if (d.id === 'doc' && this.docRockingSeated) continue;
+
+      const atHome =
+        !roamMode &&
+        !d.task &&
+        !d.postMatchActive &&
+        Math.hypot(d.root.position.x - d.homePos.x, d.root.position.z - d.homePos.z) < 0.25;
+      const minSwDist = atHome ? 1.04 : 1.48;
+
+      let dx = d.root.position.x - sw.root.position.x;
+      let dz = d.root.position.z - sw.root.position.z;
+      let dist = Math.hypot(dx, dz);
+      if (dist >= minSwDist) continue;
+      if (dist < 0.001) {
+        dx = d.root.position.x < 0 ? -1 : 1;
+        dz = -0.35;
+        dist = Math.hypot(dx, dz);
+      }
+      const push = minSwDist - dist;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      d.root.position.x += nx * push;
+      d.root.position.z += nz * push;
+      if (roamMode && !d.task && d.idleAct === 'signature') {
+        d.roamX = d.root.position.x;
+        d.roamZ = d.root.position.z;
+      }
+    }
+  }
+
   private resolvePostMatchSeparation(dt: number): void {
     const minDwarfDist = 1.38;
-    const minSwDist = 1.28;
+    const minSwDist = 1.62;
     const minChairDist = 1.36;
     const maxStep = Math.min(0.45, Math.max(0.08, dt * 3.4));
     const sw = this.snowWhite;
@@ -4877,11 +4984,13 @@ export class CharacterDirector {
     for (let i = 0; i < this.dwarfs.length; i++) {
       const a = this.dwarfs[i];
       if ((!a.postMatchActive && !roamMode) || !a.root.visible) continue;
+      if (this.pieceHopDwarfId === a.id) continue;
       const aFixed = a.id === 'doc' && this.docRockingSeated;
 
       for (let j = i + 1; j < this.dwarfs.length; j++) {
         const b = this.dwarfs[j];
         if ((!b.postMatchActive && !roamMode) || !b.root.visible) continue;
+        if (this.pieceHopDwarfId === b.id) continue;
         const bFixed = b.id === 'doc' && this.docRockingSeated;
         if (aFixed && bFixed) continue;
 
@@ -4942,8 +5051,8 @@ export class CharacterDirector {
         }
       }
 
-      // Keep clear of board outer rail & safely inside viewport clearing
-      if (Math.abs(a.root.position.x) < 4.92 && a.root.position.z > -4.92) {
+      // Keep clear of board outer rail in post-match; in non-match roamMode dwarfs can walk over the board & all edges
+      if (!roamMode && Math.abs(a.root.position.x) < 4.92 && a.root.position.z > -4.92) {
         const pushBack = -4.92 - a.root.position.z;
         const pushSide = (a.root.position.x < 0 ? -4.92 : 4.92) - a.root.position.x;
         if (Math.abs(pushBack) < Math.abs(pushSide)) {
@@ -4952,8 +5061,234 @@ export class CharacterDirector {
           a.root.position.x = a.root.position.x < 0 ? -4.92 : 4.92;
         }
       }
-      a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.45, 6.45);
-      a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -7.45, -1.85);
+      if (roamMode) {
+        a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.65, 6.65);
+        a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -7.45, 5.75);
+      } else {
+        a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.45, 6.45);
+        a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -7.45, -1.85);
+      }
+    }
+  }
+
+  private getRoamSurfaceY(x: number, z: number, groundY: number): number {
+    const cheb = Math.max(Math.abs(x), Math.abs(z));
+    if (cheb <= BOARD_HALF_SIZE) {
+      return BOARD_SURFACE_Y + 0.06;
+    }
+    if (cheb <= BOARD_OUTER_HALF_SIZE + 0.14) {
+      return BOARD_EDGE_RAIL_TOP_Y + 0.06;
+    }
+    return groundY;
+  }
+
+  private getReservePieceTop(player: Player, index: number): { x: number; y: number; z: number } {
+    const side = player === 'light' ? -1 : 1;
+    const col = index % 2;
+    const row = Math.floor(index / 2);
+    return {
+      x: side * 5.55 + (col === 0 ? -0.5 : 0.5),
+      y: 0.36 + 0.275 + 0.06, // SIDE_HOVER_Y (0.36) + carved wood disc height (0.275) + foot offset (0.06)
+      z: 0.28 + row * 0.9,
+    };
+  }
+
+  private updatePieceHop(t: number, dt: number): void {
+    if (
+      !this.waitingForFirstMove ||
+      this.gameEndState !== 'none' ||
+      this.boardDanceActive ||
+      this.bootDangerTimer > 0
+    ) {
+      if (this.pieceHopDwarfId !== null) {
+        this.pieceHopDwarfId = null;
+        this.pieceHopPhase = 'idle';
+      }
+      return;
+    }
+
+    if (this.pieceHopDwarfId === null) {
+      if (t < this.pieceHopNextAt) return;
+      const hopperOrder: DwarfId[] = ['dopey', 'happy', 'bashful', 'sneezy', 'grumpy', 'doc', 'sleepy'];
+      let chosen: DwarfEntity | undefined;
+      for (let i = 0; i < hopperOrder.length; i++) {
+        const candidateId = hopperOrder[(this.pieceHopCursor + i) % hopperOrder.length];
+        const cand = this.dwarfs.find((dw) => dw.id === candidateId);
+        if (
+          cand &&
+          cand.root.visible &&
+          !cand.task &&
+          cand.idleAct === 'signature' &&
+          cand.reactionKind === 'none' &&
+          !this.isDwarfInSocialScene(cand)
+        ) {
+          chosen = cand;
+          this.pieceHopCursor = (this.pieceHopCursor + i + 1) % hopperOrder.length;
+          break;
+        }
+      }
+      if (!chosen) {
+        this.pieceHopNextAt = t + 2.0;
+        return;
+      }
+      this.pieceHopDwarfId = chosen.id;
+      this.pieceHopPlayer = this.pieceHopCursor % 2 === 1 ? 'light' : 'dark';
+      this.pieceHopIndex = 0;
+      const slot0 = this.getReservePieceTop(this.pieceHopPlayer, 0);
+      this.pieceHopFromX = chosen.root.position.x;
+      this.pieceHopFromY = chosen.root.position.y;
+      this.pieceHopFromZ = chosen.root.position.z;
+      this.pieceHopToX = slot0.x;
+      this.pieceHopToY = chosen.homePos.y;
+      this.pieceHopToZ = -0.58; // clear takeoff spot just behind resting piece #0
+      const dist = Math.hypot(this.pieceHopToX - this.pieceHopFromX, this.pieceHopToZ - this.pieceHopFromZ);
+      this.pieceHopPhase = 'approach';
+      this.pieceHopPhaseStart = t;
+      this.pieceHopPhaseDur = THREE.MathUtils.clamp(dist / 1.85, 0.9, 5.2);
+      return;
+    }
+
+    const d = this.dwarfs.find((dw) => dw.id === this.pieceHopDwarfId);
+    if (!d || d.task || !d.root.visible || d.idleAct !== 'signature') {
+      this.pieceHopDwarfId = null;
+      this.pieceHopPhase = 'idle';
+      this.pieceHopNextAt = t + 8.0;
+      return;
+    }
+
+    const elapsed = t - this.pieceHopPhaseStart;
+    const u = Math.min(1, elapsed / Math.max(0.001, this.pieceHopPhaseDur));
+
+    if (this.pieceHopPhase === 'approach') {
+      const ease = u * u * (3 - 2 * u);
+      const px = THREE.MathUtils.lerp(this.pieceHopFromX, this.pieceHopToX, ease);
+      const pz = THREE.MathUtils.lerp(this.pieceHopFromZ, this.pieceHopToZ, ease);
+      const baseY = this.getRoamSurfaceY(px, pz, d.homePos.y);
+      const stride = t * 11.5 + d.index;
+      d.root.position.x = px;
+      d.root.position.z = pz;
+      d.root.position.y = THREE.MathUtils.damp(d.root.position.y, baseY + Math.abs(Math.sin(stride)) * 0.11, 14, dt);
+      const dx = this.pieceHopToX - this.pieceHopFromX;
+      const dz = this.pieceHopToZ - this.pieceHopFromZ;
+      if (Math.hypot(dx, dz) > 0.05) {
+        d.root.rotation.y = THREE.MathUtils.damp(d.root.rotation.y, Math.atan2(dx, dz), 10, dt);
+      }
+      d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, 0.12, 10, dt);
+      d.body.rotation.z = THREE.MathUtils.damp(d.body.rotation.z, Math.sin(stride) * 0.09, 10, dt);
+      d.leftArm.rotation.x = THREE.MathUtils.damp(d.leftArm.rotation.x, Math.sin(stride) * 0.5, 12, dt);
+      d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, -Math.sin(stride) * 0.5, 12, dt);
+      d.leftArm.rotation.z = THREE.MathUtils.damp(d.leftArm.rotation.z, -0.15, 10, dt);
+      d.rightArm.rotation.z = THREE.MathUtils.damp(d.rightArm.rotation.z, 0.15, 10, dt);
+      d.roamX = px;
+      d.roamZ = pz;
+
+      if (u >= 1) {
+        const target = this.getReservePieceTop(this.pieceHopPlayer, 0);
+        this.pieceHopFromX = d.root.position.x;
+        this.pieceHopFromY = d.root.position.y;
+        this.pieceHopFromZ = d.root.position.z;
+        this.pieceHopToX = target.x;
+        this.pieceHopToY = target.y;
+        this.pieceHopToZ = target.z;
+        this.pieceHopPhase = 'jump';
+        this.pieceHopPhaseStart = t;
+        this.pieceHopPhaseDur = 0.46;
+      }
+      return;
+    }
+
+    if (this.pieceHopPhase === 'jump') {
+      const arc = Math.sin(u * Math.PI) * 0.72;
+      d.root.position.x = THREE.MathUtils.lerp(this.pieceHopFromX, this.pieceHopToX, u);
+      d.root.position.z = THREE.MathUtils.lerp(this.pieceHopFromZ, this.pieceHopToZ, u);
+      d.root.position.y = THREE.MathUtils.lerp(this.pieceHopFromY, this.pieceHopToY, u) + arc;
+      const dx = this.pieceHopToX - this.pieceHopFromX;
+      const dz = this.pieceHopToZ - this.pieceHopFromZ;
+      if (Math.hypot(dx, dz) > 0.04) {
+        d.root.rotation.y = THREE.MathUtils.damp(d.root.rotation.y, Math.atan2(dx, dz), 12, dt);
+      }
+      // Joyful mid-air tuck & balance arms
+      d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, (0.5 - u) * 0.36, 12, dt);
+      d.body.rotation.z = THREE.MathUtils.damp(d.body.rotation.z, 0, 10, dt);
+      d.leftArm.rotation.x = THREE.MathUtils.damp(d.leftArm.rotation.x, -0.75, 14, dt);
+      d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, -0.75, 14, dt);
+      d.leftArm.rotation.z = THREE.MathUtils.damp(d.leftArm.rotation.z, -0.82, 14, dt);
+      d.rightArm.rotation.z = THREE.MathUtils.damp(d.rightArm.rotation.z, 0.82, 14, dt);
+      d.roamX = d.root.position.x;
+      d.roamZ = d.root.position.z;
+
+      if (u >= 1) {
+        this.onPieceHopLand?.(this.pieceHopPlayer, this.pieceHopIndex);
+        this.pieceHopPhase = 'land';
+        this.pieceHopPhaseStart = t;
+        this.pieceHopPhaseDur = this.pieceHopIndex >= 8 ? 0.42 : 0.22;
+      }
+      return;
+    }
+
+    if (this.pieceHopPhase === 'land') {
+      // Quick springy balance dip right on top of the wooden game piece
+      const dip = Math.sin(u * Math.PI) * 0.065;
+      d.root.position.x = this.pieceHopToX;
+      d.root.position.z = this.pieceHopToZ;
+      d.root.position.y = this.pieceHopToY - dip;
+      d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, Math.sin(u * Math.PI) * 0.22, 14, dt);
+      d.leftArm.rotation.z = THREE.MathUtils.damp(d.leftArm.rotation.z, -0.68, 12, dt);
+      d.rightArm.rotation.z = THREE.MathUtils.damp(d.rightArm.rotation.z, 0.68, 12, dt);
+      if (this.pieceHopIndex >= 8) {
+        d.root.rotation.y += dt * Math.PI * 2.2;
+      }
+
+      if (u >= 1) {
+        if (this.pieceHopIndex < 8) {
+          this.pieceHopIndex++;
+          const next = this.getReservePieceTop(this.pieceHopPlayer, this.pieceHopIndex);
+          this.pieceHopFromX = d.root.position.x;
+          this.pieceHopFromY = this.pieceHopToY;
+          this.pieceHopFromZ = d.root.position.z;
+          this.pieceHopToX = next.x;
+          this.pieceHopToY = next.y;
+          this.pieceHopToZ = next.z;
+          this.pieceHopPhase = 'jump';
+          this.pieceHopPhaseStart = t;
+          this.pieceHopPhaseDur = 0.46;
+        } else {
+          // Cheerful final hop off the 9th resting piece onto the front clearing!
+          const side = this.pieceHopPlayer === 'light' ? -1 : 1;
+          this.pieceHopFromX = d.root.position.x;
+          this.pieceHopFromY = this.pieceHopToY;
+          this.pieceHopFromZ = d.root.position.z;
+          this.pieceHopToX = side * 4.95;
+          this.pieceHopToY = d.homePos.y;
+          this.pieceHopToZ = 4.95;
+          this.pieceHopPhase = 'exit';
+          this.pieceHopPhaseStart = t;
+          this.pieceHopPhaseDur = 0.56;
+          this.spawnSpark(_pos.set(this.pieceHopFromX, this.pieceHopFromY + 0.5, this.pieceHopFromZ));
+        }
+      }
+      return;
+    }
+
+    // exit: leap down cleanly onto the meadow and resume free roaming
+    const arc = Math.sin(u * Math.PI) * 0.78;
+    d.root.position.x = THREE.MathUtils.lerp(this.pieceHopFromX, this.pieceHopToX, u);
+    d.root.position.z = THREE.MathUtils.lerp(this.pieceHopFromZ, this.pieceHopToZ, u);
+    d.root.position.y = THREE.MathUtils.lerp(this.pieceHopFromY, this.pieceHopToY, u) + arc;
+    d.roamX = d.root.position.x;
+    d.roamZ = d.root.position.z;
+    d.leftArm.rotation.x = THREE.MathUtils.damp(d.leftArm.rotation.x, -1.65, 12, dt);
+    d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, -1.65, 12, dt);
+
+    if (u >= 1) {
+      d.roamWaitUntil = t + 1.2 + Math.random() * 1.4;
+      d.roamWaypoints.length = 0;
+      d.roamWpIdx = 0;
+      d.roamFaceYaw = d.root.rotation.y;
+      d.roamStuckTime = 0;
+      this.pieceHopDwarfId = null;
+      this.pieceHopPhase = 'idle';
+      this.pieceHopNextAt = t + 14.0 + Math.random() * 10.0;
     }
   }
 
@@ -7128,6 +7463,7 @@ export class CharacterDirector {
     // Pre-match free clearing roaming: all 7 dwarfs wander across the entire forest clearing instead of lining up
     if (
       !fleeSpot &&
+      this.pieceHopDwarfId !== d.id &&
       this.waitingForFirstMove &&
       this.gameEndState === 'none' &&
       !this.boardDanceActive &&
@@ -7138,6 +7474,9 @@ export class CharacterDirector {
         d.roamInitialized = true;
         d.roamX = d.root.position.x;
         d.roamZ = d.root.position.z;
+        d.roamLastCheckX = d.root.position.x;
+        d.roamLastCheckZ = d.root.position.z;
+        d.roamStuckTime = 0;
         d.roamWaitUntil = t + d.index * 0.18;
       }
 
@@ -7146,11 +7485,52 @@ export class CharacterDirector {
         const rdx = wp.x - d.root.position.x;
         const rdz = wp.z - d.root.position.z;
         const rDist = Math.hypot(rdx, rdz);
-        if (rDist <= 0.18) {
+        // Stuck detector: if blocked on the right/left side by another dwarf, chair, or boundary, immediately change walking direction!
+        const moved = Math.hypot(d.root.position.x - d.roamLastCheckX, d.root.position.z - d.roamLastCheckZ);
+        if (moved > 0.2) {
+          d.roamLastCheckX = d.root.position.x;
+          d.roamLastCheckZ = d.root.position.z;
+          d.roamStuckTime = 0;
+        } else {
+          d.roamStuckTime += dt;
+        }
+
+        if (d.roamStuckTime > 1.05) {
+          d.roamStuckTime = 0;
+          d.roamWaypoints.length = 0;
+          d.roamWpIdx = 0;
+          const forceOppositeSide = d.root.position.x > 2.5 ? -1 : d.root.position.x < -2.5 ? 1 : 0;
+          let escX = -d.root.position.x * 0.6;
+          let escZ = d.root.position.z > 0 ? -3.0 : 1.5;
+          let bestEscScore = -1e9;
+          for (let attempt = 0; attempt < 14; attempt++) {
+            const spot = CLEARING_ROAM_SPOTS[Math.floor(Math.random() * CLEARING_ROAM_SPOTS.length)];
+            const sx = spot[0] + (Math.random() - 0.5) * 0.35;
+            const sz = spot[1] + (Math.random() - 0.5) * 0.35;
+            if (forceOppositeSide === -1 && sx > 2.2) continue;
+            if (forceOppositeSide === 1 && sx < -2.2) continue;
+            const distSelf = Math.hypot(sx - d.root.position.x, sz - d.root.position.z);
+            if (distSelf < 2.6) continue;
+            const score = distSelf + Math.random() * 2.0;
+            if (score > bestEscScore) {
+              bestEscScore = score;
+              escX = sx;
+              escZ = sz;
+            }
+          }
+          d.roamTargetX = escX;
+          d.roamTargetZ = escZ;
+          d.roamWaypoints.push({ x: escX, z: escZ });
+          d.roamLastCheckX = d.root.position.x;
+          d.roamLastCheckZ = d.root.position.z;
+          d.roamFaceYaw = Math.atan2(escX - d.root.position.x, escZ - d.root.position.z);
+          d.roamActive = true;
+        } else if (rDist <= 0.18) {
           d.roamWpIdx++;
           if (d.roamWpIdx >= d.roamWaypoints.length) {
             d.roamWaypoints.length = 0;
             d.roamWpIdx = 0;
+            d.roamStuckTime = 0;
             d.roamX = d.root.position.x;
             d.roamZ = d.root.position.z;
             d.roamFaceYaw = Math.atan2(-d.roamX, -d.roamZ + 2.5) + (Math.random() - 0.5) * 1.1;
@@ -7201,20 +7581,12 @@ export class CharacterDirector {
         d.roamTargetX = bestX;
         d.roamTargetZ = bestZ;
         d.roamWaypoints.length = 0;
-        const curX = d.root.position.x;
-        const curZ = d.root.position.z;
-        // Route safely behind the board when crossing left <-> right or leaving flank pockets
-        if ((curZ > -4.6 || bestZ > -4.6) && Math.sign(curX) !== Math.sign(bestX)) {
-          const cSideX = curX < 0 ? -5.85 : 5.85;
-          const bSideX = bestX < 0 ? -5.85 : 5.85;
-          d.roamWaypoints.push({ x: cSideX, z: -5.55 }, { x: bSideX, z: -5.85 });
-        } else if (curZ > -4.7 && Math.abs(curX) > 4.9) {
-          d.roamWaypoints.push({ x: curX < 0 ? -5.85 : 5.85, z: -5.55 });
-        } else if (bestZ > -4.7 && Math.abs(bestX) > 4.9) {
-          d.roamWaypoints.push({ x: bestX < 0 ? -5.85 : 5.85, z: -5.55 });
-        }
+        // Direct roaming path across the board, lower/left/right edges, and clearing
         d.roamWaypoints.push({ x: bestX, z: bestZ });
         d.roamWpIdx = 0;
+        d.roamLastCheckX = d.root.position.x;
+        d.roamLastCheckZ = d.root.position.z;
+        d.roamStuckTime = 0;
         d.roamActive = true;
       }
     }
@@ -7776,7 +8148,21 @@ export class CharacterDirector {
       d.root.rotation.y = THREE.MathUtils.damp(d.root.rotation.y, rootRotY, moveDamp, dt);
     }
 
-    d.root.position.y = THREE.MathUtils.damp(d.root.position.y, d.homePos.y + yOff, 12, dt);
+    const baseSurfaceY =
+      this.waitingForFirstMove &&
+      this.gameEndState === 'none' &&
+      !this.boardDanceActive &&
+      d.idleAct !== 'pee' &&
+      d.idleAct !== 'tea' &&
+      d.idleAct !== 'sweep' &&
+      d.idleAct !== 'picktool' &&
+      d.idleAct !== 'settool' &&
+      d.idleAct !== 'pickaxe-strike' &&
+      d.idleAct !== 'read' &&
+      d.idleAct !== 'pipe'
+        ? this.getRoamSurfaceY(d.root.position.x, d.root.position.z, d.homePos.y)
+        : d.homePos.y;
+    d.root.position.y = THREE.MathUtils.damp(d.root.position.y, baseSurfaceY + yOff, 12, dt);
     d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, bodyX, 9, dt);
     d.body.rotation.z = THREE.MathUtils.damp(d.body.rotation.z, bodyZ, 9, dt);
     d.head.rotation.x = THREE.MathUtils.damp(d.head.rotation.x, headX, 9, dt);

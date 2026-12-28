@@ -51,7 +51,7 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
   const coordKey = coord ? `coord_${coord}` : null;
 
   const parts: ClipPart[] = [];
-  const push = (key: string, gapAfter = -0.025) => parts.push({ key, gapAfter });
+  const push = (key: string, gapAfter = 0.035) => parts.push({ key, gapAfter });
 
   switch (msg.key) {
     case 'welcome':
@@ -59,7 +59,7 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'thinking':
       if (seq === 0) {
-        push(dwarfKey, 0.03);
+        push(dwarfKey, 0.04);
         push('thinking_0_suf', 0);
       } else {
         push(`thinking_${seq}`, 0);
@@ -67,51 +67,51 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'place':
       if (seq === 0) {
-        push(dwarfKey, 0.02);
-        push('place_0_mid', -0.035);
+        push(dwarfKey, 0.04);
+        push('place_0_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       } else if (seq === 1) {
-        push('place_1_pre', -0.02);
-        push(dwarfKey, 0.025);
-        push('place_1_mid', -0.035);
+        push('place_1_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('place_1_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       } else {
-        push('place_2_pre', -0.02);
-        push(dwarfKey, 0.02);
-        push('place_2_mid', -0.035);
+        push('place_2_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('place_2_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'move':
       if (seq === 0) {
-        push(dwarfKey, 0.02);
-        push('move_0_mid', -0.035);
+        push(dwarfKey, 0.04);
+        push('move_0_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       } else if (seq === 1) {
-        push('move_1_pre', -0.02);
-        push(dwarfKey, 0.025);
-        push('move_1_mid', -0.035);
+        push('move_1_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('move_1_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       } else {
-        push('move_2_pre', -0.02);
-        push(dwarfKey, 0.025);
-        push('move_2_mid', -0.035);
+        push('move_2_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('move_2_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
     case 'throw':
       if (seq === 0) {
-        push('throw_0_pre', -0.035);
-        if (coordKey) push(coordKey, 0.025);
+        push('throw_0_pre', 0.035);
+        if (coordKey) push(coordKey, 0.04);
         push(dwarfKey, 0);
       } else if (seq === 1) {
-        push('throw_1_pre', -0.035);
-        if (coordKey) push(coordKey, 0.025);
+        push('throw_1_pre', 0.035);
+        if (coordKey) push(coordKey, 0.04);
         push(dwarfKey, 0);
       } else {
-        push('throw_2_pre', -0.02);
-        push(dwarfKey, 0.025);
-        push('throw_2_mid', -0.035);
+        push('throw_2_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('throw_2_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
@@ -119,18 +119,18 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       if (seq >= 3) {
         push(`mill_${seq}`, 0);
       } else if (seq === 0) {
-        push('mill_0_pre', -0.035);
-        if (coordKey) push(coordKey, 0.03);
-        push('mill_0_mid', -0.02);
+        push('mill_0_pre', 0.035);
+        if (coordKey) push(coordKey, 0.04);
+        push('mill_0_mid', 0.035);
         push(dwarfKey, 0);
       } else if (seq === 1) {
-        push('mill_1_pre', -0.035);
-        if (coordKey) push(coordKey, 0.04);
+        push('mill_1_pre', 0.035);
+        if (coordKey) push(coordKey, 0.045);
         push('mill_1_mid', 0);
       } else {
-        push('mill_2_pre', 0.02);
-        push(dwarfKey, -0.02);
-        push('mill_2_mid', -0.035);
+        push('mill_2_pre', 0.035);
+        push(dwarfKey, 0.035);
+        push('mill_2_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
@@ -138,16 +138,16 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       if (seq >= 3) {
         push(`doubleMill_${seq}`, 0);
       } else if (seq === 0) {
-        push('doubleMill_0_pre', -0.035);
-        if (coordKey) push(coordKey, 0.04);
+        push('doubleMill_0_pre', 0.035);
+        if (coordKey) push(coordKey, 0.045);
         push('doubleMill_0_mid', 0);
       } else if (seq === 1) {
-        push('doubleMill_1_pre', -0.015);
-        push(dwarfKey, 0.025);
-        push('doubleMill_1_mid', -0.035);
+        push('doubleMill_1_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('doubleMill_1_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       } else {
-        push('doubleMill_2_pre', -0.035);
+        push('doubleMill_2_pre', 0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
@@ -155,19 +155,19 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       if (seq >= 3) {
         push(`capture_${seq}`, 0);
       } else if (seq === 0) {
-        push(dwarfKey, 0.025);
-        push('capture_0_mid', -0.035);
+        push(dwarfKey, 0.04);
+        push('capture_0_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       } else if (seq === 1) {
-        push('capture_1_pre', -0.02);
-        push(dwarfKey, 0.025);
-        push('capture_1_mid', -0.035);
-        if (coordKey) push(coordKey, -0.025);
+        push('capture_1_pre', 0.03);
+        push(dwarfKey, 0.04);
+        push('capture_1_mid', 0.035);
+        if (coordKey) push(coordKey, 0.03);
         push('capture_1_suf', 0);
       } else {
-        push('capture_2_pre', 0.02);
-        push(dwarfKey, 0.02);
-        push('capture_2_mid', -0.035);
+        push('capture_2_pre', 0.035);
+        push(dwarfKey, 0.04);
+        push('capture_2_mid', 0.035);
         if (coordKey) push(coordKey, 0);
       }
       break;
@@ -176,8 +176,8 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       break;
     case 'playerCapture':
       if (seq === 0) {
-        push('playerCapture_0_pre', 0.02);
-        push(dwarfKey, 0.025);
+        push('playerCapture_0_pre', 0.035);
+        push(dwarfKey, 0.04);
         push('playerCapture_0_suf', 0);
       } else {
         push(`playerCapture_${seq}`, 0);
@@ -344,8 +344,8 @@ class AoedeLocalPlayer {
       this.activeSources.push(src);
 
       const isLast = i === valid.length - 1;
-      const nextStep = dur + (isLast ? 0 : part.gapAfter);
-      cursor += Math.max(0.06, nextStep);
+      const nextStep = dur + (isLast ? 0 : Math.max(0.02, part.gapAfter));
+      cursor += nextStep;
     }
 
     const totalMs = Math.max(200, (cursor - startTime + 0.08) * 1000);

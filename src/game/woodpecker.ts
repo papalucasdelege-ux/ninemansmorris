@@ -50,18 +50,18 @@ export class WoodpeckerDirector {
   private trunkRStart = 0.62;
   private trunkREnd = 0.62 * 0.36;
 
-  // Clear, naturally proportioned scale for the large left trunk (~17.6 units away, trunk diameter ~0.92)
-  // Built at ~0.76 local height -> 0.76 * 1.08 ≈ 0.82 world units tall (bold, crisp side profile!)
-  private static readonly WOODPECKER_SCALE = 1.08;
+  // Bold, readable scale for the visible left oak trunk (~20.6 units away on LeftBack)
+  // Built at ~0.76 local height -> 0.76 * 1.45 ≈ 1.10 world units tall (unmistakable side profile!)
+  private static readonly WOODPECKER_SCALE = 1.45;
 
-  // Right/board-facing flank normal so the woodpecker is viewed in vivid 3/4 profile pecking the dark bark
-  private readonly flankDir = new THREE.Vector3(0.92, 0, 0.39).normalize();
+  // Clean right-facing flank normal so the woodpecker is silhouetted sharply against the bright clearing beside the trunk
+  private readonly flankDir = new THREE.Vector3(0.96, 0, 0.28).normalize();
 
   private visible = true;
   private phase: WoodpeckerPhase = 'hidden';
   private phaseStart = 0;
   private phaseDur = 0;
-  private nextVisitAt = 3.5;
+  private nextVisitAt = 2.0;
 
   private trunkU = 0.3;
   private hitchStartU = 0.3;
@@ -115,7 +115,7 @@ export class WoodpeckerDirector {
     };
     this.leftMidCurve = makeOakCurve(-9.2, -1.65, -8.1, 5.8, -1.9);
     this.leftBackCurve = makeOakCurve(-8.65, -5.65, -7.55, 5.45, -5.25);
-    this.trunkCurve = this.leftMidCurve;
+    this.trunkCurve = this.leftBackCurve;
 
     this.buildWoodpecker();
     this.buildBarkChips();
@@ -148,12 +148,12 @@ export class WoodpeckerDirector {
 
   private buildWoodpecker(): void {
     // Great Spotted Woodpecker (Dendrocopos major) crisp storybook palette
-    const blackMat = this.mat(0x18191e, 0.62);
-    const whiteMat = this.mat(0xf2efe6, 0.84);
-    const creamMat = this.mat(0xe8e0cf, 0.88);
-    const crimsonMat = this.mat(0xc92a2a, 0.72);
-    const beakMat = this.mat(0x3a404a, 0.48, 0.16);
-    const footMat = this.mat(0x52565e, 0.82);
+    const blackMat = this.mat(0x16181f, 0.58);
+    const whiteMat = this.mat(0xfaf6ee, 0.76);
+    const creamMat = this.mat(0xf3ece0, 0.8);
+    const crimsonMat = this.mat(0xe02828, 0.65);
+    const beakMat = this.mat(0x454c58, 0.44, 0.18);
+    const footMat = this.mat(0x5a5f68, 0.78);
     const eyeMat = this.mat(0x09090b, 0.14);
     const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.materials.push(glintMat);
@@ -439,28 +439,23 @@ export class WoodpeckerDirector {
     if (this.phase === 'hidden') {
       this.birdGroup.visible = false;
       if (t >= this.nextVisitAt) {
-        const aspect = typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 1.77;
-        if (aspect < 1.48) {
-          this.trunkCurve = this.leftBackCurve;
-          this.trunkRStart = 0.58;
-          this.trunkREnd = 0.58 * 0.36;
-        } else {
-          this.trunkCurve = this.leftMidCurve;
-          this.trunkRStart = 0.62;
-          this.trunkREnd = 0.62 * 0.36;
-        }
-        this.trunkU = 0.24 + Math.random() * 0.12;
-        this.boutsRemaining = 2 + Math.floor(Math.random() * 2);
+        // Always use LeftBack so the woodpecker is clearly inside the left viewport on 16:9, 16:10, 3:2, and 4:3
+        // (LeftMid sits off-screen on narrower screens and hugs the extreme 7% edge even on 16:9!)
+        this.trunkCurve = this.leftBackCurve;
+        this.trunkRStart = 0.58;
+        this.trunkREnd = 0.58 * 0.36;
+        this.trunkU = 0.18 + Math.random() * 0.08;
+        this.boutsRemaining = 3;
         this.computeTrunkAnchor(this.trunkU, this._perchPos, this._perchQuat);
-        // Bounding approach from the upper-clearing sky directly onto the large left oak trunk
+        // Bounding approach across the open clearing right onto the visible left oak trunk
         this._arriveStart.set(
-          this._perchPos.x + 4.8,
-          this._perchPos.y + 2.4 + Math.random() * 0.7,
-          this._perchPos.z + 2.4
+          this._perchPos.x + 5.2,
+          this._perchPos.y + 2.4 + Math.random() * 0.6,
+          this._perchPos.z + 2.8
         );
         this.phase = 'arrive';
         this.phaseStart = t;
-        this.phaseDur = 0.95;
+        this.phaseDur = 1.15;
         this.birdGroup.visible = true;
       }
       return;
@@ -565,11 +560,11 @@ export class WoodpeckerDirector {
         } else {
           this.phase = 'depart';
           this.phaseStart = t;
-          this.phaseDur = 0.92;
+          this.phaseDur = 1.1;
           this._departEnd.set(
-            this._perchPos.x - 2.8,
+            this._perchPos.x + 3.4,
             this._perchPos.y + 3.2,
-            this._perchPos.z - 2.4
+            this._perchPos.z + 1.8
           );
         }
       }
@@ -611,7 +606,7 @@ export class WoodpeckerDirector {
     if (u >= 1) {
       this.birdGroup.visible = false;
       this.phase = 'hidden';
-      this.nextVisitAt = t + 14.0 + Math.random() * 14.0;
+      this.nextVisitAt = t + 8.0 + Math.random() * 7.0;
     }
   }
 
