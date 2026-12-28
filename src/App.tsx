@@ -530,8 +530,8 @@ export default function App() {
 
       {/* Minimal Top HUD Strip (unboxed editorial typography, unobstructed board center) */}
       {snapshot && (
-        <header className="pointer-events-none fixed left-0 right-0 top-0 z-20 flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 pt-3.5 sm:flex-nowrap sm:px-6 sm:pt-5">
-          {/* Top-Left: 3D Emblem, Wordmark, Fairy-Tale Subtitle & Live Piece Ledger */}
+        <header className="pointer-events-none fixed left-0 right-0 top-0 z-20 flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 pt-3.5 sm:px-6 sm:pt-5 xl:flex-nowrap">
+          {/* Top-Left: 3D Emblem, Wordmark & Fairy-Tale Subtitle */}
           <div className="pointer-events-auto flex min-w-0 flex-col gap-0.5">
             <div className="flex items-center gap-2.5 sm:gap-3">
               <img
@@ -553,25 +553,27 @@ export default function App() {
                 </p>
               </div>
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#cbb593]">
-              <span>{t.subtitle[snapshot.rules.variant]}</span>
-              <span aria-hidden="true">·</span>
-              <span
-                className={`font-mono-tabular whitespace-nowrap ${
-                  lightActive ? 'font-semibold text-[#f7d794]' : ''
-                }`}
-              >
-                {t.white} {snapshot.onBoardLight + snapshot.unplacedLight} ({t.handShort(snapshot.unplacedLight)})
-              </span>
-              <span aria-hidden="true">·</span>
-              <span
-                className={`font-mono-tabular whitespace-nowrap ${
-                  darkActive ? 'font-semibold text-[#f7d794]' : ''
-                }`}
-              >
-                {t.black} · {SNOW_WHITE_NAME[activeLang]} {snapshot.onBoardDark + snapshot.unplacedDark} ({t.handShort(snapshot.unplacedDark)})
-              </span>
-            </div>
+          </div>
+
+          {/* Top-Center: Game Information Line centered along the upper edge */}
+          <div className="pointer-events-auto order-3 flex w-full flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-center text-xs text-[#cbb593] xl:order-none xl:absolute xl:left-1/2 xl:top-5 xl:w-auto xl:-translate-x-1/2 xl:flex-nowrap xl:whitespace-nowrap">
+            <span>{t.subtitle[snapshot.rules.variant]}</span>
+            <span aria-hidden="true">·</span>
+            <span
+              className={`font-mono-tabular whitespace-nowrap ${
+                lightActive ? 'font-semibold text-[#f7d794]' : ''
+              }`}
+            >
+              {t.white} {snapshot.onBoardLight + snapshot.unplacedLight} ({t.handShort(snapshot.unplacedLight)})
+            </span>
+            <span aria-hidden="true">·</span>
+            <span
+              className={`font-mono-tabular whitespace-nowrap ${
+                darkActive ? 'font-semibold text-[#f7d794]' : ''
+              }`}
+            >
+              {t.black} · {SNOW_WHITE_NAME[activeLang]} {snapshot.onBoardDark + snapshot.unplacedDark} ({t.handShort(snapshot.unplacedDark)})
+            </span>
           </div>
 
           {/* Top-Right: Language Switcher, Compact Drawer Triggers & Snow White Avatar */}

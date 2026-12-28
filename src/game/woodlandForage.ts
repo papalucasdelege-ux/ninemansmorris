@@ -95,7 +95,7 @@ interface ChaserState {
   swipeYaw: number;
 }
 
-// Fallen oak stick spots (right meadow & back-right clearing — clear of board, side pieces, & well inside camera frame)
+// Fallen oak stick spots spread across right, lower-right, front, & back clearing
 const STICK_SPOTS: ReadonlyArray<[number, number, number, number]> = [
   [5.55, -5.15, 0.42, 1.0],
   [5.25, -6.45, -1.12, 0.92],
@@ -104,6 +104,10 @@ const STICK_SPOTS: ReadonlyArray<[number, number, number, number]> = [
   [6.48, -3.55, 1.38, 0.98],
   [6.35, -1.05, -0.62, 0.95],
   [4.95, -6.95, 0.25, 1.04],
+  [5.95, 2.15, 0.88, 0.96],
+  [4.55, 4.95, -0.45, 1.02],
+  [2.15, 5.15, 1.12, 0.94],
+  [5.35, -0.45, -0.92, 0.98],
 ];
 
 // 14 vibrant wildflowers disseminated throughout the visible screen around the board
@@ -863,15 +867,19 @@ export class WoodlandForageDirector {
 
   private updateButterflies(t: number, dt: number): void {
     for (const b of this.butterflies) {
-      let tx = b.centerX + Math.sin(t * b.freqX + b.phase) * b.radiusX;
-      let tz = b.centerZ + Math.sin(t * b.freqZ + b.phase * 1.3) * b.radiusZ;
-      let ty = b.baseY + Math.sin(t * 2.1 + b.phase) * 0.24;
+      const tx = this.continuousMode
+        ? Math.sin(t * b.freqX * 0.65 + b.phase) * 5.6
+        : b.centerX + Math.sin(t * b.freqX + b.phase) * b.radiusX;
+      const tz = this.continuousMode
+        ? -1.1 + Math.cos(t * b.freqZ * 0.58 + b.phase * 1.3) * 5.5
+        : b.centerZ + Math.sin(t * b.freqZ + b.phase * 1.3) * b.radiusZ;
+      const ty = b.baseY + Math.sin(t * 2.1 + b.phase) * 0.24;
 
       if (b.startleTimer > 0) {
         b.startleTimer = Math.max(0, b.startleTimer - dt);
         b.pos.addScaledVector(b.startleVel, dt);
-        b.pos.x = THREE.MathUtils.clamp(b.pos.x, -4.8, 4.8);
-        b.pos.z = THREE.MathUtils.clamp(b.pos.z, -7.15, -5.05);
+        b.pos.x = THREE.MathUtils.clamp(b.pos.x, -6.2, 6.2);
+        b.pos.z = THREE.MathUtils.clamp(b.pos.z, -7.15, this.continuousMode ? 4.85 : -5.05);
         b.pos.y = THREE.MathUtils.clamp(b.pos.y, 1.05, 2.35);
       } else {
         const dx = tx - b.pos.x;
@@ -1218,9 +1226,13 @@ export class WoodlandForageDirector {
 
     const bf = this.butterflies[this.chaser.targetButterfly];
     if (this.chaser.phase === 'run-to-butterfly') {
-      // Target point comfortably behind the board edge inside the visible frame
-      const tx = THREE.MathUtils.clamp(bf.pos.x, -4.1, 4.1);
-      const tz = THREE.MathUtils.clamp(bf.pos.z, -7.05, -5.15);
+      // In non-match mode, chase butterflies across the total clearing & board; during matches stay behind the board
+      const tx = this.continuousMode
+        ? THREE.MathUtils.clamp(bf.pos.x, -6.1, 6.1)
+        : THREE.MathUtils.clamp(bf.pos.x, -4.1, 4.1);
+      const tz = this.continuousMode
+        ? THREE.MathUtils.clamp(bf.pos.z, -7.05, 4.85)
+        : THREE.MathUtils.clamp(bf.pos.z, -7.05, -5.15);
       const dx = tx - d.root.position.x;
       const dz = tz - d.root.position.z;
       const dist = Math.hypot(dx, dz);
@@ -1231,7 +1243,13 @@ export class WoodlandForageDirector {
         d.root.position.x += (dx / dist) * step;
         d.root.position.z += (dz / dist) * step;
         this.dampYaw(d.root, Math.atan2(dx, dz), dt, 12);
-        d.root.position.y = d.homePos.y + Math.abs(Math.sin(sprint)) * 0.16;
+        let baseY = d.homePos.y;
+        if (this.continuousMode) {
+          const cheb = Math.max(Math.abs(d.root.position.x), Math.abs(d.root.position.z));
+          if (cheb <= BOARD_HALF_SIZE) baseY = BOARD_SURFACE_Y + 0.06;
+          else if (cheb <= BOARD_OUTER_HALF_SIZE + 0.14) baseY = 0.472;
+        }
+        d.root.position.y = baseY + Math.abs(Math.sin(sprint)) * 0.16;
         d.body.rotation.x = THREE.MathUtils.damp(d.body.rotation.x, 0.24, 10, dt);
         d.body.rotation.z = Math.sin(sprint) * 0.12;
         d.head.rotation.x = THREE.MathUtils.damp(d.head.rotation.x, -0.22, 10, dt);
@@ -1253,12 +1271,18 @@ export class WoodlandForageDirector {
     } else if (this.chaser.phase === 'swipe') {
       const k = Math.min(1, (t - this.chaser.phaseStart) / this.chaser.phaseDur);
       const hop = Math.sin(k * Math.PI) * 0.34;
-      d.root.position.y = d.homePos.y + hop;
+      let baseY = d.homePos.y;
+      if (this.continuousMode) {
+        const cheb = Math.max(Math.abs(d.root.position.x), Math.abs(d.root.position.z));
+        if (cheb <= BOARD_HALF_SIZE) baseY = BOARD_SURFACE_Y + 0.06;
+        else if (cheb <= BOARD_OUTER_HALF_SIZE + 0.14) baseY = 0.472;
+      }
+      d.root.position.y = baseY + hop;
       d.root.position.x = this.chaser.swipeStartX + Math.sin(this.chaser.swipeYaw) * k * 0.28;
       d.root.position.z = THREE.MathUtils.clamp(
         this.chaser.swipeStartZ + Math.cos(this.chaser.swipeYaw) * k * 0.28,
         -7.1,
-        -5.05
+        this.continuousMode ? 4.95 : -5.05
       );
       this.dampYaw(d.root, this.chaser.swipeYaw, dt, 14);
       // Sweeping arc from overhead down in front

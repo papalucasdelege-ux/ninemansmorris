@@ -107,6 +107,8 @@ interface DwarfEntity extends ArticulatedRig {
   roamLastCheckX: number;
   roamLastCheckZ: number;
   roamStuckTime: number;
+  roamSector: number;
+  roamPauseAct: number;
 }
 
 interface DwarfTask {
@@ -535,7 +537,7 @@ export class CharacterDirector {
   private pieceHopToX = 0;
   private pieceHopToY = 0.24;
   private pieceHopToZ = 0;
-  private pieceHopNextAt = 5.5;
+  private pieceHopNextAt = 2.2;
   private pieceHopCursor = 0;
   private swCottagePhase:
     | 'idle'
@@ -1482,8 +1484,8 @@ export class CharacterDirector {
         idleAct: 'signature',
         idleActStart: 0,
         idleActDuration: 0,
-        // Start lively right away with staggered timing so every dwarf joins his own activity while waiting
-        idleNextActAt: [1.0, 0.5, 1.8, 2.2, 2.8, 0.3, 1.2][idx % 7],
+        // Let all 7 dwarfs disperse across the board & total clearing first before starting stationary idle acts
+        idleNextActAt: [8.5, 11.5, 14.0, 17.0, 19.5, 10.0, 15.5][idx % 7],
         stillUntil: 0,
         lastIdleAct: 'signature',
         coughSoundPlayed: false,
@@ -1518,6 +1520,8 @@ export class CharacterDirector {
         roamLastCheckX: homePos.x,
         roamLastCheckZ: homePos.z,
         roamStuckTime: 0,
+        roamSector: -1,
+        roamPauseAct: idx % 6,
       });
     });
   }
@@ -3972,13 +3976,14 @@ export class CharacterDirector {
     if (waiting) {
       this.swNextCottageAt = this.lastAnimTime + 8.5 + Math.random() * 4.0;
       this.swStrollNextAt = this.lastAnimTime + 2.0;
-      this.pieceHopNextAt = this.lastAnimTime + 5.5;
+      this.pieceHopNextAt = this.lastAnimTime + 2.4;
       this.pieceHopDwarfId = null;
       this.pieceHopPhase = 'idle';
       for (const d of this.dwarfs) {
         d.roamInitialized = false;
         d.roamWaitUntil = 0;
         d.roamStuckTime = 0;
+        d.roamSector = -1;
       }
     } else {
       // Cancel any in-progress resting-piece hopping cleanly
@@ -5110,7 +5115,10 @@ export class CharacterDirector {
     if (this.pieceHopDwarfId === null) {
       if (t < this.pieceHopNextAt) return;
       const hopperOrder: DwarfId[] = ['dopey', 'happy', 'bashful', 'sneezy', 'grumpy', 'doc', 'sleepy'];
+      const lockedActs = new Set<DwarfIdleAct>(['pee', 'tea', 'read', 'pipe', 'sweep', 'pickaxe-strike']);
       let chosen: DwarfEntity | undefined;
+      let chosenCursor = this.pieceHopCursor;
+      // Pass 1: prefer a completely free dwarf not currently foraging or in a social scene
       for (let i = 0; i < hopperOrder.length; i++) {
         const candidateId = hopperOrder[(this.pieceHopCursor + i) % hopperOrder.length];
         const cand = this.dwarfs.find((dw) => dw.id === candidateId);
@@ -5120,17 +5128,46 @@ export class CharacterDirector {
           !cand.task &&
           cand.idleAct === 'signature' &&
           cand.reactionKind === 'none' &&
+          !this.forageDirector.isDwarfActive(cand.id) &&
           !this.isDwarfInSocialScene(cand)
         ) {
           chosen = cand;
-          this.pieceHopCursor = (this.pieceHopCursor + i + 1) % hopperOrder.length;
+          chosenCursor = (this.pieceHopCursor + i + 1) % hopperOrder.length;
           break;
         }
       }
+      // Pass 2: if everyone is busy with light idle acts or foraging, borrow one cleanly so the hop sequence always shows!
       if (!chosen) {
-        this.pieceHopNextAt = t + 2.0;
+        for (let i = 0; i < hopperOrder.length; i++) {
+          const candidateId = hopperOrder[(this.pieceHopCursor + i) % hopperOrder.length];
+          const cand = this.dwarfs.find((dw) => dw.id === candidateId);
+          if (
+            cand &&
+            cand.root.visible &&
+            !cand.task &&
+            !lockedActs.has(cand.idleAct) &&
+            cand.reactionKind === 'none' &&
+            !this.isDwarfInSocialScene(cand)
+          ) {
+            chosen = cand;
+            chosenCursor = (this.pieceHopCursor + i + 1) % hopperOrder.length;
+            break;
+          }
+        }
+      }
+      if (!chosen) {
+        this.pieceHopNextAt = t + 1.5;
         return;
       }
+      if (this.forageDirector.isDwarfActive(chosen.id)) {
+        this.forageDirector.cancelDwarf(chosen.id);
+      }
+      if (chosen.idleAct !== 'signature') {
+        this.resetDwarfHat(chosen);
+        this.resetDwarfArmScales(chosen);
+        chosen.idleAct = 'signature';
+      }
+      this.pieceHopCursor = chosenCursor;
       this.pieceHopDwarfId = chosen.id;
       this.pieceHopPlayer = this.pieceHopCursor % 2 === 1 ? 'light' : 'dark';
       this.pieceHopIndex = 0;
@@ -5144,15 +5181,15 @@ export class CharacterDirector {
       const dist = Math.hypot(this.pieceHopToX - this.pieceHopFromX, this.pieceHopToZ - this.pieceHopFromZ);
       this.pieceHopPhase = 'approach';
       this.pieceHopPhaseStart = t;
-      this.pieceHopPhaseDur = THREE.MathUtils.clamp(dist / 1.85, 0.9, 5.2);
+      this.pieceHopPhaseDur = THREE.MathUtils.clamp(dist / 2.45, 0.65, 3.0);
       return;
     }
 
     const d = this.dwarfs.find((dw) => dw.id === this.pieceHopDwarfId);
-    if (!d || d.task || !d.root.visible || d.idleAct !== 'signature') {
+    if (!d || d.task || !d.root.visible) {
       this.pieceHopDwarfId = null;
       this.pieceHopPhase = 'idle';
-      this.pieceHopNextAt = t + 8.0;
+      this.pieceHopNextAt = t + 5.0;
       return;
     }
 
@@ -5164,10 +5201,10 @@ export class CharacterDirector {
       const px = THREE.MathUtils.lerp(this.pieceHopFromX, this.pieceHopToX, ease);
       const pz = THREE.MathUtils.lerp(this.pieceHopFromZ, this.pieceHopToZ, ease);
       const baseY = this.getRoamSurfaceY(px, pz, d.homePos.y);
-      const stride = t * 11.5 + d.index;
+      const stride = t * 12.2 + d.index;
       d.root.position.x = px;
       d.root.position.z = pz;
-      d.root.position.y = THREE.MathUtils.damp(d.root.position.y, baseY + Math.abs(Math.sin(stride)) * 0.11, 14, dt);
+      d.root.position.y = THREE.MathUtils.damp(d.root.position.y, baseY + Math.abs(Math.sin(stride)) * 0.12, 14, dt);
       const dx = this.pieceHopToX - this.pieceHopFromX;
       const dz = this.pieceHopToZ - this.pieceHopFromZ;
       if (Math.hypot(dx, dz) > 0.05) {
@@ -5192,13 +5229,13 @@ export class CharacterDirector {
         this.pieceHopToZ = target.z;
         this.pieceHopPhase = 'jump';
         this.pieceHopPhaseStart = t;
-        this.pieceHopPhaseDur = 0.46;
+        this.pieceHopPhaseDur = 0.44;
       }
       return;
     }
 
     if (this.pieceHopPhase === 'jump') {
-      const arc = Math.sin(u * Math.PI) * 0.72;
+      const arc = Math.sin(u * Math.PI) * 0.82;
       d.root.position.x = THREE.MathUtils.lerp(this.pieceHopFromX, this.pieceHopToX, u);
       d.root.position.z = THREE.MathUtils.lerp(this.pieceHopFromZ, this.pieceHopToZ, u);
       d.root.position.y = THREE.MathUtils.lerp(this.pieceHopFromY, this.pieceHopToY, u) + arc;
@@ -5219,16 +5256,20 @@ export class CharacterDirector {
 
       if (u >= 1) {
         this.onPieceHopLand?.(this.pieceHopPlayer, this.pieceHopIndex);
+        this.spawnDustMotes(_pos.set(this.pieceHopToX, this.pieceHopToY - 0.02, this.pieceHopToZ), 5, false);
+        if (this.pieceHopIndex === 0 || this.pieceHopIndex === 4 || this.pieceHopIndex === 8) {
+          this.spawnSpark(_pos.set(this.pieceHopToX, this.pieceHopToY + 0.35, this.pieceHopToZ));
+        }
         this.pieceHopPhase = 'land';
         this.pieceHopPhaseStart = t;
-        this.pieceHopPhaseDur = this.pieceHopIndex >= 8 ? 0.42 : 0.22;
+        this.pieceHopPhaseDur = this.pieceHopIndex >= 8 ? 0.44 : 0.24;
       }
       return;
     }
 
     if (this.pieceHopPhase === 'land') {
       // Quick springy balance dip right on top of the wooden game piece
-      const dip = Math.sin(u * Math.PI) * 0.065;
+      const dip = Math.sin(u * Math.PI) * 0.07;
       d.root.position.x = this.pieceHopToX;
       d.root.position.z = this.pieceHopToZ;
       d.root.position.y = this.pieceHopToY - dip;
@@ -5251,14 +5292,14 @@ export class CharacterDirector {
           this.pieceHopToZ = next.z;
           this.pieceHopPhase = 'jump';
           this.pieceHopPhaseStart = t;
-          this.pieceHopPhaseDur = 0.46;
+          this.pieceHopPhaseDur = 0.44;
         } else {
           // Cheerful final hop off the 9th resting piece onto the front clearing!
           const side = this.pieceHopPlayer === 'light' ? -1 : 1;
           this.pieceHopFromX = d.root.position.x;
           this.pieceHopFromY = this.pieceHopToY;
           this.pieceHopFromZ = d.root.position.z;
-          this.pieceHopToX = side * 4.95;
+          this.pieceHopToX = side * 4.85;
           this.pieceHopToY = d.homePos.y;
           this.pieceHopToZ = 4.95;
           this.pieceHopPhase = 'exit';
@@ -5281,14 +5322,14 @@ export class CharacterDirector {
     d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, -1.65, 12, dt);
 
     if (u >= 1) {
-      d.roamWaitUntil = t + 1.2 + Math.random() * 1.4;
+      d.roamWaitUntil = t + 0.9 + Math.random() * 1.1;
       d.roamWaypoints.length = 0;
       d.roamWpIdx = 0;
       d.roamFaceYaw = d.root.rotation.y;
       d.roamStuckTime = 0;
       this.pieceHopDwarfId = null;
       this.pieceHopPhase = 'idle';
-      this.pieceHopNextAt = t + 14.0 + Math.random() * 10.0;
+      this.pieceHopNextAt = t + 9.0 + Math.random() * 6.0;
     }
   }
 
@@ -5870,7 +5911,7 @@ export class CharacterDirector {
         d.idleActStart = t;
         d.idleActDuration = 2.8;
       } else if (t >= d.idleNextActAt && (this.waitingForFirstMove || t >= d.stillUntil)) {
-        const maxIdleConcurrent = this.waitingForFirstMove ? 5 : 2;
+        const maxIdleConcurrent = 2;
         if (
           this.socialScene !== null ||
           this.countActiveIdleActs(d.id) >= maxIdleConcurrent
@@ -5921,7 +5962,8 @@ export class CharacterDirector {
             this.initialReadDone = true;
             if (d.toolGroup && !d.toolIsDown) d.toolGroup.visible = false;
           } else if (nextAct === 'sweep') {
-            d.idleActDuration = 24.0;
+            // 22.2s sweeping + calm 5.4s walk back to the lineup (was only 1.8s)
+            d.idleActDuration = 27.6;
             this.sweepDustCooldown = 0;
             this.sweepMoteCooldown = 0;
             this.sweepLastStrokeSign = 0;
@@ -7275,19 +7317,27 @@ export class CharacterDirector {
             }
           }
         } else {
-          // Smooth return arc back over the dark outer rail to homePos
+          // Relaxed, slower return walk back over the dark outer rail to homePos (5.4s total)
           this.sweepScrubbingSpot = false;
           const k = Math.min(1, (elapsed - sweepEnd) / Math.max(0.001, totalDur - sweepEnd));
           const ease = k * k * (3 - 2 * k);
-          const railArc = Math.sin(k * Math.PI) * 0.42;
+          const railArc = Math.sin(k * Math.PI) * 0.34;
+          const walkWave = Math.sin(k * Math.PI * 10);
           posX = THREE.MathUtils.lerp(this.sweepSafeX, d.homePos.x, ease);
           posZ = THREE.MathUtils.lerp(this.sweepSafeZ, d.homePos.z, ease);
           yOff =
-            THREE.MathUtils.lerp(this.sweepSafeY - d.homePos.y, 0, ease) + railArc;
-          rootRotY = THREE.MathUtils.lerp(d.root.rotation.y, d.homeRotY, ease);
-          rArmX = THREE.MathUtils.lerp(-0.5, 0, ease);
-          rArmZ = THREE.MathUtils.lerp(0.22, 0.1, ease);
-          bodyX = 0.16 * (1 - ease);
+            THREE.MathUtils.lerp(this.sweepSafeY - d.homePos.y, 0, ease) +
+            railArc +
+            Math.abs(walkWave) * 0.06 * (1 - k * 0.35);
+          const retDx = d.homePos.x - this.sweepSafeX;
+          const retDz = d.homePos.z - this.sweepSafeZ;
+          const walkYaw = Math.hypot(retDx, retDz) > 0.08 ? Math.atan2(retDx, retDz) : d.homeRotY;
+          rootRotY = k < 0.78 ? walkYaw : THREE.MathUtils.lerp(walkYaw, d.homeRotY, (k - 0.78) / 0.22);
+          rArmX = THREE.MathUtils.lerp(-0.46, 0, ease);
+          rArmZ = THREE.MathUtils.lerp(0.2, 0.1, ease);
+          lArmX = walkWave * 0.36 * (1 - k * 0.5);
+          bodyX = 0.11 * (1 - ease);
+          bodyZ = walkWave * 0.055 * (1 - k * 0.5);
         }
       } else if (d.idleAct === 'pickaxe-strike' && d.id === 'grumpy') {
         // Furious Grumpy storms onto the board when Snow White loses a piece and strikes once with his pickaxe!
@@ -7476,7 +7526,7 @@ export class CharacterDirector {
       return;
     }
 
-    // Pre-match free clearing roaming: all 7 dwarfs wander across the entire forest clearing & board instead of lining up
+    // Pre-match free clearing roaming: all 7 dwarfs disperse across ALL 8 clearing sectors & board with diverse pause activities
     if (
       !fleeSpot &&
       this.pieceHopDwarfId !== d.id &&
@@ -7486,6 +7536,54 @@ export class CharacterDirector {
       d.idleAct === 'signature' &&
       d.reactionKind === 'none'
     ) {
+      const getSector = (sx: number, sz: number): number => {
+        if (sz < -4.6) return sx < 0 ? 0 : 1; // back-left / back-right meadow
+        if (sz > 3.65) return sx < 0 ? 6 : 7; // front-left / front-right apron & rail
+        if (sx < -3.95) return 2; // left flank & rail
+        if (sx > 3.95) return 3; // right flank & rail
+        return sz < -0.5 ? 4 : 5; // upper board / lower board
+      };
+
+      const pickDiverseSpot = (preferredSector: number | null): { x: number; z: number; sector: number } => {
+        let bestX = d.homePos.x;
+        let bestZ = d.homePos.z;
+        let bestSector = 0;
+        let bestScore = -1e9;
+        for (let attempt = 0; attempt < 26; attempt++) {
+          const spot = CLEARING_ROAM_SPOTS[Math.floor(Math.random() * CLEARING_ROAM_SPOTS.length)];
+          const sx = spot[0] + (Math.random() - 0.5) * 0.35;
+          const sz = spot[1] + (Math.random() - 0.5) * 0.35;
+          const sec = getSector(sx, sz);
+          if (preferredSector !== null && sec !== preferredSector && attempt < 18) continue;
+          const fromSelf = Math.hypot(sx - d.root.position.x, sz - d.root.position.z);
+          if (preferredSector === null && fromSelf < 2.1 && attempt < 20) continue;
+          let minOther = 99;
+          let sectorOccupied = false;
+          for (let oi = 0; oi < this.dwarfs.length; oi++) {
+            const other = this.dwarfs[oi];
+            if (other.id === d.id) continue;
+            const od = Math.hypot(sx - other.roamTargetX, sz - other.roamTargetZ);
+            if (od < minOther) minOther = od;
+            if (other.roamSector === sec) sectorOccupied = true;
+          }
+          const sameSectorPenalty = sec === d.roamSector ? -2.4 : 0;
+          const occupiedPenalty = sectorOccupied ? -2.1 : 1.6;
+          const score =
+            Math.min(minOther, 4.8) * 1.45 +
+            Math.min(fromSelf, 8.0) * 0.28 +
+            occupiedPenalty +
+            sameSectorPenalty +
+            Math.random() * 0.7;
+          if (score > bestScore) {
+            bestScore = score;
+            bestX = sx;
+            bestZ = sz;
+            bestSector = sec;
+          }
+        }
+        return { x: bestX, z: bestZ, sector: bestSector };
+      };
+
       if (!d.roamInitialized) {
         d.roamInitialized = true;
         d.roamX = d.root.position.x;
@@ -7493,7 +7591,17 @@ export class CharacterDirector {
         d.roamLastCheckX = d.root.position.x;
         d.roamLastCheckZ = d.root.position.z;
         d.roamStuckTime = 0;
-        d.roamWaitUntil = t + d.index * 0.18;
+        // Immediately fan all 7 dwarfs out across distinct sectors covering the total clearing & board
+        const initialSectorOrder = [2, 5, 4, 6, 0, 3, 7];
+        const firstPick = pickDiverseSpot(initialSectorOrder[d.index % initialSectorOrder.length]);
+        d.roamTargetX = firstPick.x;
+        d.roamTargetZ = firstPick.z;
+        d.roamSector = firstPick.sector;
+        d.roamWaypoints.length = 0;
+        d.roamWaypoints.push({ x: firstPick.x, z: firstPick.z });
+        d.roamWpIdx = 0;
+        d.roamWaitUntil = 0;
+        d.roamActive = true;
       }
 
       if (d.roamWaypoints.length > 0 && d.roamWpIdx < d.roamWaypoints.length) {
@@ -7501,7 +7609,7 @@ export class CharacterDirector {
         const rdx = wp.x - d.root.position.x;
         const rdz = wp.z - d.root.position.z;
         const rDist = Math.hypot(rdx, rdz);
-        // Stuck detector: if blocked on the right/left side by another dwarf, chair, or boundary, immediately change walking direction!
+        // Stuck detector: if blocked on any side by another dwarf, chair, or boundary, immediately change walking direction!
         const moved = Math.hypot(d.root.position.x - d.roamLastCheckX, d.root.position.z - d.roamLastCheckZ);
         if (moved > 0.2) {
           d.roamLastCheckX = d.root.position.x;
@@ -7518,8 +7626,9 @@ export class CharacterDirector {
           const forceOppositeSide = d.root.position.x > 2.5 ? -1 : d.root.position.x < -2.5 ? 1 : 0;
           let escX = -d.root.position.x * 0.6;
           let escZ = d.root.position.z > 0 ? -3.0 : 1.5;
+          let escSector = getSector(escX, escZ);
           let bestEscScore = -1e9;
-          for (let attempt = 0; attempt < 14; attempt++) {
+          for (let attempt = 0; attempt < 16; attempt++) {
             const spot = CLEARING_ROAM_SPOTS[Math.floor(Math.random() * CLEARING_ROAM_SPOTS.length)];
             const sx = spot[0] + (Math.random() - 0.5) * 0.35;
             const sz = spot[1] + (Math.random() - 0.5) * 0.35;
@@ -7532,10 +7641,12 @@ export class CharacterDirector {
               bestEscScore = score;
               escX = sx;
               escZ = sz;
+              escSector = getSector(sx, sz);
             }
           }
           d.roamTargetX = escX;
           d.roamTargetZ = escZ;
+          d.roamSector = escSector;
           d.roamWaypoints.push({ x: escX, z: escZ });
           d.roamLastCheckX = d.root.position.x;
           d.roamLastCheckZ = d.root.position.z;
@@ -7550,17 +7661,19 @@ export class CharacterDirector {
             d.roamX = d.root.position.x;
             d.roamZ = d.root.position.z;
             d.roamFaceYaw = Math.atan2(-d.roamX, -d.roamZ + 2.5) + (Math.random() - 0.5) * 1.1;
-            d.roamWaitUntil = t + 3.2 + Math.random() * 4.2;
+            d.roamPauseAct = (d.roamPauseAct + 1 + Math.floor(Math.random() * 2)) % 6;
+            d.roamWaitUntil = t + 2.6 + Math.random() * 2.4;
           }
         } else {
-          const step = Math.min(rDist, d.roamSpeed * dt);
+          const walkSpeed = d.roamSpeed * 1.28;
+          const step = Math.min(rDist, walkSpeed * dt);
           posX = d.root.position.x + (rdx / rDist) * step;
           posZ = d.root.position.z + (rdz / rDist) * step;
           d.roamX = posX;
           d.roamZ = posZ;
           rootRotY = Math.atan2(rdx, rdz);
           d.roamFaceYaw = rootRotY;
-          const stride = t * (8.2 + d.roamSpeed * 2.2) + d.index * 1.3;
+          const stride = t * (8.4 + walkSpeed * 2.2) + d.index * 1.3;
           yOff = Math.abs(Math.sin(stride)) * 0.1;
           bodyX = 0.08;
           bodyZ = Math.sin(stride) * 0.09;
@@ -7570,36 +7683,67 @@ export class CharacterDirector {
           roamDirectMove = true;
           moveDamp = 10.5;
         }
-      } else if (t >= d.roamWaitUntil) {
-        // Pick a fresh distant clearing spot well separated from all other dwarfs & Snow White
-        let bestX = d.homePos.x;
-        let bestZ = d.homePos.z;
-        let bestScore = -1e9;
-        for (let attempt = 0; attempt < 12; attempt++) {
-          const spot = CLEARING_ROAM_SPOTS[Math.floor(Math.random() * CLEARING_ROAM_SPOTS.length)];
-          const sx = spot[0] + (Math.random() - 0.5) * 0.35;
-          const sz = spot[1] + (Math.random() - 0.5) * 0.35;
-          const fromSelf = Math.hypot(sx - d.root.position.x, sz - d.root.position.z);
-          if (fromSelf < 2.2) continue;
-          let minOther = 99;
-          for (let oi = 0; oi < this.dwarfs.length; oi++) {
-            const other = this.dwarfs[oi];
-            if (other.id === d.id) continue;
-            const od = Math.hypot(sx - other.roamTargetX, sz - other.roamTargetZ);
-            if (od < minOther) minOther = od;
-          }
-          const score = Math.min(minOther, 4.0) * 1.4 + Math.min(fromSelf, 7.0) * 0.35 + Math.random() * 0.6;
-          if (score > bestScore) {
-            bestScore = score;
-            bestX = sx;
-            bestZ = sz;
-          }
+      } else if (t < d.roamWaitUntil) {
+        // Perform a diverse playful activity right where the dwarf stopped across the clearing or board!
+        const lt = t + d.index * 1.37;
+        switch (d.roamPauseAct) {
+          case 0: // Joyful hop & two-handed wave
+            yOff = Math.abs(Math.sin(lt * 5.6)) * 0.14;
+            lArmX = -2.1 + Math.sin(lt * 8.0) * 0.25;
+            rArmX = -2.1 - Math.sin(lt * 8.0) * 0.25;
+            lArmZ = -0.35;
+            rArmZ = 0.35;
+            bodyZ = Math.sin(lt * 2.8) * 0.09;
+            break;
+          case 1: // Wide shoulder stretch & scenic look-around
+            bodyX = -0.14;
+            headY = Math.sin(lt * 1.9) * 0.48;
+            headX = -0.18;
+            lArmX = -1.25;
+            rArmX = -1.25;
+            lArmZ = -0.82 + Math.sin(lt * 2.4) * 0.12;
+            rArmZ = 0.82 - Math.sin(lt * 2.4) * 0.12;
+            break;
+          case 2: // Curious crouching inspection of board wood / grass
+            bodyX = 0.38 + Math.sin(lt * 4.0) * 0.06;
+            headX = 0.34;
+            headY = Math.sin(lt * 2.6) * 0.32;
+            rArmX = -1.15 + Math.sin(lt * 4.8) * 0.32;
+            lArmX = -0.58;
+            yOff = -0.04;
+            break;
+          case 3: // Cheerful twirl & chuckle sway
+            rootRotY = d.roamFaceYaw + Math.sin(lt * 1.8) * 1.25;
+            yOff = Math.abs(Math.sin(lt * 4.5)) * 0.08;
+            bodyZ = Math.sin(lt * 4.2) * 0.14;
+            lArmZ = -0.55;
+            rArmZ = 0.55;
+            break;
+          case 4: // Brisk knee-lift march in place
+            yOff = Math.abs(Math.sin(lt * 7.8)) * 0.13;
+            bodyZ = Math.sin(lt * 7.8) * 0.08;
+            lArmX = Math.sin(lt * 7.8) * 0.72;
+            rArmX = -Math.sin(lt * 7.8) * 0.72;
+            headY = Math.sin(lt * 1.7) * 0.22;
+            break;
+          default: // Shy peek-a-boo / grinning bob
+            bodyZ = Math.sin(lt * 2.5) * 0.12;
+            headZ = Math.cos(lt * 2.5) * 0.18;
+            headY = Math.sin(lt * 2.1) * 0.35;
+            lArmX = -0.65;
+            rArmX = -0.65;
+            lArmZ = 0.28;
+            rArmZ = -0.28;
+            yOff = Math.abs(Math.sin(lt * 2.5)) * 0.05;
+            break;
         }
-        d.roamTargetX = bestX;
-        d.roamTargetZ = bestZ;
+      } else {
+        const nextPick = pickDiverseSpot(null);
+        d.roamTargetX = nextPick.x;
+        d.roamTargetZ = nextPick.z;
+        d.roamSector = nextPick.sector;
         d.roamWaypoints.length = 0;
-        // Direct roaming path across the board, lower/left/right edges, and clearing
-        d.roamWaypoints.push({ x: bestX, z: bestZ });
+        d.roamWaypoints.push({ x: nextPick.x, z: nextPick.z });
         d.roamWpIdx = 0;
         d.roamLastCheckX = d.root.position.x;
         d.roamLastCheckZ = d.root.position.z;

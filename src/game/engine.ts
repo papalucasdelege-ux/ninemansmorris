@@ -151,6 +151,12 @@ const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
   },
 };
 
+const IDLE_ZOOM_OUT_MS = 6000;
+const IDLE_MAX_VIEW_GOAL: CameraPreset = {
+  position: new THREE.Vector3(0, 14.3, 14.4),
+  target: new THREE.Vector3(0, 0.25, -0.9),
+};
+
 // Side pieces hover directly over the pure black void flanking the wooden board
 const SIDE_PIECE_OFFSET_X = 5.55;
 const SIDE_HOVER_Y = 0.36;
@@ -285,6 +291,8 @@ export class MorrisEngine {
   private pointerDownPos = { x: 0, y: 0 };
   private isDraggingOrbit = false;
   private activeCameraGoal: CameraPreset | null = null;
+  private lastUserActivityMs = performance.now();
+  private idleZoomOutActive = false;
   private hoveredNode: number | null = null;
   private renderBusy = false;
   private renderDirty = false;
@@ -481,6 +489,8 @@ export class MorrisEngine {
       controls.maxPolarAngle = Math.PI * 0.46;
       controls.addEventListener('start', () => {
         this.activeCameraGoal = null;
+        this.idleZoomOutActive = false;
+        this.lastUserActivityMs = performance.now();
       });
       controls.addEventListener('change', () => {
         controls.target.x = THREE.MathUtils.clamp(controls.target.x, -4.4, 4.4);
@@ -2220,6 +2230,7 @@ export class MorrisEngine {
 
   private handlePointerDown(e: PointerEvent): void {
     woodAudio.unlock();
+    this.lastUserActivityMs = performance.now();
     this.pointerDownPos.x = e.clientX;
     this.pointerDownPos.y = e.clientY;
     this.isDraggingOrbit = false;
@@ -2250,6 +2261,9 @@ export class MorrisEngine {
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    if (!this.idleZoomOutActive) {
+      this.lastUserActivityMs = performance.now();
+    }
     if (e.buttons !== 0) {
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
@@ -2692,6 +2706,22 @@ export class MorrisEngine {
         nextState.winner === null &&
         nextState.drawReason === null
     );
+    const matchJustEnded =
+      (prevState.winner === null && prevState.drawReason === null) &&
+      (nextState.winner !== null || nextState.drawReason !== null);
+    if (matchJustEnded) {
+      this.lastUserActivityMs = nowMs;
+      this.idleZoomOutActive = false;
+    } else if (nextState.moveHistory.length > 0 && nextState.winner === null && nextState.drawReason === null) {
+      this.lastUserActivityMs = nowMs;
+      if (this.idleZoomOutActive) {
+        this.idleZoomOutActive = false;
+        this.activeCameraGoal = {
+          position: CAMERA_PRESETS[this.cameraPreset].position.clone(),
+          target: CAMERA_PRESETS[this.cameraPreset].target.clone(),
+        };
+      }
+    }
 
     // Additional positive/negative tactical commentary (played sequentially via speech queue)
     const gameEndedNow = nextState.winner !== null || nextState.drawReason !== null;
@@ -2966,8 +2996,24 @@ export class MorrisEngine {
     this.lastFrameTime = now;
     this.continuousAnimTime += dt;
 
+    const isNonMatchState =
+      this.gameState.moveHistory.length === 0 ||
+      this.gameState.winner !== null ||
+      this.gameState.drawReason !== null;
+    if (
+      isNonMatchState &&
+      !this.idleZoomOutActive &&
+      now - this.lastUserActivityMs >= IDLE_ZOOM_OUT_MS
+    ) {
+      this.idleZoomOutActive = true;
+      this.activeCameraGoal = {
+        position: IDLE_MAX_VIEW_GOAL.position.clone(),
+        target: IDLE_MAX_VIEW_GOAL.target.clone(),
+      };
+    }
+
     if (this.activeCameraGoal && this.controls) {
-      const k = 7.5;
+      const k = this.idleZoomOutActive ? 2.0 : 7.5;
       this.camera.position.x = THREE.MathUtils.damp(
         this.camera.position.x,
         this.activeCameraGoal.position.x,
@@ -3354,6 +3400,8 @@ export class MorrisEngine {
     this.characterDirector?.setDesperate(false);
     this.characterDirector?.setGameEnd('none');
     this.characterDirector?.setWaitingForFirstMove(true);
+    this.lastUserActivityMs = performance.now();
+    this.idleZoomOutActive = false;
     this.moveCoordFiles.clear();
     this.moveCoordRanks.clear();
     this.moveCoordUntilMs = 0;
@@ -3932,6 +3980,8 @@ export class MorrisEngine {
 
   public setCameraPreset(preset: CameraPresetId): void {
     this.cameraPreset = preset;
+    this.idleZoomOutActive = false;
+    this.lastUserActivityMs = performance.now();
     this.activeCameraGoal = {
       position: CAMERA_PRESETS[preset].position.clone(),
       target: CAMERA_PRESETS[preset].target.clone(),
