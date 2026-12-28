@@ -819,10 +819,10 @@ export class WoodlandForageDirector {
   public setContinuousMode(active: boolean): void {
     this.continuousMode = active;
     if (active) {
-      const soon = this.lastTime + 0.6;
+      const soon = this.lastTime + 1.2;
       if (this.flowerCollector.phase === 'idle') this.flowerCollector.nextStartAt = Math.min(this.flowerCollector.nextStartAt, soon);
-      if (this.stickCollector.phase === 'idle') this.stickCollector.nextStartAt = Math.min(this.stickCollector.nextStartAt, soon + 0.4);
-      if (this.chaser.phase === 'idle') this.chaser.nextStartAt = Math.min(this.chaser.nextStartAt, soon + 0.8);
+      if (this.stickCollector.phase === 'idle') this.stickCollector.nextStartAt = Math.min(this.stickCollector.nextStartAt, soon + 2.2);
+      if (this.chaser.phase === 'idle') this.chaser.nextStartAt = Math.min(this.chaser.nextStartAt, soon + 7.5);
     }
   }
 
@@ -1070,11 +1070,21 @@ export class WoodlandForageDirector {
       d.rightArm.rotation.x = THREE.MathUtils.damp(d.rightArm.rotation.x, -0.35, 8, dt);
       if (k >= 1.0) {
         const remaining = state.items.some((it) => it.state === 'ground');
-        if (remaining && (this.continuousMode || Math.random() < 0.55)) {
-          // Immediately grab another stick/flower while waiting for the first move (or 55% in-match)
+        if (remaining && Math.random() < (this.continuousMode ? 0.32 : 0.45)) {
+          // Occasionally chain a second flower/stick right away
           state.phase = 'idle';
           state.targetIdx = -1;
-          state.nextStartAt = t + 0.25;
+          state.nextStartAt = t + 0.45 + Math.random() * 0.6;
+        } else if (this.continuousMode) {
+          // Stay out in the clearing so free roaming sends the dwarf somewhere new
+          if (state.toolHiddenByUs && d.toolGroup && !d.toolIsDown) {
+            d.toolGroup.visible = true;
+          }
+          state.toolHiddenByUs = false;
+          state.phase = 'idle';
+          state.targetIdx = -1;
+          state.nextStartAt = t + 7.5 + Math.random() * 7.5;
+          if (!remaining && state.fullPileAt === 0) state.fullPileAt = t;
         } else {
           state.waypoints = [{ x: d.homePos.x, z: d.homePos.z }];
           state.wpIdx = 0;
@@ -1092,7 +1102,7 @@ export class WoodlandForageDirector {
         state.toolHiddenByUs = false;
         state.phase = 'idle';
         state.targetIdx = -1;
-        state.nextStartAt = t + (this.continuousMode ? 0.9 : 6.5 + Math.random() * 5.5);
+        state.nextStartAt = t + (this.continuousMode ? 6.5 + Math.random() * 6.0 : 8.5 + Math.random() * 6.5);
       }
     }
   }
@@ -1180,7 +1190,7 @@ export class WoodlandForageDirector {
       if (t < this.chaser.nextStartAt) return;
       this.chaser.targetButterfly = Math.floor(Math.random() * this.butterflies.length);
       this.chaser.swipesDone = 0;
-      this.chaser.maxSwipes = 2 + Math.floor(Math.random() * 2);
+      this.chaser.maxSwipes = Math.random() < 0.55 ? 1 : 2;
       this.chaser.phase = 'run-to-butterfly';
       this.chaser.phaseStart = t;
       this.chaser.burstDone = false;
@@ -1277,6 +1287,16 @@ export class WoodlandForageDirector {
             this.butterflies.length;
           this.chaser.phase = 'run-to-butterfly';
           this.chaser.phaseStart = t;
+        } else if (this.continuousMode) {
+          // Finish right out in the clearing with a long cooldown so Dopey wanders & does other things
+          this.netGroup.visible = false;
+          if (this.chaser.toolHiddenByUs && d.toolGroup && !d.toolIsDown) {
+            d.toolGroup.visible = true;
+          }
+          this.chaser.toolHiddenByUs = false;
+          this.chaser.phase = 'idle';
+          this.chaser.nextStartAt = t + 20.0 + Math.random() * 14.0;
+          return;
         } else {
           this.chaser.phase = 'walk-home';
           this.chaser.phaseStart = t;
@@ -1293,7 +1313,7 @@ export class WoodlandForageDirector {
         }
         this.chaser.toolHiddenByUs = false;
         this.chaser.phase = 'idle';
-        this.chaser.nextStartAt = t + (this.continuousMode ? 1.4 : 9.0 + Math.random() * 7.0);
+        this.chaser.nextStartAt = t + 20.0 + Math.random() * 14.0;
         return;
       }
       const step = Math.min(dist, 1.75 * dt);

@@ -41,23 +41,27 @@ export class WoodpeckerDirector {
   private readonly enableShadows: boolean;
   private readonly onPeck: ((intensity: number, isDrum: boolean, pan: number) => void) | null;
 
-  // Exact matching CatmullRomCurve3 of the vertical right-back oak trunk in forest.ts
-  private readonly trunkCurve: THREE.CatmullRomCurve3;
-  private readonly trunkRStart = 0.56;
-  private readonly trunkREnd = 0.56 * 0.36;
+  // Exact matching CatmullRomCurve3 of the large left-side oak trunks in forest.ts:
+  //   LeftMid  (-9.2, -1.65) -> (-8.1, 5.8, -1.9), rBase 0.62 (largest trunk, directly beside gameboard on 16:9!)
+  //   LeftBack (-8.65, -5.65) -> (-7.55, 5.45, -5.25), rBase 0.58 (fallback on narrow 4:3 screens)
+  private readonly leftMidCurve: THREE.CatmullRomCurve3;
+  private readonly leftBackCurve: THREE.CatmullRomCurve3;
+  private trunkCurve: THREE.CatmullRomCurve3;
+  private trunkRStart = 0.62;
+  private trunkREnd = 0.62 * 0.36;
 
-  // Viewer-proportional scale at ~19.5 units (trunk diameter ~0.85, dwarfs ~1.05 tall)
-  // Built at ~0.72 local height -> 0.72 * 0.74 ≈ 0.53 world units tall (~62% of trunk width)
-  private static readonly WOODPECKER_SCALE = 0.74;
+  // Clear, naturally proportioned scale for the large left trunk (~17.6 units away, trunk diameter ~0.92)
+  // Built at ~0.76 local height -> 0.76 * 1.08 ≈ 0.82 world units tall (bold, crisp side profile!)
+  private static readonly WOODPECKER_SCALE = 1.08;
 
-  // Left/board-facing flank normal so the woodpecker is seen in crisp profile against the sky/clearing
-  private readonly flankDir = new THREE.Vector3(-0.92, 0, 0.39).normalize();
+  // Right/board-facing flank normal so the woodpecker is viewed in vivid 3/4 profile pecking the dark bark
+  private readonly flankDir = new THREE.Vector3(0.92, 0, 0.39).normalize();
 
   private visible = true;
   private phase: WoodpeckerPhase = 'hidden';
   private phaseStart = 0;
   private phaseDur = 0;
-  private nextVisitAt = 6.5;
+  private nextVisitAt = 3.5;
 
   private trunkU = 0.3;
   private hitchStartU = 0.3;
@@ -99,19 +103,19 @@ export class WoodpeckerDirector {
     this.enableShadows = enableShadows;
     this.onPeck = callbacks?.onPeck ?? null;
 
-    // Mirror the exact right-back framing oak curve from forest.ts lines 3257–3329
-    const bx = 8.9;
-    const bz = -4.95;
-    const lx = 7.85;
-    const ly = 5.35;
-    const lz = -4.6;
-    const midX = THREE.MathUtils.lerp(bx, lx, 0.42) - 0.15;
-    const midZ = THREE.MathUtils.lerp(bz, lz, 0.48) + 0.12;
-    this.trunkCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(bx, GROUND_Y - 0.15, bz),
-      new THREE.Vector3(midX, ly * 0.48, midZ),
-      new THREE.Vector3(lx, ly, lz),
-    ]);
+    // Mirror the exact LeftMid & LeftBack framing oak curves from forest.ts (lines 3182 & 3280)
+    const makeOakCurve = (bx: number, bz: number, lx: number, ly: number, lz: number): THREE.CatmullRomCurve3 => {
+      const midX = THREE.MathUtils.lerp(bx, lx, 0.42) + 0.15;
+      const midZ = THREE.MathUtils.lerp(bz, lz, 0.48) + 0.12;
+      return new THREE.CatmullRomCurve3([
+        new THREE.Vector3(bx, GROUND_Y - 0.15, bz),
+        new THREE.Vector3(midX, ly * 0.48, midZ),
+        new THREE.Vector3(lx, ly, lz),
+      ]);
+    };
+    this.leftMidCurve = makeOakCurve(-9.2, -1.65, -8.1, 5.8, -1.9);
+    this.leftBackCurve = makeOakCurve(-8.65, -5.65, -7.55, 5.45, -5.25);
+    this.trunkCurve = this.leftMidCurve;
 
     this.buildWoodpecker();
     this.buildBarkChips();
@@ -389,13 +393,13 @@ export class WoodpeckerDirector {
   }
 
   private startBout(t: number): void {
-    this.isDrumBout = Math.random() < 0.58;
+    this.isDrumBout = Math.random() < 0.72;
     this.phase = 'drum';
     this.phaseStart = t;
     this.pecksRemaining = this.isDrumBout
-      ? 6 + Math.floor(Math.random() * 4) // rapid classic drumming roll
-      : 3 + Math.floor(Math.random() * 3); // slower foraging chiseling
-    this.nextPeckAt = t + 0.08;
+      ? 8 + Math.floor(Math.random() * 5) // unmistakable rapid classic drumming roll!
+      : 4 + Math.floor(Math.random() * 3); // deliberate foraging chiseling
+    this.nextPeckAt = t + 0.06;
     this.headLookTarget = 0;
   }
 
@@ -435,14 +439,24 @@ export class WoodpeckerDirector {
     if (this.phase === 'hidden') {
       this.birdGroup.visible = false;
       if (t >= this.nextVisitAt) {
-        this.trunkU = 0.25 + Math.random() * 0.1;
+        const aspect = typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 1.77;
+        if (aspect < 1.48) {
+          this.trunkCurve = this.leftBackCurve;
+          this.trunkRStart = 0.58;
+          this.trunkREnd = 0.58 * 0.36;
+        } else {
+          this.trunkCurve = this.leftMidCurve;
+          this.trunkRStart = 0.62;
+          this.trunkREnd = 0.62 * 0.36;
+        }
+        this.trunkU = 0.24 + Math.random() * 0.12;
         this.boutsRemaining = 2 + Math.floor(Math.random() * 2);
         this.computeTrunkAnchor(this.trunkU, this._perchPos, this._perchQuat);
-        // Bounding approach from the upper-right forest canopy
+        // Bounding approach from the upper-clearing sky directly onto the large left oak trunk
         this._arriveStart.set(
-          this._perchPos.x - 4.6,
-          this._perchPos.y + 2.3 + Math.random() * 0.8,
-          this._perchPos.z + 2.8
+          this._perchPos.x + 4.8,
+          this._perchPos.y + 2.4 + Math.random() * 0.7,
+          this._perchPos.z + 2.4
         );
         this.phase = 'arrive';
         this.phaseStart = t;
@@ -518,8 +532,8 @@ export class WoodpeckerDirector {
         this.pecksRemaining--;
         this.peckRecoil = 1.0;
         const interval = this.isDrumBout
-          ? 0.072 + Math.random() * 0.016 // ~12-14 strikes/sec territorial roll
-          : 0.19 + Math.random() * 0.09; // ~4-5 strikes/sec foraging chiseling
+          ? 0.066 + Math.random() * 0.012 // crisp ~13-15 strikes/sec territorial roll
+          : 0.18 + Math.random() * 0.07; // deliberate foraging chiseling
         this.nextPeckAt = t + interval;
 
         // Compute bark impact right at the beak tip for crisp woodchip particles
@@ -527,10 +541,10 @@ export class WoodpeckerDirector {
         const radius = THREE.MathUtils.lerp(this.trunkRStart, this.trunkREnd, Math.pow(this.trunkU, 0.82));
         this._beakImpactWorld
           .copy(this._trunkPt)
-          .addScaledVector(this._outNormal, radius + 0.02)
+          .addScaledVector(this._outNormal, radius + 0.03)
           .addScaledVector(this._trunkTan, 0.42 * WoodpeckerDirector.WOODPECKER_SCALE);
-        this.spawnBarkChips(this._beakImpactWorld, this.isDrumBout ? 1 : 2);
-        this.onPeck?.(this.isDrumBout ? 0.72 : 1.0, this.isDrumBout, 0.65);
+        this.spawnBarkChips(this._beakImpactWorld, this.isDrumBout ? 1 : 3);
+        this.onPeck?.(this.isDrumBout ? 0.95 : 1.15, this.isDrumBout, -0.62);
       }
 
       // Crisp forward hammer snap into the bark (-X pitches beak toward -Z bark)
@@ -553,9 +567,9 @@ export class WoodpeckerDirector {
           this.phaseStart = t;
           this.phaseDur = 0.92;
           this._departEnd.set(
-            this._perchPos.x + 2.6,
+            this._perchPos.x - 2.8,
             this._perchPos.y + 3.2,
-            this._perchPos.z - 2.6
+            this._perchPos.z - 2.4
           );
         }
       }

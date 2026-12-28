@@ -93,6 +93,17 @@ interface DwarfEntity extends ArticulatedRig {
   postMatchDisperseAt: number;
   postMatchActive: boolean;
   postMatchStart: number;
+  roamActive: boolean;
+  roamInitialized: boolean;
+  roamX: number;
+  roamZ: number;
+  roamTargetX: number;
+  roamTargetZ: number;
+  roamWaypoints: Array<{ x: number; z: number }>;
+  roamWpIdx: number;
+  roamWaitUntil: number;
+  roamFaceYaw: number;
+  roamSpeed: number;
 }
 
 interface DwarfTask {
@@ -195,6 +206,40 @@ const DWARF_HOMES: Record<DwarfId, [number, number, number]> = {
   sleepy: [1.14, 0.24, -5.54],
   sneezy: [2.26, 0.24, -5.45],
   dopey: [3.38, 0.24, -5.3],
+};
+
+// Wide, unobstructed forest clearing destinations (verified 16:9 & 4:3 safe, clear of board, chair, basket & stick pile)
+const CLEARING_ROAM_SPOTS: ReadonlyArray<[number, number]> = [
+  [-5.95, -6.55],
+  [-4.55, -7.15],
+  [-3.25, -6.85],
+  [-1.95, -7.3],
+  [-0.65, -6.75],
+  [0.85, -7.25],
+  [2.2, -6.85],
+  [3.6, -6.9],
+  [5.0, -6.65],
+  [6.05, -6.1],
+  [-6.25, -5.05],
+  [-3.75, -5.95],
+  [-2.1, -5.65],
+  [2.15, -5.75],
+  [3.65, -5.95],
+  [5.75, -4.9],
+  [-6.4, -3.75],
+  [6.4, -3.75],
+  [-6.55, -2.05],
+  [6.55, -2.05],
+];
+
+const DWARF_ROAM_SPEED: Record<DwarfId, number> = {
+  doc: 0.9,
+  grumpy: 1.08,
+  happy: 1.24,
+  bashful: 0.96,
+  sleepy: 0.72,
+  sneezy: 1.05,
+  dopey: 1.32,
 };
 
 const DWARF_COUGH_PITCH: Record<DwarfId, number> = {
@@ -440,6 +485,23 @@ export class CharacterDirector {
   public onPickaxeStrike: (() => void) | null = null;
   private forageDirector: WoodlandForageDirector;
   private waitingForFirstMove = true;
+  private swCottagePhase:
+    | 'idle'
+    | 'walk-to-door'
+    | 'open-door'
+    | 'enter'
+    | 'inside'
+    | 'exit-open'
+    | 'exit'
+    | 'close-door'
+    | 'walk-home' = 'idle';
+  private swCottagePhaseStart = 0;
+  private swNextCottageAt = 9.0;
+  private swCottageStartX = 0.1;
+  private swCottageStartZ = -5.88;
+  private swStrollTargetX = 0.1;
+  private swStrollTargetZ = -5.88;
+  private swStrollNextAt = 3.5;
 
   // Handcrafted wooden rocking chair beside the left side upper edge of the board (visible from startup)
   private rockingChairBase: THREE.Group | null = null;
@@ -1390,6 +1452,17 @@ export class CharacterDirector {
         postMatchDisperseAt: 0,
         postMatchActive: false,
         postMatchStart: 0,
+        roamActive: false,
+        roamInitialized: false,
+        roamX: homePos.x,
+        roamZ: homePos.z,
+        roamTargetX: homePos.x,
+        roamTargetZ: homePos.z,
+        roamWaypoints: [],
+        roamWpIdx: 0,
+        roamWaitUntil: 0,
+        roamFaceYaw: 0,
+        roamSpeed: DWARF_ROAM_SPEED[id],
       });
     });
   }
@@ -3837,8 +3910,43 @@ export class CharacterDirector {
   }
 
   public setWaitingForFirstMove(waiting: boolean): void {
+    const changed = this.waitingForFirstMove !== waiting;
     this.waitingForFirstMove = waiting;
     this.forageDirector.setContinuousMode(waiting);
+    if (!changed) return;
+    if (waiting) {
+      this.swNextCottageAt = this.lastAnimTime + 8.5 + Math.random() * 4.0;
+      this.swStrollNextAt = this.lastAnimTime + 2.0;
+      for (const d of this.dwarfs) {
+        d.roamInitialized = false;
+        d.roamWaitUntil = 0;
+      }
+    } else {
+      // Return dwarfs to classic lineup & gracefully bring Snow White back out of the cottage
+      for (const d of this.dwarfs) {
+        d.roamActive = false;
+        d.roamWaypoints.length = 0;
+        d.roamWpIdx = 0;
+        d.roamX = d.homePos.x;
+        d.roamZ = d.homePos.z;
+      }
+      if (
+        this.swCottagePhase === 'walk-to-door' ||
+        this.swCottagePhase === 'open-door' ||
+        this.swCottagePhase === 'enter' ||
+        this.swCottagePhase === 'inside'
+      ) {
+        this.swCottagePhase = this.swCottagePhase === 'walk-to-door' ? 'walk-home' : 'exit-open';
+        this.swCottagePhaseStart = this.lastAnimTime;
+        if (this.swCottagePhase === 'walk-home' && this.snowWhite) {
+          this.swCottageStartX = this.snowWhite.root.position.x;
+          this.swCottageStartZ = this.snowWhite.root.position.z;
+          this.cottageController?.setDoorOpen(0);
+        }
+      }
+      this.swStrollTargetX = this.snowWhite?.homePos.x ?? 0.1;
+      this.swStrollTargetZ = this.snowWhite?.homePos.z ?? -5.88;
+    }
   }
 
   public setGameEnd(state: 'none' | 'win' | 'lose' | 'draw'): void {
@@ -4694,7 +4802,11 @@ export class CharacterDirector {
       }
     }
 
-    if (this.gameEndState !== 'none' && !this.boardDanceActive && this.bootDangerTimer === 0) {
+    if (
+      (this.gameEndState !== 'none' || this.waitingForFirstMove) &&
+      !this.boardDanceActive &&
+      this.bootDangerTimer === 0
+    ) {
       this.resolvePostMatchSeparation(dt);
     }
 
@@ -4760,14 +4872,16 @@ export class CharacterDirector {
     const maxStep = Math.min(0.45, Math.max(0.08, dt * 3.4));
     const sw = this.snowWhite;
 
+    const roamMode = this.waitingForFirstMove && this.gameEndState === 'none';
+
     for (let i = 0; i < this.dwarfs.length; i++) {
       const a = this.dwarfs[i];
-      if (!a.postMatchActive || !a.root.visible) continue;
+      if ((!a.postMatchActive && !roamMode) || !a.root.visible) continue;
       const aFixed = a.id === 'doc' && this.docRockingSeated;
 
       for (let j = i + 1; j < this.dwarfs.length; j++) {
         const b = this.dwarfs[j];
-        if (!b.postMatchActive || !b.root.visible) continue;
+        if ((!b.postMatchActive && !roamMode) || !b.root.visible) continue;
         const bFixed = b.id === 'doc' && this.docRockingSeated;
         if (aFixed && bFixed) continue;
 
@@ -4856,6 +4970,165 @@ export class CharacterDirector {
     if (this.socialScene?.kind === 'sw-dance') {
       return;
     }
+    const canCottageVisit =
+      this.waitingForFirstMove &&
+      this.gameEndState === 'none' &&
+      !this.boardDanceActive &&
+      !this.desperate &&
+      !this.swFleeActive &&
+      mood === 'welcome';
+
+    if (
+      canCottageVisit &&
+      this.swCottagePhase === 'idle' &&
+      t >= this.swNextCottageAt &&
+      this.cottageController?.isAvailable() &&
+      this.teaOccupiedBy === null
+    ) {
+      this.snowWhiteDancing = false;
+      this.swCottageStartX = sw.root.position.x;
+      this.swCottageStartZ = sw.root.position.z;
+      this.swCottagePhase = 'walk-to-door';
+      this.swCottagePhaseStart = t;
+    }
+
+    if (this.swCottagePhase !== 'idle' && this.cottageController) {
+      const route = this.cottageController.getDoorRoute();
+      const elapsed = t - this.swCottagePhaseStart;
+      const enterFaceY = route.doorFacingY + Math.PI;
+      const exitFaceY = route.doorFacingY;
+      let swPosX = sw.root.position.x;
+      let swPosZ = sw.root.position.z;
+      let swRotY = sw.body.rotation.y;
+
+      if (this.swCottagePhase === 'walk-to-door') {
+        const dur = 3.2;
+        const k = Math.min(1, elapsed / dur);
+        const ease = k * k * (3 - 2 * k);
+        // Smooth gentle arc across the meadow behind the board toward the cottage doorstep
+        const ctrlX = (this.swCottageStartX + route.thresholdPos.x) * 0.5;
+        const ctrlZ = Math.min(this.swCottageStartZ, route.thresholdPos.z) - 0.55;
+        const inv = 1 - ease;
+        swPosX = inv * inv * this.swCottageStartX + 2 * inv * ease * ctrlX + ease * ease * route.thresholdPos.x;
+        swPosZ = inv * inv * this.swCottageStartZ + 2 * inv * ease * ctrlZ + ease * ease * route.thresholdPos.z;
+        const ddx = 2 * inv * (ctrlX - this.swCottageStartX) + 2 * ease * (route.thresholdPos.x - ctrlX);
+        const ddz = 2 * inv * (ctrlZ - this.swCottageStartZ) + 2 * ease * (route.thresholdPos.z - ctrlZ);
+        swRotY = Math.atan2(ddx, ddz);
+        sw.root.visible = true;
+        this.cottageController.setDoorOpen(0);
+        if (k >= 1) {
+          this.swCottagePhase = 'open-door';
+          this.swCottagePhaseStart = t;
+        }
+      } else if (this.swCottagePhase === 'open-door') {
+        const k = Math.min(1, elapsed / 0.8);
+        swPosX = route.thresholdPos.x;
+        swPosZ = route.thresholdPos.z;
+        swRotY = enterFaceY;
+        sw.root.visible = true;
+        if (k >= 0.28) this.cottageController.setDoorOpen(1);
+        if (k >= 1) {
+          this.swCottagePhase = 'enter';
+          this.swCottagePhaseStart = t;
+        }
+      } else if (this.swCottagePhase === 'enter') {
+        const k = Math.min(1, elapsed / 1.0);
+        swPosX = THREE.MathUtils.lerp(route.thresholdPos.x, route.insidePos.x, k);
+        swPosZ = THREE.MathUtils.lerp(route.thresholdPos.z, route.insidePos.z, k);
+        swRotY = enterFaceY;
+        sw.root.visible = k < 0.72;
+        this.cottageController.setDoorOpen(k < 0.82 ? 1 : 0);
+        if (k >= 1) {
+          this.swCottagePhase = 'inside';
+          this.swCottagePhaseStart = t;
+        }
+      } else if (this.swCottagePhase === 'inside') {
+        sw.root.visible = false;
+        swPosX = route.insidePos.x;
+        swPosZ = route.insidePos.z;
+        this.cottageController.setDoorOpen(0);
+        if (elapsed >= 8.5) {
+          this.swCottagePhase = 'exit-open';
+          this.swCottagePhaseStart = t;
+        }
+      } else if (this.swCottagePhase === 'exit-open') {
+        sw.root.visible = false;
+        swPosX = route.insidePos.x;
+        swPosZ = route.insidePos.z;
+        this.cottageController.setDoorOpen(1);
+        if (elapsed >= 0.75) {
+          this.swCottagePhase = 'exit';
+          this.swCottagePhaseStart = t;
+        }
+      } else if (this.swCottagePhase === 'exit') {
+        const k = Math.min(1, elapsed / 1.0);
+        sw.root.visible = k > 0.14;
+        swPosX = THREE.MathUtils.lerp(route.insidePos.x, route.thresholdPos.x, k);
+        swPosZ = THREE.MathUtils.lerp(route.insidePos.z, route.thresholdPos.z, k);
+        swRotY = exitFaceY;
+        this.cottageController.setDoorOpen(1);
+        if (k >= 1) {
+          this.swCottagePhase = 'close-door';
+          this.swCottagePhaseStart = t;
+        }
+      } else if (this.swCottagePhase === 'close-door') {
+        const k = Math.min(1, elapsed / 0.65);
+        sw.root.visible = true;
+        swPosX = route.thresholdPos.x;
+        swPosZ = route.thresholdPos.z;
+        swRotY = exitFaceY + 0.35 * Math.sin(k * Math.PI);
+        if (k >= 0.35) this.cottageController.setDoorOpen(0);
+        if (k >= 1) {
+          this.swCottageStartX = route.thresholdPos.x;
+          this.swCottageStartZ = route.thresholdPos.z;
+          this.swCottagePhase = 'walk-home';
+          this.swCottagePhaseStart = t;
+        }
+      } else {
+        const dur = 3.0;
+        const k = Math.min(1, elapsed / dur);
+        const ease = k * k * (3 - 2 * k);
+        const targetX = this.waitingForFirstMove ? this.swStrollTargetX : sw.homePos.x;
+        const targetZ = this.waitingForFirstMove ? this.swStrollTargetZ : sw.homePos.z;
+        const ctrlX = (this.swCottageStartX + targetX) * 0.5;
+        const ctrlZ = Math.min(this.swCottageStartZ, targetZ) - 0.55;
+        const inv = 1 - ease;
+        swPosX = inv * inv * this.swCottageStartX + 2 * inv * ease * ctrlX + ease * ease * targetX;
+        swPosZ = inv * inv * this.swCottageStartZ + 2 * inv * ease * ctrlZ + ease * ease * targetZ;
+        const ddx = 2 * inv * (ctrlX - this.swCottageStartX) + 2 * ease * (targetX - ctrlX);
+        const ddz = 2 * inv * (ctrlZ - this.swCottageStartZ) + 2 * ease * (targetZ - ctrlZ);
+        swRotY = k > 0.88 ? THREE.MathUtils.lerp(Math.atan2(ddx, ddz), 0, (k - 0.88) / 0.12) : Math.atan2(ddx, ddz);
+        sw.root.visible = true;
+        this.cottageController.setDoorOpen(0);
+        if (k >= 1) {
+          this.swCottagePhase = 'idle';
+          this.swNextCottageAt = t + 16.0 + Math.random() * 14.0;
+          this.swStrollNextAt = t + 3.5 + Math.random() * 3.0;
+        }
+      }
+
+      sw.root.position.x = swPosX;
+      sw.root.position.y = sw.homePos.y + Math.sin(t * 2.4) * 0.06;
+      sw.root.position.z = swPosZ;
+      sw.body.rotation.y = THREE.MathUtils.damp(sw.body.rotation.y, swRotY, 7, dt);
+      sw.body.rotation.z = Math.sin(t * 1.4) * 0.03;
+      sw.body.rotation.x = 0.04;
+      sw.leftArm.rotation.x = -0.18 + Math.sin(t * 2.6) * 0.08;
+      sw.rightArm.rotation.x = -0.18 - Math.sin(t * 2.6) * 0.08;
+      sw.leftArm.rotation.z = -0.16;
+      sw.rightArm.rotation.z = 0.16;
+      return;
+    }
+
+    if (!sw.root.visible) sw.root.visible = true;
+
+    // Gentle back-meadow strolling when waiting for the player's first move
+    if (canCottageVisit && !this.snowWhiteDancing && t >= this.swStrollNextAt) {
+      this.swStrollTargetX = (Math.random() - 0.5) * 4.6;
+      this.swStrollTargetZ = -5.75 - Math.random() * 1.15;
+      this.swStrollNextAt = t + 6.5 + Math.random() * 5.0;
+    }
+
     const canDance =
       !this.desperate && !this.boardDanceActive && mood === 'welcome' && this.gameEndState === 'none';
 
@@ -4876,9 +5149,11 @@ export class CharacterDirector {
       }
     }
 
-    let posX = sw.homePos.x;
+    const swBaseX = this.waitingForFirstMove && this.gameEndState === 'none' ? this.swStrollTargetX : sw.homePos.x;
+    const swBaseZ = this.waitingForFirstMove && this.gameEndState === 'none' ? this.swStrollTargetZ : sw.homePos.z;
+    let posX = swBaseX;
     let posY = sw.homePos.y + Math.sin(t * 1.35) * 0.065;
-    let posZ = sw.homePos.z;
+    let posZ = swBaseZ;
     let bodyY = 0;
     let bodyZ = Math.sin(t * 0.85) * 0.025;
     let lArmX = 0.04;
@@ -5047,10 +5322,10 @@ export class CharacterDirector {
     if (d.toolGroup && !d.toolIsDown) {
       pool.push('settool');
     }
-    if (this.peeOccupiedBy === null && performance.now() >= this.peeNextAllowedAtMs) {
+    if (!this.waitingForFirstMove && this.peeOccupiedBy === null && performance.now() >= this.peeNextAllowedAtMs) {
       pool.push('pee');
     }
-    if (this.teaOccupiedBy === null) pool.push('tea');
+    if (!this.waitingForFirstMove && this.teaOccupiedBy === null && this.swCottagePhase === 'idle') pool.push('tea');
     if (this.readerOccupiedBy === null && !d.toolIsDown) {
       pool.push('read');
       if (d.id === 'doc' || d.id === 'sleepy') pool.push('read');
@@ -5259,19 +5534,21 @@ export class CharacterDirector {
         d.lastIdleAct = 'picktool';
         d.idleActStart = t;
         d.idleActDuration = 2.8;
-      } else if (t >= d.idleNextActAt && t >= d.stillUntil) {
-        const isForagingDwarf =
-          this.waitingForFirstMove &&
-          (d.id === 'sneezy' || d.id === 'grumpy' || d.id === 'dopey');
+      } else if (t >= d.idleNextActAt && (this.waitingForFirstMove || t >= d.stillUntil)) {
         const maxIdleConcurrent = this.waitingForFirstMove ? 5 : 2;
         if (
-          isForagingDwarf ||
           this.socialScene !== null ||
           this.countActiveIdleActs(d.id) >= maxIdleConcurrent
         ) {
-          d.idleNextActAt = t + (isForagingDwarf ? 2.5 : 4.5 + Math.random() * 5.0);
+          d.idleNextActAt = t + 4.0 + Math.random() * 4.5;
         } else {
           let nextAct = this.pickNextIdleAct(d);
+          if (
+            this.waitingForFirstMove &&
+            (nextAct === 'settool' || nextAct === 'sweep' || nextAct === 'read' || nextAct === 'pipe')
+          ) {
+            nextAct = d.toolIsDown ? 'scratch' : 'tool';
+          }
           if (
             this.gardenWorkQueued &&
             d.id === 'sneezy' &&
@@ -5282,6 +5559,7 @@ export class CharacterDirector {
             nextAct = 'sweep';
             this.gardenWorkQueued = false;
           } else if (
+            !this.waitingForFirstMove &&
             !this.initialReadDone &&
             d.id === 'doc' &&
             this.readerOccupiedBy === null &&
@@ -5356,9 +5634,9 @@ export class CharacterDirector {
       }
     }
 
-    let posX = d.homePos.x;
-    let posZ = d.homePos.z;
-    let rootRotY = d.homeRotY;
+    let posX = this.waitingForFirstMove && this.gameEndState === 'none' ? d.roamX : d.homePos.x;
+    let posZ = this.waitingForFirstMove && this.gameEndState === 'none' ? d.roamZ : d.homePos.z;
+    let rootRotY = this.waitingForFirstMove && this.gameEndState === 'none' ? d.roamFaceYaw : d.homeRotY;
     let yOff = Math.sin(p * 1.6) * 0.048;
     let bodyZ = 0;
     let bodyX = 0;
@@ -6846,6 +7124,100 @@ export class CharacterDirector {
 
     const fleeSpot = this.bootDangerTimer > 0 ? this.dwarfFleeMap.get(d.id) : undefined;
     let moveDamp = 7;
+
+    // Pre-match free clearing roaming: all 7 dwarfs wander across the entire forest clearing instead of lining up
+    if (
+      !fleeSpot &&
+      this.waitingForFirstMove &&
+      this.gameEndState === 'none' &&
+      !this.boardDanceActive &&
+      d.idleAct === 'signature' &&
+      d.reactionKind === 'none'
+    ) {
+      if (!d.roamInitialized) {
+        d.roamInitialized = true;
+        d.roamX = d.root.position.x;
+        d.roamZ = d.root.position.z;
+        d.roamWaitUntil = t + d.index * 0.18;
+      }
+
+      if (d.roamWaypoints.length > 0 && d.roamWpIdx < d.roamWaypoints.length) {
+        const wp = d.roamWaypoints[d.roamWpIdx];
+        const rdx = wp.x - d.root.position.x;
+        const rdz = wp.z - d.root.position.z;
+        const rDist = Math.hypot(rdx, rdz);
+        if (rDist <= 0.18) {
+          d.roamWpIdx++;
+          if (d.roamWpIdx >= d.roamWaypoints.length) {
+            d.roamWaypoints.length = 0;
+            d.roamWpIdx = 0;
+            d.roamX = d.root.position.x;
+            d.roamZ = d.root.position.z;
+            d.roamFaceYaw = Math.atan2(-d.roamX, -d.roamZ + 2.5) + (Math.random() - 0.5) * 1.1;
+            d.roamWaitUntil = t + 3.2 + Math.random() * 4.2;
+          }
+        } else {
+          const step = Math.min(rDist, d.roamSpeed * dt);
+          posX = d.root.position.x + (rdx / rDist) * step;
+          posZ = d.root.position.z + (rdz / rDist) * step;
+          d.roamX = posX;
+          d.roamZ = posZ;
+          rootRotY = Math.atan2(rdx, rdz);
+          d.roamFaceYaw = rootRotY;
+          const stride = t * (8.2 + d.roamSpeed * 2.2) + d.index * 1.3;
+          yOff = Math.abs(Math.sin(stride)) * 0.1;
+          bodyX = 0.08;
+          bodyZ = Math.sin(stride) * 0.09;
+          lArmX = Math.sin(stride) * 0.44;
+          rArmX = -Math.sin(stride) * 0.44;
+          headY = Math.sin(t * 1.4 + d.index) * 0.18;
+          moveDamp = 10.5;
+        }
+      } else if (t >= d.roamWaitUntil) {
+        // Pick a fresh distant clearing spot well separated from all other dwarfs & Snow White
+        let bestX = d.homePos.x;
+        let bestZ = d.homePos.z;
+        let bestScore = -1e9;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const spot = CLEARING_ROAM_SPOTS[Math.floor(Math.random() * CLEARING_ROAM_SPOTS.length)];
+          const sx = spot[0] + (Math.random() - 0.5) * 0.35;
+          const sz = spot[1] + (Math.random() - 0.5) * 0.35;
+          const fromSelf = Math.hypot(sx - d.root.position.x, sz - d.root.position.z);
+          if (fromSelf < 2.2) continue;
+          let minOther = 99;
+          for (let oi = 0; oi < this.dwarfs.length; oi++) {
+            const other = this.dwarfs[oi];
+            if (other.id === d.id) continue;
+            const od = Math.hypot(sx - other.roamTargetX, sz - other.roamTargetZ);
+            if (od < minOther) minOther = od;
+          }
+          const score = Math.min(minOther, 4.0) * 1.4 + Math.min(fromSelf, 7.0) * 0.35 + Math.random() * 0.6;
+          if (score > bestScore) {
+            bestScore = score;
+            bestX = sx;
+            bestZ = sz;
+          }
+        }
+        d.roamTargetX = bestX;
+        d.roamTargetZ = bestZ;
+        d.roamWaypoints.length = 0;
+        const curX = d.root.position.x;
+        const curZ = d.root.position.z;
+        // Route safely behind the board when crossing left <-> right or leaving flank pockets
+        if ((curZ > -4.6 || bestZ > -4.6) && Math.sign(curX) !== Math.sign(bestX)) {
+          const cSideX = curX < 0 ? -5.85 : 5.85;
+          const bSideX = bestX < 0 ? -5.85 : 5.85;
+          d.roamWaypoints.push({ x: cSideX, z: -5.55 }, { x: bSideX, z: -5.85 });
+        } else if (curZ > -4.7 && Math.abs(curX) > 4.9) {
+          d.roamWaypoints.push({ x: curX < 0 ? -5.85 : 5.85, z: -5.55 });
+        } else if (bestZ > -4.7 && Math.abs(bestX) > 4.9) {
+          d.roamWaypoints.push({ x: bestX < 0 ? -5.85 : 5.85, z: -5.55 });
+        }
+        d.roamWaypoints.push({ x: bestX, z: bestZ });
+        d.roamWpIdx = 0;
+        d.roamActive = true;
+      }
+    }
 
     // Post-match independent multi-station activities (each dwarf cycles across 4 distinct positions & movements!)
     if (!fleeSpot && d.postMatchActive && this.gameEndState !== 'none') {

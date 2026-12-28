@@ -460,7 +460,7 @@ export class GiantFootDirector {
     );
 
     // Shared geometries for symmetric upper components
-    const lugGeo = this.trackGeo(new THREE.BoxGeometry(0.34, 0.16, 0.22));
+    const lugGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.16, 0.19));
     const vampGeo = this.trackGeo(new THREE.SphereGeometry(1.06, 22, 16));
     const toeCapGeo = this.trackGeo(new THREE.SphereGeometry(0.96, 20, 14));
     const heelCounterGeo = this.trackGeo(new THREE.CylinderGeometry(0.84, 0.94, 1.24, 20));
@@ -476,21 +476,21 @@ export class GiantFootDirector {
     const cuffHemGeo = this.trackGeo(new THREE.TorusGeometry(1.18, 0.18, 12, 24));
     const legGeo = this.trackGeo(new THREE.CylinderGeometry(1.48, 1.2, 7.6, 22));
 
-    // Build an anatomically shaped extruded Vibram sole silhouette for either right (+1) or mirrored left (-1) foot
+    // Snug anatomically shaped Vibram sole silhouette aligned directly beneath the leather upper
     // Zero negative scale anywhere so normals, clearcoat highlights & shadows stay physically accurate!
     const makeSoleShape = (sideSign: 1 | -1): THREE.Shape => {
       const s = sideSign;
       const shape = new THREE.Shape();
-      // For sideSign=+1 (RIGHT foot, toe +Z): inner medial arch & big toe are on +X, fuller outer edge on -X.
-      // For sideSign=-1 (LEFT foot, toe +Z): inner medial arch & big toe are on -X, fuller outer edge on +X.
-      shape.moveTo(0, -1.55);
-      shape.bezierCurveTo(0.82 * s, -1.55, 0.92 * s, -0.82, 0.62 * s, -0.25); // inner heel
-      shape.bezierCurveTo(0.32 * s, 0.08, 0.34 * s, 0.38, 0.78 * s, 0.68); // deep concave inner medial arch
-      shape.bezierCurveTo(1.18 * s, 1.22, 1.18 * s, 2.08, 0.68 * s, 2.66); // prominent big-toe inner forefoot
-      shape.bezierCurveTo(0.30 * s, 2.96, -0.26 * s, 2.86, -0.88 * s, 2.34); // natural angled toe sweep toward pinky
-      shape.bezierCurveTo(-1.38 * s, 1.82, -1.36 * s, 1.04, -1.04 * s, 0.52); // fuller outer lateral forefoot
-      shape.bezierCurveTo(-0.96 * s, 0.20, -0.98 * s, -0.04, -1.02 * s, -0.32); // outer waist
-      shape.bezierCurveTo(-1.12 * s, -0.88, -0.92 * s, -1.55, 0, -1.55); // outer heel
+      // For sideSign=+1 (RIGHT foot, toe +Z): inner medial arch & big toe are on +X, outer edge on -X.
+      // For sideSign=-1 (LEFT foot, toe +Z): inner medial arch & big toe are on -X, outer edge on +X.
+      shape.moveTo(-0.02 * s, -1.5);
+      shape.bezierCurveTo(0.76 * s, -1.5, 0.84 * s, -0.82, 0.58 * s, -0.25); // snug inner heel
+      shape.bezierCurveTo(0.32 * s, 0.1, 0.38 * s, 0.38, 0.82 * s, 0.72); // inner medial arch
+      shape.bezierCurveTo(1.24 * s, 1.24, 1.26 * s, 2.04, 0.76 * s, 2.58); // hugs big-toe cap
+      shape.bezierCurveTo(0.36 * s, 2.82, -0.18 * s, 2.74, -0.74 * s, 2.26); // hugs front toe curve
+      shape.bezierCurveTo(-1.12 * s, 1.78, -1.1 * s, 1.06, -0.86 * s, 0.52); // snug outer forefoot
+      shape.bezierCurveTo(-0.78 * s, 0.2, -0.82 * s, -0.04, -0.86 * s, -0.32); // snug outer waist
+      shape.bezierCurveTo(-0.96 * s, -0.86, -0.84 * s, -1.5, -0.02 * s, -1.5); // snug outer heel
       return shape;
     };
 
@@ -498,14 +498,14 @@ export class GiantFootDirector {
       const root = new THREE.Group();
       const s = sideSign;
 
-      // 1. Thick extruded Vibram rubber sole
+      // 1. Thick extruded Vibram rubber sole hugging the leather upper
       const soleShape = makeSoleShape(s);
       const soleGeo = this.trackGeo(
         new THREE.ExtrudeGeometry(soleShape, {
           depth: 0.26,
           bevelEnabled: true,
-          bevelThickness: 0.05,
-          bevelSize: 0.05,
+          bevelThickness: 0.04,
+          bevelSize: 0.025,
           bevelSegments: 2,
         })
       );
@@ -514,11 +514,11 @@ export class GiantFootDirector {
       soleMesh.position.y = 0.44;
       root.add(soleMesh);
 
-      // 2. Chunky lugged heel block & forefoot tread cleats touching y=0 (mirrored per foot)
+      // 2. Chunky lugged heel block & forefoot tread cleats tucked cleanly inside the trimmed sole
       const heelLugs: Array<[number, number]> = [
-        [-0.56, -1.16], [0, -1.32], [0.54, -1.16],
-        [-0.68, -0.76], [0, -0.84], [0.60, -0.76],
-        [-0.52, -0.36], [0.38, -0.36],
+        [-0.48, -1.12], [0, -1.26], [0.46, -1.12],
+        [-0.58, -0.74], [0, -0.82], [0.52, -0.74],
+        [-0.46, -0.36], [0.34, -0.36],
       ];
       for (const [lx, lz] of heelLugs) {
         const lug = new THREE.Mesh(lugGeo, rubberMat);
@@ -526,11 +526,11 @@ export class GiantFootDirector {
         root.add(lug);
       }
       const foreLugs: Array<[number, number]> = [
-        [-0.84, 0.82], [-0.08, 0.88], [0.70, 0.90],
-        [-0.98, 1.34], [-0.04, 1.40], [0.84, 1.44],
-        [-0.90, 1.88], [0.02, 1.98], [0.80, 2.02],
-        [-0.44, 2.34], [0.46, 2.48],
-        [0.18, 2.66],
+        [-0.68, 0.84], [0.02, 0.90], [0.68, 0.92],
+        [-0.80, 1.34], [0.04, 1.40], [0.84, 1.44],
+        [-0.72, 1.86], [0.10, 1.96], [0.82, 2.00],
+        [-0.36, 2.28], [0.48, 2.40],
+        [0.24, 2.54],
       ];
       for (const [lx, lz] of foreLugs) {
         const lug = new THREE.Mesh(lugGeo, rubberMat);
@@ -538,13 +538,13 @@ export class GiantFootDirector {
         root.add(lug);
       }
 
-      // 3. Stitched tan Goodyear-welt midsole layer
+      // 3. Stitched tan Goodyear-welt midsole layer flush inside the rubber rim
       const weltGeo = this.trackGeo(
         new THREE.ExtrudeGeometry(soleShape, {
           depth: 0.11,
           bevelEnabled: true,
-          bevelThickness: 0.025,
-          bevelSize: 0.035,
+          bevelThickness: 0.02,
+          bevelSize: 0.015,
           bevelSegments: 2,
         })
       );

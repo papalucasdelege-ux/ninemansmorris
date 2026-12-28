@@ -752,12 +752,12 @@ class WoodAudioEngine {
     }
   }
 
-  /** Dry hollow oak woodpecker knock / rapid drumming tap, stereo-panned toward the right trunk. */
-  public playWoodpeckerPeck(intensity = 1.0, isDrum = false, pan = 0.65): void {
+  /** Distinct dry hollow oak woodpecker knock / rapid drumming tap, stereo-panned toward the left trunk. */
+  public playWoodpeckerPeck(intensity = 1.0, isDrum = false, pan = -0.62): void {
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
-    const varFreq = 0.93 + Math.random() * 0.14;
+    const varFreq = 0.94 + Math.random() * 0.12;
 
     const out: AudioNode = ctx.createStereoPanner
       ? (() => {
@@ -768,48 +768,66 @@ class WoodAudioEngine {
         })()
       : ctx.destination;
 
-    // 1. Hollow resonant oak trunk body knock
+    const vol = Math.min(0.42, (isDrum ? 0.28 : 0.34) * intensity);
+
+    // 1. Primary hollow resonant oak-trunk cavity knock (cuts clearly over music & wind!)
     const bodyOsc = ctx.createOscillator();
     bodyOsc.type = 'triangle';
-    const baseHz = (isDrum ? 560 : 475) * varFreq;
-    bodyOsc.frequency.setValueAtTime(baseHz * 1.45, now);
-    bodyOsc.frequency.exponentialRampToValueAtTime(baseHz * 0.62, now + 0.028);
+    const baseHz = (isDrum ? 520 : 440) * varFreq;
+    bodyOsc.frequency.setValueAtTime(baseHz * 1.65, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(baseHz * 0.68, now + 0.032);
 
     const bodyGain = ctx.createGain();
-    const vol = (isDrum ? 0.095 : 0.13) * intensity;
     bodyGain.gain.setValueAtTime(0.0001, now);
     bodyGain.gain.linearRampToValueAtTime(vol, now + 0.002);
-    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.052);
 
     bodyOsc.connect(bodyGain);
     bodyGain.connect(out);
     bodyOsc.start(now);
-    bodyOsc.stop(now + 0.04);
+    bodyOsc.stop(now + 0.056);
 
-    // 2. Crisp dry hardwood click/snap overtone
-    const bufLen = Math.max(128, Math.floor(ctx.sampleRate * 0.016));
+    // 2. Crisp upper wooden-block harmonic ring (~1060 Hz) defining the unmistakable "tok!"
+    const knockOsc = ctx.createOscillator();
+    knockOsc.type = 'sine';
+    const knockHz = (isDrum ? 1120 : 980) * varFreq;
+    knockOsc.frequency.setValueAtTime(knockHz * 1.28, now);
+    knockOsc.frequency.exponentialRampToValueAtTime(knockHz * 0.85, now + 0.024);
+
+    const knockGain = ctx.createGain();
+    knockGain.gain.setValueAtTime(0.0001, now);
+    knockGain.gain.linearRampToValueAtTime(vol * 0.62, now + 0.0015);
+    knockGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.034);
+
+    knockOsc.connect(knockGain);
+    knockGain.connect(out);
+    knockOsc.start(now);
+    knockOsc.stop(now + 0.038);
+
+    // 3. Sharp dry beak-on-bark transient snap
+    const bufLen = Math.max(128, Math.floor(ctx.sampleRate * 0.022));
     const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < bufLen; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.22));
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.24));
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buf;
 
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime((isDrum ? 1680 : 1420) * varFreq, now);
-    bp.Q.setValueAtTime(3.2, now);
+    bp.frequency.setValueAtTime((isDrum ? 2150 : 1850) * varFreq, now);
+    bp.Q.setValueAtTime(2.6, now);
 
     const clickGain = ctx.createGain();
-    clickGain.gain.setValueAtTime(vol * 1.35, now);
-    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+    clickGain.gain.setValueAtTime(vol * 1.15, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.024);
 
     noise.connect(bp);
     bp.connect(clickGain);
     clickGain.connect(out);
     noise.start(now);
-    noise.stop(now + 0.02);
+    noise.stop(now + 0.026);
   }
 
   /**
