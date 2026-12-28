@@ -130,6 +130,15 @@ export class FairyTaleForestDirector {
   private rockTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture };
   private barkTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
   private foliageTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private pineNeedleTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private oakLeafTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private birchLeafTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private bushLeafTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private pineSprayTex!: THREE.CanvasTexture;
+  private oakSprayTex!: THREE.CanvasTexture;
+  private birchSprayTex!: THREE.CanvasTexture;
+  private bushSprayTex!: THREE.CanvasTexture;
+  private pineConeTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
   private thatchTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
   private plasterBump!: THREE.CanvasTexture;
 
@@ -144,6 +153,15 @@ export class FairyTaleForestDirector {
     this.rockTexPair = this.createRockTextures();
     this.barkTexPair = this.createBarkTextures();
     this.foliageTexPair = this.createFoliageTextures();
+    this.pineNeedleTexPair = this.createLeafVariantTextures('pine');
+    this.oakLeafTexPair = this.createLeafVariantTextures('oak');
+    this.birchLeafTexPair = this.createLeafVariantTextures('birch');
+    this.bushLeafTexPair = this.createLeafVariantTextures('bush');
+    this.pineSprayTex = this.createLeafSprayTexture('pine');
+    this.oakSprayTex = this.createLeafSprayTexture('oak');
+    this.birchSprayTex = this.createLeafSprayTexture('birch');
+    this.bushSprayTex = this.createLeafSprayTexture('bush');
+    this.pineConeTexPair = this.createPineConeTextures();
     this.thatchTexPair = this.createThatchTextures();
     this.plasterBump = this.createPlasterBumpTexture();
 
@@ -185,6 +203,7 @@ export class FairyTaleForestDirector {
       sheen?: number;
       sheenColor?: number;
       side?: THREE.Side;
+      alphaTest?: number;
     }
   ): THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial {
     const base: THREE.MeshStandardMaterialParameters = {
@@ -201,6 +220,7 @@ export class FairyTaleForestDirector {
       emissive: opts?.emissive !== undefined ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
       emissiveIntensity: opts?.emissiveIntensity ?? 0.0,
       side: opts?.side ?? THREE.FrontSide,
+      alphaTest: opts?.alphaTest ?? 0,
     };
     const m = this.isMobile
       ? new THREE.MeshStandardMaterial(base)
@@ -249,6 +269,8 @@ export class FairyTaleForestDirector {
     if (Math.abs(x) >= 4.45 && Math.abs(x) < 6.45 && z > -5.1 && z < 4.9) return true;
     // Dwarf lineup, Snow White, and chase oval
     if (Math.abs(x) < 4.95 && z > -8.15 && z < -4.4) return true;
+    // Wooden garden bench behind upper edge of board
+    if (Math.abs(x) < 1.75 && z > -8.85 && z < -7.1) return true;
     // Cottage interior
     if (Math.hypot(x + 8.4, z + 11.4) < 2.45) return true;
     // Wishing well base
@@ -913,6 +935,694 @@ export class FairyTaleForestDirector {
       map: this.configureTex(cCol, true, 2, 2),
       bumpMap: this.configureTex(cBmp, false, 2, 2),
     };
+  }
+
+  /**
+   * Four distinct tileable botanical foliage textures (color + bump):
+   *  - 'pine' : feathery radiating conifer needle whorls & twiglets
+   *  - 'oak'  : scalloped lobed oak leaves with central midribs & deep pockets
+   *  - 'birch': crisp pointed-oval birch/beech leaves with lighter spring-tone edges
+   *  - 'bush' : dense tiny rounded hazel/bramble leaves with deep micro-shadows
+   * Albedo stays near neutral bright grayscale so material/instance colors control exact hues cleanly.
+   */
+  private createLeafVariantTextures(kind: 'pine' | 'oak' | 'birch' | 'bush'): {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const cCol = document.createElement('canvas');
+    const cBmp = document.createElement('canvas');
+    cCol.width = cBmp.width = size;
+    cCol.height = cBmp.height = size;
+    const ctx = cCol.getContext('2d');
+    const bCtx = cBmp.getContext('2d');
+
+    if (ctx && bCtx) {
+      const seedMap = { pine: 7103, oak: 7211, birch: 7331, bush: 7457 };
+      const rand = mulberry32(seedMap[kind]);
+
+      // Deep shaded interior under-layer so crevices read rich and dimensional
+      ctx.fillStyle = kind === 'pine' ? '#4a4e46' : kind === 'oak' ? '#56594d' : kind === 'birch' ? '#626656' : '#4e5248';
+      ctx.fillRect(0, 0, size, size);
+      bCtx.fillStyle = '#363636';
+      bCtx.fillRect(0, 0, size, size);
+
+      const drawWrapped = (fn: (ox: number, oy: number) => void, x: number, y: number, pad: number) => {
+        const xs = [x];
+        const ys = [y];
+        if (x < pad) xs.push(x + size);
+        if (x > size - pad) xs.push(x - size);
+        if (y < pad) ys.push(y + size);
+        if (y > size - pad) ys.push(y - size);
+        for (const ox of xs) {
+          for (const oy of ys) fn(ox, oy);
+        }
+      };
+
+      if (kind === 'pine') {
+        // Layered radiating spruce/pine needle fans
+        const fanCount = this.isMobile ? 210 : 320;
+        for (let i = 0; i < fanCount; i++) {
+          const cx = rand() * size;
+          const cy = rand() * size;
+          const baseAng = rand() * Math.PI * 2;
+          const len = 10 + rand() * 14;
+          const layer = i / fanCount;
+          const shade = Math.round(92 + layer * 145 + (rand() - 0.5) * 26);
+          const warm = rand() > 0.6 ? 10 : -4;
+          const col = `rgb(${Math.min(255, Math.max(40, shade - 8 + warm))},${Math.min(255, Math.max(45, shade + 4))},${Math.min(255, Math.max(35, shade - 18))})`;
+          const bv = Math.round(58 + layer * 190);
+          drawWrapped(
+            (ox, oy) => {
+              // Dark twig spine
+              ctx.strokeStyle = 'rgba(60, 48, 36, 0.55)';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(ox, oy);
+              ctx.lineTo(ox + Math.cos(baseAng) * len * 0.72, oy + Math.sin(baseAng) * len * 0.72);
+              ctx.stroke();
+
+              // 7 fine radiating needle blades
+              ctx.strokeStyle = col;
+              bCtx.strokeStyle = `rgb(${bv},${bv},${bv})`;
+              ctx.lineWidth = 1.55;
+              bCtx.lineWidth = 1.85;
+              for (let n = -3; n <= 3; n++) {
+                const na = baseAng + n * 0.24 + (rand() - 0.5) * 0.08;
+                const nl = len * (0.68 + (1 - Math.abs(n) / 4) * 0.42);
+                ctx.beginPath();
+                ctx.moveTo(ox, oy);
+                ctx.lineTo(ox + Math.cos(na) * nl, oy + Math.sin(na) * nl);
+                ctx.stroke();
+
+                bCtx.beginPath();
+                bCtx.moveTo(ox, oy);
+                bCtx.lineTo(ox + Math.cos(na) * nl, oy + Math.sin(na) * nl);
+                bCtx.stroke();
+              }
+            },
+            cx,
+            cy,
+            len + 4
+          );
+        }
+      } else if (kind === 'oak') {
+        // Distinct scalloped lobed oak leaves with central midribs
+        const count = this.isMobile ? 220 : 340;
+        for (let i = 0; i < count; i++) {
+          const cx = rand() * size;
+          const cy = rand() * size;
+          const ang = rand() * Math.PI * 2;
+          const sc = 7.5 + rand() * 8.5;
+          const layer = i / count;
+          const shade = Math.round(98 + layer * 146 + (rand() - 0.5) * 28);
+          const col = `rgb(${Math.min(255, shade + 4)},${Math.min(255, shade + 6)},${Math.max(40, shade - 18)})`;
+          const veinCol = `rgba(${Math.max(25, shade - 55)},${Math.max(25, shade - 48)},${Math.max(20, shade - 62)},0.62)`;
+          const bv = Math.round(62 + layer * 188);
+          drawWrapped(
+            (ox, oy) => {
+              ctx.save();
+              ctx.translate(ox, oy);
+              ctx.rotate(ang);
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.moveTo(-sc, 0);
+              ctx.bezierCurveTo(-sc * 0.65, -sc * 0.52, -sc * 0.3, -sc * 0.16, -sc * 0.1, -sc * 0.6);
+              ctx.bezierCurveTo(sc * 0.18, -sc * 0.85, sc * 0.36, -sc * 0.25, sc * 0.58, -sc * 0.56);
+              ctx.bezierCurveTo(sc * 0.85, -sc * 0.45, sc * 1.15, -sc * 0.18, sc * 1.18, 0);
+              ctx.bezierCurveTo(sc * 1.15, sc * 0.18, sc * 0.85, sc * 0.45, sc * 0.58, sc * 0.56);
+              ctx.bezierCurveTo(sc * 0.36, sc * 0.25, sc * 0.18, sc * 0.85, -sc * 0.1, sc * 0.6);
+              ctx.bezierCurveTo(-sc * 0.3, sc * 0.16, -sc * 0.65, sc * 0.52, -sc, 0);
+              ctx.closePath();
+              ctx.fill();
+              ctx.strokeStyle = veinCol;
+              ctx.lineWidth = 0.9;
+              ctx.beginPath();
+              ctx.moveTo(-sc * 0.9, 0);
+              ctx.lineTo(sc * 0.95, 0);
+              ctx.stroke();
+              ctx.restore();
+
+              bCtx.save();
+              bCtx.translate(ox, oy);
+              bCtx.rotate(ang);
+              bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+              bCtx.beginPath();
+              bCtx.ellipse(sc * 0.08, 0, sc * 1.05, sc * 0.58, 0, 0, Math.PI * 2);
+              bCtx.fill();
+              bCtx.restore();
+            },
+            cx,
+            cy,
+            sc * 1.3
+          );
+        }
+      } else if (kind === 'birch') {
+        // Pointed ovate birch/beech leaves with crisp vein accents & bright sunlit tips
+        const count = this.isMobile ? 280 : 420;
+        for (let i = 0; i < count; i++) {
+          const cx = rand() * size;
+          const cy = rand() * size;
+          const ang = rand() * Math.PI * 2;
+          const len = 7.5 + rand() * 8.5;
+          const wid = len * (0.48 + rand() * 0.18);
+          const layer = i / count;
+          const shade = Math.round(108 + layer * 142 + (rand() - 0.5) * 24);
+          const col = `rgb(${Math.min(255, shade + 8)},${Math.min(255, shade + 10)},${Math.max(48, shade - 12)})`;
+          const bv = Math.round(68 + layer * 182);
+          drawWrapped(
+            (ox, oy) => {
+              ctx.save();
+              ctx.translate(ox, oy);
+              ctx.rotate(ang);
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.moveTo(-len * 0.85, 0);
+              ctx.quadraticCurveTo(-len * 0.1, -wid * 1.15, len * 0.95, 0);
+              ctx.quadraticCurveTo(-len * 0.1, wid * 1.15, -len * 0.85, 0);
+              ctx.closePath();
+              ctx.fill();
+              ctx.strokeStyle = `rgba(${Math.max(40, shade - 48)},${Math.max(42, shade - 42)},${Math.max(30, shade - 58)},0.52)`;
+              ctx.lineWidth = 0.8;
+              ctx.beginPath();
+              ctx.moveTo(-len * 0.72, 0);
+              ctx.lineTo(len * 0.72, 0);
+              ctx.stroke();
+              ctx.restore();
+
+              bCtx.save();
+              bCtx.translate(ox, oy);
+              bCtx.rotate(ang);
+              bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+              bCtx.beginPath();
+              bCtx.moveTo(-len * 0.85, 0);
+              bCtx.quadraticCurveTo(-len * 0.1, -wid, len * 0.95, 0);
+              bCtx.quadraticCurveTo(-len * 0.1, wid, -len * 0.85, 0);
+              bCtx.closePath();
+              bCtx.fill();
+              bCtx.restore();
+            },
+            cx,
+            cy,
+            len + 3
+          );
+        }
+      } else {
+        // Tight clusters of tiny rounded hazel/bramble leaves with deep shadow cavities
+        const count = this.isMobile ? 420 : 660;
+        for (let i = 0; i < count; i++) {
+          const cx = rand() * size;
+          const cy = rand() * size;
+          const ang = rand() * Math.PI * 2;
+          const rx = 3.2 + rand() * 5.2;
+          const ry = 2.6 + rand() * 3.8;
+          const layer = i / count;
+          const shade = Math.round(86 + layer * 162 + (rand() - 0.5) * 32);
+          const col = `rgb(${Math.min(255, shade - 2)},${Math.min(255, shade + 6)},${Math.max(36, shade - 18)})`;
+          const bv = Math.round(52 + layer * 198);
+          drawWrapped(
+            (ox, oy) => {
+              ctx.save();
+              ctx.translate(ox, oy);
+              ctx.rotate(ang);
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = `rgba(${Math.max(24, shade - 60)},${Math.max(28, shade - 50)},${Math.max(20, shade - 66)},0.55)`;
+              ctx.lineWidth = 0.7;
+              ctx.stroke();
+              ctx.restore();
+
+              bCtx.save();
+              bCtx.translate(ox, oy);
+              bCtx.rotate(ang);
+              bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+              bCtx.beginPath();
+              bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+              bCtx.fill();
+              bCtx.restore();
+            },
+            cx,
+            cy,
+            rx + 3
+          );
+        }
+      }
+    }
+    return {
+      map: this.configureTex(cCol, true, 2, 2),
+      bumpMap: this.configureTex(cBmp, false, 2, 2),
+    };
+  }
+
+  /**
+   * Alpha-cutout branchlet spray texture (twig + painted leaves/needles) used on curved edge cards
+   * around tree crowns, pine boughs, and shrubs to break up solid geometry silhouettes organically.
+   */
+  private createLeafSprayTexture(kind: 'pine' | 'oak' | 'birch' | 'bush'): THREE.CanvasTexture {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, size, size);
+      const rand = mulberry32(kind === 'pine' ? 8803 : kind === 'oak' ? 8819 : kind === 'birch' ? 8837 : 8861);
+
+      // Visible slender woody stem rising from bottom center and forking into 2 side twiglets
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#5c4128';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(size * 0.5, size * 0.98);
+      ctx.quadraticCurveTo(size * 0.48, size * 0.62, size * 0.52, size * 0.22);
+      ctx.stroke();
+
+      const sideTwigs: Array<[number, number, number, number]> = [
+        [size * 0.49, size * 0.72, size * 0.22, size * 0.48],
+        [size * 0.51, size * 0.66, size * 0.8, size * 0.44],
+        [size * 0.5, size * 0.46, size * 0.28, size * 0.24],
+        [size * 0.52, size * 0.42, size * 0.75, size * 0.22],
+      ];
+      ctx.lineWidth = 4.5;
+      for (const [x0, y0, x1, y1] of sideTwigs) {
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+
+      if (kind === 'pine') {
+        // Feathery conifer needles radiating along main stem and all 4 side twiglets
+        const drawNeedleFan = (bx: number, by: number, tx: number, ty: number, count: number, len: number) => {
+          const ang = Math.atan2(ty - by, tx - bx);
+          for (let i = 0; i < count; i++) {
+            const u = i / Math.max(1, count - 1);
+            const px = THREE.MathUtils.lerp(bx, tx, u);
+            const py = THREE.MathUtils.lerp(by, ty, u);
+            for (const s of [-1, 1]) {
+              const na = ang + s * (0.48 + rand() * 0.42);
+              const nl = len * (0.7 + rand() * 0.45) * (1 - u * 0.35);
+              const shade = Math.round(170 + u * 72 + (rand() - 0.5) * 28);
+              ctx.strokeStyle = `rgb(${Math.min(255, shade - 10)},${Math.min(255, shade + 6)},${Math.max(80, shade - 24)})`;
+              ctx.lineWidth = 4.5;
+              ctx.beginPath();
+              ctx.moveTo(px, py);
+              ctx.lineTo(px + Math.cos(na) * nl, py + Math.sin(na) * nl);
+              ctx.stroke();
+            }
+          }
+        };
+        drawNeedleFan(size * 0.5, size * 0.88, size * 0.52, size * 0.08, 22, 46);
+        for (const [x0, y0, x1, y1] of sideTwigs) {
+          drawNeedleFan(x0, y0, x1, y1, 13, 34);
+        }
+      } else {
+        // Distinct leaves clustered around the tips of the woody twiglets
+        const anchors: Array<[number, number, number]> = [
+          [size * 0.52, size * 0.22, 34],
+          [size * 0.22, size * 0.48, 30],
+          [size * 0.8, size * 0.44, 30],
+          [size * 0.28, size * 0.24, 28],
+          [size * 0.75, size * 0.22, 28],
+          [size * 0.48, size * 0.54, 28],
+        ];
+        const leavesPerAnchor = kind === 'oak' ? 5 : kind === 'birch' ? 7 : 9;
+        for (const [ax, ay, spread] of anchors) {
+          for (let i = 0; i < leavesPerAnchor; i++) {
+            const ang = (i / leavesPerAnchor) * Math.PI * 2 + (rand() - 0.5) * 0.65;
+            const d = rand() * spread * 0.65;
+            const lx = ax + Math.cos(ang) * d;
+            const ly = ay + Math.sin(ang) * d;
+            const shade = Math.round(168 + (1 - ly / size) * 76 + (rand() - 0.5) * 28);
+            const col = `rgb(${Math.min(255, shade + 4)},${Math.min(255, shade + 8)},${Math.max(88, shade - 18)})`;
+            ctx.save();
+            ctx.translate(lx, ly);
+            ctx.rotate(ang);
+            ctx.fillStyle = col;
+            if (kind === 'oak') {
+              const sc = 19 + rand() * 11;
+              ctx.beginPath();
+              ctx.moveTo(-sc * 0.6, 0);
+              ctx.bezierCurveTo(-sc * 0.3, -sc * 0.5, -sc * 0.1, -sc * 0.18, sc * 0.05, -sc * 0.58);
+              ctx.bezierCurveTo(sc * 0.3, -sc * 0.72, sc * 0.45, -sc * 0.24, sc * 0.68, -sc * 0.5);
+              ctx.bezierCurveTo(sc * 0.92, -sc * 0.32, sc * 1.12, -sc * 0.12, sc * 1.14, 0);
+              ctx.bezierCurveTo(sc * 1.12, sc * 0.12, sc * 0.92, sc * 0.32, sc * 0.68, sc * 0.5);
+              ctx.bezierCurveTo(sc * 0.45, sc * 0.24, sc * 0.3, sc * 0.72, sc * 0.05, sc * 0.58);
+              ctx.bezierCurveTo(-sc * 0.1, sc * 0.18, -sc * 0.3, sc * 0.5, -sc * 0.6, 0);
+              ctx.closePath();
+              ctx.fill();
+            } else if (kind === 'birch') {
+              const len = 20 + rand() * 12;
+              const wid = len * 0.55;
+              ctx.beginPath();
+              ctx.moveTo(-len * 0.6, 0);
+              ctx.quadraticCurveTo(0, -wid, len, 0);
+              ctx.quadraticCurveTo(0, wid, -len * 0.6, 0);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              const rx = 13 + rand() * 8;
+              const ry = 10 + rand() * 6;
+              ctx.beginPath();
+              ctx.ellipse(rx * 0.35, 0, rx, ry, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+        }
+      }
+    }
+    return this.configureTex(canvas, true, 1, 1);
+  }
+
+  /** Lightweight local merger for static BufferGeometries with position/normal/uv attributes. */
+  private mergeSimpleGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+    let totalVerts = 0;
+    const expanded = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+    for (const g of expanded) totalVerts += (g.attributes.position as THREE.BufferAttribute).count;
+
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const uvs = new Float32Array(totalVerts * 2);
+    let offset = 0;
+
+    for (const g of expanded) {
+      const pAttr = g.attributes.position as THREE.BufferAttribute;
+      if (!g.attributes.normal) g.computeVertexNormals();
+      const nAttr = g.attributes.normal as THREE.BufferAttribute;
+      const uvAttr = g.attributes.uv as THREE.BufferAttribute | undefined;
+      for (let i = 0; i < pAttr.count; i++) {
+        const dst3 = (offset + i) * 3;
+        positions[dst3] = pAttr.getX(i);
+        positions[dst3 + 1] = pAttr.getY(i);
+        positions[dst3 + 2] = pAttr.getZ(i);
+        normals[dst3] = nAttr.getX(i);
+        normals[dst3 + 1] = nAttr.getY(i);
+        normals[dst3 + 2] = nAttr.getZ(i);
+        const dst2 = (offset + i) * 2;
+        if (uvAttr) {
+          uvs[dst2] = uvAttr.getX(i);
+          uvs[dst2 + 1] = uvAttr.getY(i);
+        }
+      }
+      offset += pAttr.count;
+    }
+
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    // Dispose temporary expanded copies (originals are either transient or tracked separately)
+    for (let i = 0; i < expanded.length; i++) {
+      if (expanded[i] !== geos[i]) expanded[i].dispose();
+    }
+    return this.trackGeo(merged);
+  }
+
+  /**
+   * Sculpted multi-whorl drooping conifer tier with deep scalloped bough notches
+   * and baked neutral grayscale AO (darker inner pockets, brighter sunlit outer bough tips).
+   */
+  private createPineTierGeometry(radius: number, height: number, lobes: number, seed: number): THREE.BufferGeometry {
+    const radialSegs = this.isMobile ? 20 : 28;
+    const heightSegs = 6;
+    const geo = new THREE.ConeGeometry(radius, height, radialSegs, heightSegs, false);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const v = new THREE.Vector3();
+    const halfH = height * 0.5;
+
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const u = THREE.MathUtils.clamp((halfH - v.y) / height, 0, 1); // 0 = apex, 1 = bottom skirt
+      const rHoriz = Math.hypot(v.x, v.z);
+      const ang = Math.atan2(v.z, v.x);
+      let ao = 0.72 + (1 - u) * 0.24;
+
+      if (rHoriz > 0.01) {
+        // Scalloped drooping bough lobes around the circumference
+        const primaryWave = Math.sin(ang * lobes + seed);
+        const secondaryWave = Math.cos(ang * (lobes * 2 - 1) - seed * 1.4) * 0.34;
+        const lobe = (primaryWave + secondaryWave) * 0.5;
+        const boughFlare = Math.pow(u, 0.85);
+        const radialMul = 1.0 + boughFlare * (0.26 * lobe + 0.09);
+        const sag = boughFlare * (-0.18 * (0.5 + 0.5 * lobe) + Math.sin(ang * lobes * 2 + seed) * 0.04) * height;
+        // Slight concave swoop down the skirt so boughs flare gracefully outward
+        const flareCurve = 1.0 + Math.sin(u * Math.PI) * 0.12;
+        v.x *= radialMul * flareCurve;
+        v.z *= radialMul * flareCurve;
+        v.y += sag;
+        // Bake soft crevice darkening between boughs & underneath skirt
+        ao = THREE.MathUtils.clamp(0.62 + (lobe * 0.18 + 0.22) * (1 - u * 0.32), 0.54, 1.0);
+      } else if (v.y < 0) {
+        // Bottom cap center sits deeply shaded underneath
+        ao = 0.48;
+      }
+
+      pos.setXYZ(i, v.x, v.y, v.z);
+      colors[i * 3] = ao;
+      colors[i * 3 + 1] = ao;
+      colors[i * 3 + 2] = ao;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
+  }
+
+  /**
+   * Sculpted multi-lobed billowing foliage crown (oak / birch / bush) replacing plain spheres/boulders.
+   * Deep concave crevices create natural sunlit sub-clusters and shaded pockets via vertex AO.
+   */
+  private createOrganicCrownGeometry(
+    seed: number,
+    detail = 2,
+    flattenBottom = true
+  ): THREE.BufferGeometry {
+    const geo = new THREE.IcosahedronGeometry(1, detail);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const nx = v.x;
+      const ny = v.y;
+      const nz = v.z;
+
+      // Billowing multi-frequency leaf-puff ridges (sharp valleys, plump convex crests)
+      const n1 = Math.abs(Math.sin(nx * 2.8 + seed) * Math.cos(nz * 2.7 - seed * 0.8));
+      const n2 = Math.sin(nx * 5.2 - ny * 4.4 + seed * 1.3) * Math.cos(nz * 4.9 + ny * 3.8);
+      const n3 = Math.cos((nx + nz) * 7.6 - seed * 2.1) * 0.06;
+      const puff = 0.84 + n1 * 0.28 + n2 * 0.1 + n3;
+
+      v.multiplyScalar(puff);
+      if (flattenBottom && v.y < -0.25) {
+        v.y = -0.25 + (v.y + 0.25) * 0.45;
+      }
+
+      const upShade = THREE.MathUtils.clamp((ny + 0.85) / 1.85, 0, 1);
+      const crevice = THREE.MathUtils.clamp(0.56 + (puff - 0.72) * 0.95, 0.56, 1.0);
+      const ao = THREE.MathUtils.clamp(0.56 + upShade * 0.28 + (crevice - 0.56) * 0.45, 0.54, 1.0);
+
+      pos.setXYZ(i, v.x, v.y, v.z);
+      colors[i * 3] = ao;
+      colors[i * 3 + 1] = ao;
+      colors[i * 3 + 2] = ao;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
+  }
+
+  /** Crossed slightly-arched alpha-cutout leaf spray card cluster (2 curved planes, bottom-anchored). */
+  private createLeafSprayCardGeometry(width = 0.85, height = 0.9): THREE.BufferGeometry {
+    const planes: THREE.BufferGeometry[] = [];
+    for (let k = 0; k < 2; k++) {
+      const p = new THREE.PlaneGeometry(width, height, 2, 2);
+      const pos = p.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const px = pos.getX(i);
+        const py = pos.getY(i);
+        const bend = -((px / (width * 0.5)) ** 2) * 0.08 - ((py + height * 0.5) / height) * 0.09;
+        pos.setZ(i, bend);
+      }
+      p.translate(0, height * 0.42, 0);
+      if (k === 1) p.rotateY(Math.PI * 0.5);
+      p.computeVertexNormals();
+      planes.push(p);
+    }
+    const merged = this.mergeSimpleGeos(planes);
+    planes.forEach((p) => p.dispose());
+    return merged;
+  }
+
+  /** Merged woody inner-branch scaffold for instanced pines, deciduous trees, or bushes (1 draw call!). */
+  private createBranchClusterGeometry(
+    specs: Array<{ pts: Array<[number, number, number]>; r0: number; r1: number }>
+  ): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    for (const sp of specs) {
+      const g = this.createTaperedBranchGeometry(
+        sp.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+        sp.r0,
+        sp.r1,
+        6,
+        5
+      );
+      parts.push(g);
+    }
+    const merged = this.mergeSimpleGeos(parts);
+    // Remove individual temp parts from tracked list since merge copied them into merged
+    for (const g of parts) {
+      const idx = this.geometries.indexOf(g);
+      if (idx >= 0) this.geometries.splice(idx, 1);
+      g.dispose();
+    }
+    return merged;
+  }
+
+  /** Overlapping diamond woody scale texture pair for hanging & fallen pine cones. */
+  private createPineConeTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+    const size = 128;
+    const cCol = document.createElement('canvas');
+    const cBmp = document.createElement('canvas');
+    cCol.width = cBmp.width = size;
+    cCol.height = cBmp.height = size;
+    const ctx = cCol.getContext('2d');
+    const bCtx = cBmp.getContext('2d');
+
+    if (ctx && bCtx) {
+      // Deep inner shadow between woody cone scales
+      ctx.fillStyle = '#3b2415';
+      ctx.fillRect(0, 0, size, size);
+      bCtx.fillStyle = '#262626';
+      bCtx.fillRect(0, 0, size, size);
+
+      const rows = 9;
+      const cols = 7;
+      const rowH = size / rows;
+      const colW = size / cols;
+      for (let r = -1; r <= rows; r++) {
+        const stagger = (r & 1) * (colW * 0.5);
+        for (let c = -1; c <= cols + 1; c++) {
+          const cx = c * colW + stagger;
+          const cy = r * rowH;
+          const rx = colW * 0.54;
+          const ry = rowH * 0.72;
+
+          // Warm russet-brown bract scale fading lighter at its rounded tip
+          const grad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
+          grad.addColorStop(0, '#54331d');
+          grad.addColorStop(0.65, '#8f5b33');
+          grad.addColorStop(1, '#c48f5a');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - ry * 0.9);
+          ctx.quadraticCurveTo(cx + rx, cy - ry * 0.1, cx + rx * 0.78, cy + ry * 0.6);
+          ctx.quadraticCurveTo(cx, cy + ry, cx - rx * 0.78, cy + ry * 0.6);
+          ctx.quadraticCurveTo(cx - rx, cy - ry * 0.1, cx, cy - ry * 0.9);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(38, 22, 12, 0.72)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          const bGrad = bCtx.createLinearGradient(cx, cy - ry, cx, cy + ry);
+          bGrad.addColorStop(0, '#444444');
+          bGrad.addColorStop(0.7, '#bdbdbd');
+          bGrad.addColorStop(1, '#f5f5f5');
+          bCtx.fillStyle = bGrad;
+          bCtx.beginPath();
+          bCtx.moveTo(cx, cy - ry * 0.9);
+          bCtx.quadraticCurveTo(cx + rx, cy - ry * 0.1, cx + rx * 0.78, cy + ry * 0.6);
+          bCtx.quadraticCurveTo(cx, cy + ry, cx - rx * 0.78, cy + ry * 0.6);
+          bCtx.quadraticCurveTo(cx - rx, cy - ry * 0.1, cx, cy - ry * 0.9);
+          bCtx.closePath();
+          bCtx.fill();
+        }
+      }
+    }
+    return {
+      map: this.configureTex(cCol, true, 1, 1),
+      bumpMap: this.configureTex(cBmp, false, 1, 1),
+    };
+  }
+
+  /** Sculpted teardrop pine cone geometry anchored at its top stem (y = 0) with ridged woody scale whorls. */
+  private createPineConeGeometry(): THREE.BufferGeometry {
+    const profile: THREE.Vector2[] = [
+      new THREE.Vector2(0.002, 0.0),
+      new THREE.Vector2(0.036, -0.025),
+      new THREE.Vector2(0.068, -0.062),
+      new THREE.Vector2(0.056, -0.088),
+      new THREE.Vector2(0.086, -0.128),
+      new THREE.Vector2(0.068, -0.156),
+      new THREE.Vector2(0.082, -0.198),
+      new THREE.Vector2(0.058, -0.232),
+      new THREE.Vector2(0.044, -0.268),
+      new THREE.Vector2(0.022, -0.295),
+      new THREE.Vector2(0.002, -0.31),
+    ];
+    const geo = new THREE.LatheGeometry(profile, this.isMobile ? 8 : 10);
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
+  }
+
+  /**
+   * 3-flower storybook blossom cluster opening mostly toward +Y:
+   *  - petalGeo : merged cupped 5-petal corollas (white base tinted via material/instanceColor)
+   *  - centerGeo: matching warm golden pollen domes
+   */
+  private createBlossomClusterGeometries(): {
+    petalGeo: THREE.BufferGeometry;
+    centerGeo: THREE.BufferGeometry;
+  } {
+    const petalParts: THREE.BufferGeometry[] = [];
+    const centerParts: THREE.BufferGeometry[] = [];
+    const flowerSpecs: Array<{ x: number; y: number; z: number; rx: number; rz: number; s: number; yaw: number }> = [
+      { x: 0.0, y: 0.03, z: 0.0, rx: 0.12, rz: -0.08, s: 1.0, yaw: 0.2 },
+      { x: 0.11, y: 0.0, z: 0.07, rx: 0.42, rz: -0.35, s: 0.84, yaw: 1.1 },
+      { x: -0.095, y: 0.005, z: -0.075, rx: -0.36, rz: 0.34, s: 0.8, yaw: 2.3 },
+    ];
+    const dummyM = new THREE.Matrix4();
+    const rotE = new THREE.Euler();
+    const quat = new THREE.Quaternion();
+    const posV = new THREE.Vector3();
+    const scaleV = new THREE.Vector3();
+
+    for (const f of flowerSpecs) {
+      rotE.set(f.rx, f.yaw, f.rz);
+      quat.setFromEuler(rotE);
+      posV.set(f.x, f.y, f.z);
+      scaleV.setScalar(f.s);
+      dummyM.compose(posV, quat, scaleV);
+
+      for (let p = 0; p < 5; p++) {
+        const ang = (p / 5) * Math.PI * 2;
+        const petal = new THREE.SphereGeometry(0.056, this.isMobile ? 5 : 6, 4);
+        petal.scale(0.82, 0.28, 1.28);
+        petal.rotateX(-0.24);
+        petal.translate(0, 0.014, 0.068);
+        petal.rotateY(ang);
+        petal.applyMatrix4(dummyM);
+        petalParts.push(petal);
+      }
+
+      const center = new THREE.SphereGeometry(0.034, 5, 4);
+      center.scale(1.0, 0.72, 1.0);
+      center.translate(0, 0.018, 0);
+      center.applyMatrix4(dummyM);
+      centerParts.push(center);
+    }
+
+    const petalGeo = this.mergeSimpleGeos(petalParts);
+    const centerGeo = this.mergeSimpleGeos(centerParts);
+    petalParts.forEach((g) => g.dispose());
+    centerParts.forEach((g) => g.dispose());
+    return { petalGeo, centerGeo };
   }
 
   /** Combed storybook thatch & shingle texture pair for the cottage roof & wishing well. */
@@ -1928,19 +2638,44 @@ export class FairyTaleForestDirector {
       bumpMap: this.barkTexPair.bumpMap,
       bumpScale: 0.26,
     });
-    const pineMat = this.mat(0xffffff, 0.92, {
-      map: this.foliageTexPair.map,
-      bumpMap: this.foliageTexPair.bumpMap,
-      bumpScale: 0.22,
-      sheen: 0.12,
+    const pineMat = this.mat(0xffffff, 0.9, {
+      map: this.pineNeedleTexPair.map,
+      bumpMap: this.pineNeedleTexPair.bumpMap,
+      bumpScale: 0.28,
+      vertexColors: true,
+      sheen: 0.14,
       sheenColor: 0x6e915c,
     });
-    const oakLeafMat = this.mat(0xffffff, 0.92, {
-      map: this.foliageTexPair.map,
-      bumpMap: this.foliageTexPair.bumpMap,
-      bumpScale: 0.24,
-      sheen: 0.16,
+    const pineSprayMat = this.mat(0xffffff, 0.88, {
+      map: this.pineSprayTex,
+      alphaTest: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const oakLeafMat = this.mat(0xffffff, 0.9, {
+      map: this.oakLeafTexPair.map,
+      bumpMap: this.oakLeafTexPair.bumpMap,
+      bumpScale: 0.3,
+      vertexColors: true,
+      sheen: 0.18,
       sheenColor: 0x99b368,
+    });
+    const birchLeafMat = this.mat(0xffffff, 0.88, {
+      map: this.birchLeafTexPair.map,
+      bumpMap: this.birchLeafTexPair.bumpMap,
+      bumpScale: 0.26,
+      vertexColors: true,
+      sheen: 0.2,
+      sheenColor: 0xb0c86d,
+    });
+    const oakSprayMat = this.mat(0xffffff, 0.88, {
+      map: this.oakSprayTex,
+      alphaTest: 0.46,
+      side: THREE.DoubleSide,
+    });
+    const birchSprayMat = this.mat(0xffffff, 0.88, {
+      map: this.birchSprayTex,
+      alphaTest: 0.46,
+      side: THREE.DoubleSide,
     });
     const rockMat = this.mat(0xffffff, 0.95, {
       map: this.rockTexPair.map,
@@ -1966,7 +2701,7 @@ export class FairyTaleForestDirector {
 
     // 1. Place Pine Trees (horseshoe amphitheater behind & flanking the clearing)
     const pineTransforms: Array<{ x: number; z: number; s: number; ry: number; c: number }> = [];
-    const pineColors = [0x264b2e, 0x2f5a35, 0x3a6439, 0x1f4128, 0x42693e];
+    const pineColors = [0x2a5230, 0x326038, 0x3d693b, 0x22462b, 0x456e40];
     for (let attempt = 0; attempt < 420 && pineTransforms.length < 56; attempt++) {
       const ang = Math.PI * (0.04 + rand() * 0.92); // back arc & side flanks only
       const dist = 10.6 + rand() * 14.5;
@@ -1983,9 +2718,10 @@ export class FairyTaleForestDirector {
       });
     }
 
-    // 2. Place Rounded Storybook Oak Trees intermixed cleanly
-    const oakTransforms: Array<{ x: number; z: number; s: number; ry: number; c: number }> = [];
-    const oakColors = [0x4c7336, 0x5d823b, 0x6f8e3d, 0x8b9042, 0x3e6532];
+    // 2. Place Rounded Storybook Oak & Birch/Beech Trees intermixed cleanly
+    const oakTransforms: Array<{ x: number; z: number; s: number; ry: number; c: number; birch: boolean }> = [];
+    const oakColors = [0x4f7836, 0x5d843c, 0x71903e, 0x8b9244, 0x416832];
+    const birchColors = [0x6d9942, 0x86ab4c, 0x5e8a3c, 0x9bb250, 0x769c46];
     for (let attempt = 0; attempt < 260 && oakTransforms.length < 18; attempt++) {
       const ang = Math.PI * (0.05 + rand() * 0.9);
       const dist = 10.4 + rand() * 11.5;
@@ -1994,97 +2730,312 @@ export class FairyTaleForestDirector {
       if (this.isBlockedForTallProps(x, z, 1.2)) continue;
       if (pineTransforms.some((t) => Math.hypot(t.x - x, t.z - z) < 2.4)) continue;
       if (oakTransforms.some((t) => Math.hypot(t.x - x, t.z - z) < 2.8)) continue;
+      const birch = oakTransforms.length % 2 === 1;
+      const palette = birch ? birchColors : oakColors;
       oakTransforms.push({
         x,
         z,
         s: 0.82 + rand() * 0.56,
         ry: rand() * Math.PI * 2,
-        c: oakColors[Math.floor(rand() * oakColors.length)],
+        c: palette[Math.floor(rand() * palette.length)],
+        birch,
       });
     }
 
-    // Instantiate Pine Trees (trunk + 3 stacked rounded cone tiers)
+    // Instantiate Pine Trees (tapered trunk + exposed crooked branches + 3 scalloped drooping tiers + needle sprays)
     const pineCount = pineTransforms.length;
     if (pineCount > 0) {
       const pTrunk = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 1.35, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.14, 0.3, 2.25, 8)),
         trunkMat,
         pineCount
       );
+      const pBranchGeo = this.createBranchClusterGeometry([
+        // Lower bare crooked limbs poking visibly out under tier 1
+        { pts: [[0, 0.95, 0], [0.55, 0.82, 0.14], [1.05, 0.72, 0.2]], r0: 0.08, r1: 0.025 },
+        { pts: [[0, 1.15, 0], [-0.48, 1.0, -0.22], [-0.95, 0.88, -0.3]], r0: 0.075, r1: 0.022 },
+        // Mid peeking woody arms between tiers 1 & 2
+        { pts: [[0, 1.72, 0], [0.18, 1.65, 0.62], [0.28, 1.54, 1.12]], r0: 0.07, r1: 0.022 },
+        { pts: [[0, 2.05, 0], [-0.28, 1.98, 0.5], [-0.62, 1.88, 0.86]], r0: 0.065, r1: 0.02 },
+        // Upper exposed side twig between tiers 2 & 3
+        { pts: [[0, 2.65, 0], [0.46, 2.62, -0.35], [0.84, 2.52, -0.58]], r0: 0.055, r1: 0.018 },
+      ]);
+      const pBranches = new THREE.InstancedMesh(pBranchGeo, trunkMat, pineCount);
+
       const tier1 = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.ConeGeometry(1.42, 2.25, 10)),
+        this.createPineTierGeometry(1.56, 2.15, 7, 1.1),
         pineMat,
         pineCount
       );
       const tier2 = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.ConeGeometry(1.12, 1.95, 10)),
+        this.createPineTierGeometry(1.22, 1.85, 6, 3.7),
         pineMat,
         pineCount
       );
       const tier3 = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.ConeGeometry(0.76, 1.55, 10)),
+        this.createPineTierGeometry(0.84, 1.62, 5, 6.2),
         pineMat,
         pineCount
       );
+      // Needle-spray fringe cards jutting off the lower/mid whorls
+      const pSprayGeo = this.createLeafSprayCardGeometry(1.05, 0.92);
+      const pSpraysPerTree = this.isMobile ? 2 : 4;
+      const pSprays = new THREE.InstancedMesh(pSprayGeo, pineSprayMat, pineCount * pSpraysPerTree);
+      let psi = 0;
+
+      // Hanging & fallen woody pine cones anchored beneath scalloped bough whorls
+      const pConeGeo = this.createPineConeGeometry();
+      const pConeMat = this.mat(0xffffff, 0.88, {
+        map: this.pineConeTexPair.map,
+        bumpMap: this.pineConeTexPair.bumpMap,
+        bumpScale: 0.22,
+      });
+      const conesT1 = this.isMobile ? 2 : 4;
+      const conesT2 = this.isMobile ? 1 : 3;
+      const conesT3 = this.isMobile ? 0 : 2;
+      const maxCones = pineCount * (conesT1 + conesT2 + conesT3 + 1);
+      const pCones = new THREE.InstancedMesh(pConeGeo, pConeMat, maxCones);
+      const coneColors = [0x9e6336, 0x824c28, 0xb57845, 0x6e4022];
+      let pci = 0;
 
       for (let i = 0; i < pineCount; i++) {
         const t = pineTransforms[i];
-        dummy.position.set(t.x, GROUND_Y + 0.67 * t.s, t.z);
+        dummy.position.set(t.x, GROUND_Y + 1.1 * t.s, t.z);
         dummy.rotation.set(0, t.ry, 0);
         dummy.scale.setScalar(t.s);
         dummy.updateMatrix();
         pTrunk.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(t.x, GROUND_Y + 1.98 * t.s, t.z);
+        dummy.position.set(t.x, GROUND_Y, t.z);
+        dummy.rotation.set(0, t.ry + 0.3, 0);
+        dummy.scale.setScalar(t.s);
+        dummy.updateMatrix();
+        pBranches.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(t.x, GROUND_Y + 2.02 * t.s, t.z);
+        dummy.rotation.set(0, t.ry, 0);
+        dummy.scale.setScalar(t.s);
         dummy.updateMatrix();
         tier1.setMatrixAt(i, dummy.matrix);
-        tint.setHex(t.c).multiplyScalar(0.92 + rand() * 0.14);
+        tint.setHex(t.c).multiplyScalar(0.95 + rand() * 0.14);
         tier1.setColorAt(i, tint);
 
-        dummy.position.set(t.x, GROUND_Y + 3.05 * t.s, t.z);
+        dummy.position.set(t.x, GROUND_Y + 3.04 * t.s, t.z);
+        dummy.rotation.set(0, t.ry + 0.85, 0);
         dummy.updateMatrix();
         tier2.setMatrixAt(i, dummy.matrix);
-        tint.setHex(t.c).multiplyScalar(1.0 + rand() * 0.14);
+        tint.setHex(t.c).multiplyScalar(1.04 + rand() * 0.14);
         tier2.setColorAt(i, tint);
 
         dummy.position.set(t.x, GROUND_Y + 4.02 * t.s, t.z);
+        dummy.rotation.set(0, t.ry + 1.75, 0);
         dummy.updateMatrix();
         tier3.setMatrixAt(i, dummy.matrix);
-        tint.setHex(t.c).multiplyScalar(1.08 + rand() * 0.12);
+        tint.setHex(t.c).multiplyScalar(1.12 + rand() * 0.12);
         tier3.setColorAt(i, tint);
+
+        for (let k = 0; k < pSpraysPerTree; k++) {
+          const sa = t.ry + (k / pSpraysPerTree) * Math.PI * 2 + rand() * 0.4;
+          const sr = (k % 2 === 0 ? 1.15 : 0.88) * t.s;
+          const sy = (k % 2 === 0 ? 1.48 : 2.48) * t.s;
+          dummy.position.set(t.x + Math.cos(sa) * sr, GROUND_Y + sy, t.z + Math.sin(sa) * sr);
+          dummy.rotation.set(0.35 + rand() * 0.18, -sa + Math.PI * 0.5, (rand() - 0.5) * 0.45);
+          dummy.scale.setScalar(t.s * (0.78 + rand() * 0.25));
+          dummy.updateMatrix();
+          pSprays.setMatrixAt(psi, dummy.matrix);
+          tint.setHex(t.c).multiplyScalar(1.02 + rand() * 0.14);
+          pSprays.setColorAt(psi, tint);
+          psi++;
+        }
+
+        // Cluster hanging pine cones on ~80% of pines
+        if (i % 5 !== 4) {
+          const addTierCones = (count: number, radius: number, heightY: number, scaleBase: number, phase: number) => {
+            for (let c = 0; c < count; c++) {
+              if (pci >= maxCones) return;
+              const ca = t.ry + phase + (c / Math.max(1, count)) * Math.PI * 2 + (rand() - 0.5) * 0.48;
+              const cr = radius * (0.86 + rand() * 0.18) * t.s;
+              dummy.position.set(
+                t.x + Math.cos(ca) * cr,
+                GROUND_Y + (heightY + (rand() - 0.5) * 0.14) * t.s,
+                t.z + Math.sin(ca) * cr
+              );
+              dummy.rotation.set(
+                (rand() - 0.5) * 0.34,
+                rand() * Math.PI * 2,
+                (rand() - 0.5) * 0.34
+              );
+              dummy.scale.setScalar(t.s * scaleBase * (0.84 + rand() * 0.34));
+              dummy.updateMatrix();
+              pCones.setMatrixAt(pci, dummy.matrix);
+              tint.setHex(coneColors[(i + c) % coneColors.length]).multiplyScalar(0.92 + rand() * 0.18);
+              pCones.setColorAt(pci, tint);
+              pci++;
+            }
+          };
+          addTierCones(conesT1, 1.38, 1.18, 1.05, 0.25);
+          addTierCones(conesT2, 1.08, 2.32, 0.92, 0.95);
+          addTierCones(conesT3, 0.72, 3.42, 0.78, 1.65);
+        }
+
+        // Occasional fallen pine cone nestled on the moss near the base
+        if (i % 3 === 0 && pci < maxCones) {
+          const fa = t.ry + rand() * Math.PI * 2;
+          const fr = (0.72 + rand() * 0.85) * t.s;
+          dummy.position.set(t.x + Math.cos(fa) * fr, GROUND_Y + 0.065, t.z + Math.sin(fa) * fr);
+          dummy.rotation.set(Math.PI * 0.52 + (rand() - 0.5) * 0.18, fa, (rand() - 0.5) * 0.3);
+          dummy.scale.setScalar(0.75 + rand() * 0.28);
+          dummy.updateMatrix();
+          pCones.setMatrixAt(pci, dummy.matrix);
+          tint.setHex(coneColors[(i + 1) % coneColors.length]).multiplyScalar(0.86);
+          pCones.setColorAt(pci, tint);
+          pci++;
+        }
       }
-      for (const im of [pTrunk, tier1, tier2, tier3]) {
+      pCones.count = pci;
+      for (const im of [pTrunk, pBranches, tier1, tier2, tier3, pSprays, pCones]) {
         im.instanceMatrix.needsUpdate = true;
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.computeBoundingSphere();
-        this.shadowObj(im, true, true);
+        this.shadowObj(im, im !== pSprays && im !== pCones, true);
         this.group.add(im);
       }
     }
 
-    // Instantiate Oak Trees (trunk + 3 clustered rounded canopy domes)
+    // Instantiate Oak & Birch/Beech Trees (tapered trunk + visible forked branches + sculpted multi-lobed crowns + leaf sprays)
     const oakCount = oakTransforms.length;
     if (oakCount > 0) {
       const oTrunk = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.24, 0.36, 1.85, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.22, 0.38, 1.9, 8)),
         trunkMat,
         oakCount
       );
-      const canopyMain = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.SphereGeometry(1.18, 12, 10)),
-        oakLeafMat,
-        oakCount
-      );
-      const canopyL = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.SphereGeometry(0.84, 10, 8)),
-        oakLeafMat,
-        oakCount
-      );
-      const canopyR = new THREE.InstancedMesh(
-        this.trackGeo(new THREE.SphereGeometry(0.78, 10, 8)),
-        oakLeafMat,
-        oakCount
-      );
+      const oBranchGeo = this.createBranchClusterGeometry([
+        // Main Y-fork limbs clearly peeking beneath & between crown lobes
+        { pts: [[0, 1.42, 0], [-0.46, 1.95, 0.16], [-0.95, 2.38, 0.3]], r0: 0.16, r1: 0.055 },
+        { pts: [[0, 1.48, 0], [0.48, 2.02, -0.14], [0.98, 2.48, -0.22]], r0: 0.15, r1: 0.05 },
+        { pts: [[0, 1.56, 0], [0.1, 2.15, 0.45], [0.18, 2.66, 0.85]], r0: 0.13, r1: 0.045 },
+        { pts: [[0, 1.52, 0], [-0.14, 2.12, -0.42], [-0.28, 2.62, -0.82]], r0: 0.13, r1: 0.045 },
+        // Secondary side twigs poking near the crown rim
+        { pts: [[-0.55, 2.02, 0.2], [-0.88, 2.18, 0.62], [-1.22, 2.28, 0.92]], r0: 0.07, r1: 0.022 },
+        { pts: [[0.55, 2.08, -0.16], [0.95, 2.22, 0.25], [1.3, 2.32, 0.48]], r0: 0.068, r1: 0.02 },
+      ]);
+      const oBranches = new THREE.InstancedMesh(oBranchGeo, trunkMat, oakCount);
+
+      const crownGeoMain = this.createOrganicCrownGeometry(4.2, this.isMobile ? 2 : 3, true);
+      const crownGeoSide = this.createOrganicCrownGeometry(11.6, 2, true);
+      const dSprayGeo = this.createLeafSprayCardGeometry(1.18, 1.15);
+
+      const oakItems = oakTransforms.filter((t) => !t.birch);
+      const birchItems = oakTransforms.filter((t) => t.birch);
+
+      // Shared blossom geometries & materials for blossoming woodland trees
+      const { petalGeo: dBlossomPetalGeo, centerGeo: dBlossomCenterGeo } = this.createBlossomClusterGeometries();
+      const dBlossomPetalMat = this.mat(0xffffff, 0.72, { sheen: 0.25, sheenColor: 0xffeef4 });
+      const dBlossomCenterMat = this.mat(0xf2ba38, 0.65);
+      const treeBlossomPalette = [0xf7b2c4, 0xfff5e6, 0xfad4df, 0xfbcc9c, 0xe8c4f0];
+
+      const buildDeciduousBatch = (
+        items: typeof oakTransforms,
+        leafMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial,
+        sprayMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial,
+        batchSeedOffset: number
+      ) => {
+        if (items.length === 0) return;
+        const cMain = new THREE.InstancedMesh(crownGeoMain, leafMat, items.length);
+        const cL = new THREE.InstancedMesh(crownGeoSide, leafMat, items.length);
+        const cR = new THREE.InstancedMesh(crownGeoSide, leafMat, items.length);
+        const spraysPerTree = this.isMobile ? 2 : 4;
+        const sprays = new THREE.InstancedMesh(dSprayGeo, sprayMat, items.length * spraysPerTree);
+        const bloomsPerTree = this.isMobile ? 6 : 12;
+        const bPetals = new THREE.InstancedMesh(dBlossomPetalGeo, dBlossomPetalMat, items.length * bloomsPerTree);
+        const bCenters = new THREE.InstancedMesh(dBlossomCenterGeo, dBlossomCenterMat, items.length * bloomsPerTree);
+        let si = 0;
+        let blI = 0;
+
+        items.forEach((t, i) => {
+          tint.setHex(t.c);
+          dummy.position.set(t.x, GROUND_Y + 2.75 * t.s, t.z);
+          dummy.rotation.set(0.08, t.ry, -0.05);
+          dummy.scale.set(t.s * 1.24, t.s * 0.94, t.s * 1.14);
+          dummy.updateMatrix();
+          cMain.setMatrixAt(i, dummy.matrix);
+          cMain.setColorAt(i, tint);
+
+          const oxL = Math.cos(t.ry) * 0.88 * t.s;
+          const ozL = Math.sin(t.ry) * 0.88 * t.s;
+          dummy.position.set(t.x - oxL, GROUND_Y + 2.38 * t.s, t.z - ozL);
+          dummy.rotation.set(0.14, t.ry + 1.2, 0.1);
+          dummy.scale.set(t.s * 0.92, t.s * 0.72, t.s * 0.86);
+          dummy.updateMatrix();
+          cL.setMatrixAt(i, dummy.matrix);
+          cL.setColorAt(i, tint.clone().multiplyScalar(0.9));
+
+          dummy.position.set(t.x + oxL * 0.95, GROUND_Y + 2.52 * t.s, t.z + ozL * 0.95);
+          dummy.rotation.set(-0.1, t.ry + 2.5, -0.1);
+          dummy.scale.set(t.s * 0.88, t.s * 0.7, t.s * 0.84);
+          dummy.updateMatrix();
+          cR.setMatrixAt(i, dummy.matrix);
+          cR.setColorAt(i, tint.clone().multiplyScalar(1.08));
+
+          for (let k = 0; k < spraysPerTree; k++) {
+            const sa = t.ry + (k / spraysPerTree) * Math.PI * 2 + 0.35;
+            dummy.position.set(
+              t.x + Math.cos(sa) * 1.15 * t.s,
+              GROUND_Y + (2.45 + (k % 2) * 0.55) * t.s,
+              t.z + Math.sin(sa) * 1.15 * t.s
+            );
+            dummy.rotation.set(0.28, -sa + Math.PI * 0.5, 0.42);
+            dummy.scale.setScalar(t.s * (0.85 + rand() * 0.25));
+            dummy.updateMatrix();
+            sprays.setMatrixAt(si, dummy.matrix);
+            sprays.setColorAt(si, tint.clone().multiplyScalar(1.05 + rand() * 0.12));
+            si++;
+          }
+
+          // Dot ~65% of woodland deciduous trees with airy spring blossom clusters
+          if ((i + batchSeedOffset) % 3 !== 2) {
+            const blossomHex = treeBlossomPalette[(i + batchSeedOffset) % treeBlossomPalette.length];
+            for (let b = 0; b < bloomsPerTree; b++) {
+              const ba = t.ry + (b / bloomsPerTree) * Math.PI * 2 + (rand() - 0.5) * 0.55;
+              const ringPick = b % 3;
+              const cx = ringPick === 0 ? t.x : ringPick === 1 ? t.x - oxL * 0.92 : t.x + oxL * 0.88;
+              const cz = ringPick === 0 ? t.z : ringPick === 1 ? t.z - ozL * 0.92 : t.z + ozL * 0.88;
+              const cy = ringPick === 0 ? 2.75 : ringPick === 1 ? 2.38 : 2.52;
+              const rx = (ringPick === 0 ? 1.12 : 0.82) * t.s * (0.72 + rand() * 0.34);
+              const elev = (ringPick === 0 ? 0.58 : 0.42) * t.s * (0.28 + rand() * 0.88);
+              dummy.position.set(
+                cx + Math.cos(ba) * rx,
+                GROUND_Y + cy * t.s + elev,
+                cz + Math.sin(ba) * rx
+              );
+              dummy.rotation.set(
+                Math.sin(ba) * 0.72 + (rand() - 0.5) * 0.28,
+                rand() * Math.PI * 2,
+                -Math.cos(ba) * 0.72 + (rand() - 0.5) * 0.28
+              );
+              dummy.scale.setScalar(t.s * (1.05 + rand() * 0.58));
+              dummy.updateMatrix();
+              bPetals.setMatrixAt(blI, dummy.matrix);
+              bCenters.setMatrixAt(blI, dummy.matrix);
+              tint.setHex(blossomHex).multiplyScalar(0.92 + rand() * 0.14);
+              bPetals.setColorAt(blI, tint);
+              blI++;
+            }
+          }
+        });
+
+        bPetals.count = blI;
+        bCenters.count = blI;
+        for (const im of [cMain, cL, cR, sprays, bPetals, bCenters]) {
+          im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
+          im.computeBoundingSphere();
+          this.shadowObj(im, im !== sprays && im !== bPetals && im !== bCenters, true);
+          this.group.add(im);
+        }
+      };
+
       for (let i = 0; i < oakCount; i++) {
         const t = oakTransforms[i];
         dummy.position.set(t.x, GROUND_Y + 0.92 * t.s, t.z);
@@ -2093,33 +3044,20 @@ export class FairyTaleForestDirector {
         dummy.updateMatrix();
         oTrunk.setMatrixAt(i, dummy.matrix);
 
-        tint.setHex(t.c);
-        dummy.position.set(t.x, GROUND_Y + 2.55 * t.s, t.z);
-        dummy.scale.set(t.s * 1.12, t.s * 0.94, t.s * 1.05);
-        dummy.updateMatrix();
-        canopyMain.setMatrixAt(i, dummy.matrix);
-        canopyMain.setColorAt(i, tint);
-
-        const oxL = Math.cos(t.ry) * 0.78 * t.s;
-        const ozL = Math.sin(t.ry) * 0.78 * t.s;
-        dummy.position.set(t.x - oxL, GROUND_Y + 2.28 * t.s, t.z - ozL);
+        dummy.position.set(t.x, GROUND_Y, t.z);
+        dummy.rotation.set(0, t.ry, 0);
         dummy.scale.setScalar(t.s);
         dummy.updateMatrix();
-        canopyL.setMatrixAt(i, dummy.matrix);
-        canopyL.setColorAt(i, tint.clone().multiplyScalar(0.9));
-
-        dummy.position.set(t.x + oxL * 0.9, GROUND_Y + 2.38 * t.s, t.z + ozL * 0.9);
-        dummy.updateMatrix();
-        canopyR.setMatrixAt(i, dummy.matrix);
-        canopyR.setColorAt(i, tint.clone().multiplyScalar(1.08));
+        oBranches.setMatrixAt(i, dummy.matrix);
       }
-      for (const im of [oTrunk, canopyMain, canopyL, canopyR]) {
+      for (const im of [oTrunk, oBranches]) {
         im.instanceMatrix.needsUpdate = true;
-        if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.computeBoundingSphere();
         this.shadowObj(im, true, true);
         this.group.add(im);
       }
+      buildDeciduousBatch(oakItems, oakLeafMat, oakSprayMat, 0);
+      buildDeciduousBatch(birchItems, birchLeafMat, birchSprayMat, 1);
     }
 
     // 3. Sculpted Mossy Granite Boulders around clearing flanks, roots & background
@@ -2780,82 +3718,204 @@ export class FairyTaleForestDirector {
       bushCoords.push([x, z, 0.42 + rand() * 0.44]);
     }
     if (bushCoords.length > 0) {
-      const bushGeo = this.createBoulderGeometry(42.5);
-      const bushMat = this.mat(0xffffff, 0.92, {
-        map: this.foliageTexPair.map,
-        bumpMap: this.foliageTexPair.bumpMap,
-        bumpScale: 0.26,
-        sheen: 0.16,
-        sheenColor: 0x8db264,
+      // Sculpted multi-lobed shrub crowns (3 distinct botanical leaf textures + visible inner woody twigs + leaf sprays!)
+      const bushGeoA = this.createOrganicCrownGeometry(42.5, this.isMobile ? 2 : 2, true);
+      const bushGeoB = this.createOrganicCrownGeometry(71.3, 2, true);
+      const bushTwigGeo = this.createBranchClusterGeometry([
+        { pts: [[0, 0.0, 0], [0.22, 0.36, 0.14], [0.46, 0.68, 0.24]], r0: 0.055, r1: 0.018 },
+        { pts: [[0, 0.0, 0], [-0.26, 0.38, 0.18], [-0.52, 0.72, 0.28]], r0: 0.052, r1: 0.016 },
+        { pts: [[0, 0.0, 0], [0.06, 0.42, -0.22], [0.16, 0.84, -0.44]], r0: 0.05, r1: 0.015 },
+        { pts: [[0, 0.0, 0], [-0.14, 0.32, -0.26], [-0.34, 0.64, -0.52]], r0: 0.048, r1: 0.016 },
+        { pts: [[0.18, 0.28, 0.1], [0.58, 0.48, -0.18], [0.92, 0.6, -0.34]], r0: 0.036, r1: 0.012 },
+      ]);
+      const bushSprayGeo = this.createLeafSprayCardGeometry(0.92, 0.86);
+
+      const bushMats = [
+        this.mat(0xffffff, 0.9, {
+          map: this.bushLeafTexPair.map,
+          bumpMap: this.bushLeafTexPair.bumpMap,
+          bumpScale: 0.3,
+          vertexColors: true,
+          sheen: 0.18,
+          sheenColor: 0x8db264,
+        }),
+        this.mat(0xffffff, 0.9, {
+          map: this.oakLeafTexPair.map,
+          bumpMap: this.oakLeafTexPair.bumpMap,
+          bumpScale: 0.28,
+          vertexColors: true,
+          sheen: 0.16,
+          sheenColor: 0x99b368,
+        }),
+        this.mat(0xffffff, 0.88, {
+          map: this.birchLeafTexPair.map,
+          bumpMap: this.birchLeafTexPair.bumpMap,
+          bumpScale: 0.26,
+          vertexColors: true,
+          sheen: 0.2,
+          sheenColor: 0xb0c86d,
+        }),
+      ];
+      const bushSprayMat = this.mat(0xffffff, 0.88, {
+        map: this.bushSprayTex,
+        alphaTest: 0.45,
+        side: THREE.DoubleSide,
       });
-      const bushMain = new THREE.InstancedMesh(bushGeo, bushMat, bushCoords.length);
-      const bushSideA = new THREE.InstancedMesh(bushGeo, bushMat, bushCoords.length);
-      const bushSideB = new THREE.InstancedMesh(bushGeo, bushMat, bushCoords.length);
-      const berryCount = Math.floor(bushCoords.length * 0.65) * 4;
+
+      const bushTwigs = new THREE.InstancedMesh(bushTwigGeo, trunkMat, bushCoords.length);
+      const sprayCount = bushCoords.length * (this.isMobile ? 2 : 3);
+      const bushSprays = new THREE.InstancedMesh(bushSprayGeo, bushSprayMat, sprayCount);
+      const berryCount = Math.floor(bushCoords.length * 0.68) * 4;
       const berries = new THREE.InstancedMesh(
         this.trackGeo(new THREE.SphereGeometry(0.052, 6, 5)),
         this.mat(0xffffff, 0.42),
         berryCount
       );
 
-      const bushColors = [0x355f2c, 0x447134, 0x52803a, 0x2c5025, 0x62853e, 0x3e6530];
+      const { petalGeo: bushBlossomPetalGeo, centerGeo: bushBlossomCenterGeo } = this.createBlossomClusterGeometries();
+      const bushBlossomPetalMat = this.mat(0xffffff, 0.72, { sheen: 0.25, sheenColor: 0xffeef4 });
+      const bushBlossomCenterMat = this.mat(0xf2ba38, 0.65);
+      const bushMaxBlooms = bushCoords.length * (this.isMobile ? 4 : 6);
+      const bushBlossomPetals = new THREE.InstancedMesh(bushBlossomPetalGeo, bushBlossomPetalMat, bushMaxBlooms);
+      const bushBlossomCenters = new THREE.InstancedMesh(bushBlossomCenterGeo, bushBlossomCenterMat, bushMaxBlooms);
+      const bushBlossomColors = [0xf28db2, 0xfff8ec, 0xfde49b, 0xd4b5f5, 0xf9becd];
+      let bblI = 0;
+
+      // Group bushes into 3 buckets by botanical leaf texture
+      const buckets: Array<Array<[number, number, number, number]>> = [[], [], []];
+      bushCoords.forEach(([x, z, s], i) => {
+        buckets[i % 3].push([x, z, s, i]);
+      });
+
+      const bushColors = [0x3a662e, 0x4b7836, 0x5c893e, 0x2f5626, 0x6b8f42, 0x456e32];
       const berryColors = [0xd63638, 0xe66a35, 0xe84d72, 0xc72b34];
       let bi = 0;
+      let bsi = 0;
+      const spraysPerBush = this.isMobile ? 2 : 3;
 
-      bushCoords.forEach(([x, z, s], i) => {
-        const yaw = rand() * Math.PI * 2;
-        const baseCol = bushColors[i % bushColors.length];
+      buckets.forEach((items, matIdx) => {
+        if (items.length === 0) return;
+        const bMain = new THREE.InstancedMesh(matIdx === 1 ? bushGeoB : bushGeoA, bushMats[matIdx], items.length);
+        const bSideA = new THREE.InstancedMesh(bushGeoB, bushMats[matIdx], items.length);
+        const bSideB = new THREE.InstancedMesh(bushGeoA, bushMats[matIdx], items.length);
 
-        dummy.position.set(x, GROUND_Y + s * 0.44, z);
-        dummy.rotation.set(rand() * 0.2, yaw, rand() * 0.2);
-        dummy.scale.set(s * 1.18, s * 0.78, s * 1.05);
-        dummy.updateMatrix();
-        bushMain.setMatrixAt(i, dummy.matrix);
-        tint.setHex(baseCol).multiplyScalar(0.92 + rand() * 0.18);
-        bushMain.setColorAt(i, tint);
+        items.forEach(([x, z, s, i], localIdx) => {
+          const yaw = rand() * Math.PI * 2;
+          const baseCol = bushColors[i % bushColors.length];
 
-        const ox = Math.cos(yaw) * s * 0.62;
-        const oz = Math.sin(yaw) * s * 0.62;
-        dummy.position.set(x + ox, GROUND_Y + s * 0.32, z + oz);
-        dummy.scale.set(s * 0.8, s * 0.62, s * 0.76);
-        dummy.updateMatrix();
-        bushSideA.setMatrixAt(i, dummy.matrix);
-        tint.setHex(baseCol).multiplyScalar(0.84 + rand() * 0.18);
-        bushSideA.setColorAt(i, tint);
+          // Visible inner woody twigs radiating from ground beneath and peeking out through crevices
+          dummy.position.set(x, GROUND_Y - 0.02, z);
+          dummy.rotation.set(0, yaw + 0.4, 0);
+          dummy.scale.set(s * 1.12, s * 1.08, s * 1.12);
+          dummy.updateMatrix();
+          bushTwigs.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x - ox * 0.85, GROUND_Y + s * 0.36, z - oz * 0.85);
-        dummy.scale.set(s * 0.72, s * 0.56, s * 0.7);
-        dummy.updateMatrix();
-        bushSideB.setMatrixAt(i, dummy.matrix);
-        tint.setHex(baseCol).multiplyScalar(1.02 + rand() * 0.14);
-        bushSideB.setColorAt(i, tint);
+          dummy.position.set(x, GROUND_Y + s * 0.42, z);
+          dummy.rotation.set((rand() - 0.5) * 0.24, yaw, (rand() - 0.5) * 0.24);
+          dummy.scale.set(s * 1.22, s * 0.84, s * 1.08);
+          dummy.updateMatrix();
+          bMain.setMatrixAt(localIdx, dummy.matrix);
+          tint.setHex(baseCol).multiplyScalar(0.94 + rand() * 0.16);
+          bMain.setColorAt(localIdx, tint);
 
-        // Scatter cheerful woodland berries on ~65% of the shrubs
-        if (bi + 4 <= berryCount && i % 3 !== 2) {
-          const bCol = berryColors[i % berryColors.length];
-          for (let k = 0; k < 4; k++) {
-            const ba = yaw + (k / 4) * Math.PI * 2 + rand() * 0.4;
+          const ox = Math.cos(yaw) * s * 0.64;
+          const oz = Math.sin(yaw) * s * 0.64;
+          dummy.position.set(x + ox, GROUND_Y + s * 0.34, z + oz);
+          dummy.rotation.set((rand() - 0.5) * 0.2, yaw + 1.1, (rand() - 0.5) * 0.2);
+          dummy.scale.set(s * 0.86, s * 0.66, s * 0.8);
+          dummy.updateMatrix();
+          bSideA.setMatrixAt(localIdx, dummy.matrix);
+          tint.setHex(baseCol).multiplyScalar(0.86 + rand() * 0.16);
+          bSideA.setColorAt(localIdx, tint);
+
+          dummy.position.set(x - ox * 0.82, GROUND_Y + s * 0.38, z - oz * 0.82);
+          dummy.rotation.set((rand() - 0.5) * 0.2, yaw + 2.4, (rand() - 0.5) * 0.2);
+          dummy.scale.set(s * 0.78, s * 0.62, s * 0.74);
+          dummy.updateMatrix();
+          bSideB.setMatrixAt(localIdx, dummy.matrix);
+          tint.setHex(baseCol).multiplyScalar(1.04 + rand() * 0.14);
+          bSideB.setColorAt(localIdx, tint);
+
+          // Alpha-cutout leaf spray fringe cards breaking up rounded silhouettes
+          for (let k = 0; k < spraysPerBush; k++) {
+            const sa = yaw + (k / spraysPerBush) * Math.PI * 2 + rand() * 0.5;
             dummy.position.set(
-              x + Math.cos(ba) * s * (0.68 + rand() * 0.28),
-              GROUND_Y + s * (0.34 + rand() * 0.38),
-              z + Math.sin(ba) * s * (0.62 + rand() * 0.28)
+              x + Math.cos(sa) * s * 0.62,
+              GROUND_Y + s * (0.48 + rand() * 0.24),
+              z + Math.sin(sa) * s * 0.62
             );
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.setScalar(0.85 + rand() * 0.45);
+            dummy.rotation.set(0.28 + rand() * 0.22, -sa + Math.PI * 0.5, (rand() - 0.5) * 0.4);
+            dummy.scale.setScalar(s * (0.95 + rand() * 0.25));
             dummy.updateMatrix();
-            berries.setMatrixAt(bi, dummy.matrix);
-            tint.setHex(bCol);
-            berries.setColorAt(bi, tint);
-            bi++;
+            bushSprays.setMatrixAt(bsi, dummy.matrix);
+            tint.setHex(baseCol).multiplyScalar(1.08 + rand() * 0.12);
+            bushSprays.setColorAt(bsi, tint);
+            bsi++;
           }
+
+          // Scatter cheerful woodland berries on ~65% of the shrubs
+          if (bi + 4 <= berryCount && i % 3 !== 2) {
+            const bCol = berryColors[i % berryColors.length];
+            for (let k = 0; k < 4; k++) {
+              const ba = yaw + (k / 4) * Math.PI * 2 + rand() * 0.4;
+              dummy.position.set(
+                x + Math.cos(ba) * s * (0.68 + rand() * 0.28),
+                GROUND_Y + s * (0.34 + rand() * 0.38),
+                z + Math.sin(ba) * s * (0.62 + rand() * 0.28)
+              );
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.setScalar(0.85 + rand() * 0.45);
+              dummy.updateMatrix();
+              berries.setMatrixAt(bi, dummy.matrix);
+              tint.setHex(bCol);
+              berries.setColorAt(bi, tint);
+              bi++;
+            }
+          }
+
+          // Flowering hawthorn/wild-rose blossoms on berry-free bushes & accents on select others
+          const bushBloomCount = i % 3 === 2 ? (this.isMobile ? 4 : 6) : i % 3 === 0 ? (this.isMobile ? 2 : 3) : 0;
+          if (bushBloomCount > 0) {
+            const bHex = bushBlossomColors[i % bushBlossomColors.length];
+            for (let k = 0; k < bushBloomCount && bblI < bushMaxBlooms; k++) {
+              const ba = yaw + (k / bushBloomCount) * Math.PI * 2 + rand() * 0.5;
+              const br = s * (0.48 + rand() * 0.52);
+              const bh = s * (0.58 + rand() * 0.42);
+              dummy.position.set(x + Math.cos(ba) * br, GROUND_Y + bh, z + Math.sin(ba) * br);
+              dummy.rotation.set(
+                Math.sin(ba) * 0.55 + (rand() - 0.5) * 0.25,
+                rand() * Math.PI * 2,
+                -Math.cos(ba) * 0.55 + (rand() - 0.5) * 0.25
+              );
+              dummy.scale.setScalar(s * (0.85 + rand() * 0.42));
+              dummy.updateMatrix();
+              bushBlossomPetals.setMatrixAt(bblI, dummy.matrix);
+              bushBlossomCenters.setMatrixAt(bblI, dummy.matrix);
+              tint.setHex(bHex).multiplyScalar(0.94 + rand() * 0.14);
+              bushBlossomPetals.setColorAt(bblI, tint);
+              bblI++;
+            }
+          }
+        });
+
+        for (const im of [bMain, bSideA, bSideB]) {
+          im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
+          im.computeBoundingSphere();
+          this.shadowObj(im, true, true);
+          this.group.add(im);
         }
       });
+
       berries.count = bi;
-      for (const im of [bushMain, bushSideA, bushSideB, berries]) {
+      bushSprays.count = bsi;
+      bushBlossomPetals.count = bblI;
+      bushBlossomCenters.count = bblI;
+      for (const im of [bushTwigs, bushSprays, berries, bushBlossomPetals, bushBlossomCenters]) {
         im.instanceMatrix.needsUpdate = true;
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.computeBoundingSphere();
-        this.shadowObj(im, im !== berries, true);
+        this.shadowObj(im, im === bushTwigs, true);
         this.group.add(im);
       }
     }
@@ -3126,17 +4186,33 @@ export class FairyTaleForestDirector {
       sheen: 0.14,
       sheenColor: 0x8ca860,
     });
-    const leafColors = [0x3d6630, 0x4d7736, 0x5f853c, 0x33572a, 0x728f42];
-    const leafMats = leafColors.map((hex) =>
-      this.mat(hex, 0.92, {
-        map: this.foliageTexPair.map,
-        bumpMap: this.foliageTexPair.bumpMap,
-        bumpScale: 0.28,
-        sheen: 0.16,
-        sheenColor: 0x99b368,
+    const leafColors = [0x3d6630, 0x4f7836, 0x678f3e, 0x35592b, 0x7b9844];
+    const leafMats = leafColors.map((hex, i) => {
+      const texPair = i % 2 === 0 ? this.oakLeafTexPair : this.birchLeafTexPair;
+      return this.mat(hex, 0.9, {
+        map: texPair.map,
+        bumpMap: texPair.bumpMap,
+        bumpScale: 0.3,
+        vertexColors: true,
+        sheen: 0.18,
+        sheenColor: i % 2 === 0 ? 0x99b368 : 0xb0c86d,
+      });
+    });
+    const sprayMats = leafColors.map((hex, i) =>
+      this.mat(hex, 0.88, {
+        map: i % 2 === 0 ? this.oakSprayTex : this.birchSprayTex,
+        alphaTest: 0.46,
+        side: THREE.DoubleSide,
       })
     );
-    const clusterGeo = this.createBoulderGeometry(31.7);
+    const clusterGeoA = this.createOrganicCrownGeometry(31.7, this.isMobile ? 2 : 3, true);
+    const clusterGeoB = this.createOrganicCrownGeometry(58.9, 2, true);
+    const framingSprayGeo = this.createLeafSprayCardGeometry(1.05, 1.02);
+    const { petalGeo: fBlossomPetalGeo, centerGeo: fBlossomCenterGeo } = this.createBlossomClusterGeometries();
+    const fBlossomCenterMat = this.mat(0xf2ba38, 0.65);
+    const fBlossomMats = [0xf7b6c8, 0xfff5e6, 0xfad4df, 0xfbcc9c].map((hex) =>
+      this.mat(hex, 0.72, { sheen: 0.22, sheenColor: 0xffeef4 })
+    );
     const vineGeo = this.trackGeo(new THREE.ConeGeometry(0.11, 1.0, 6));
     vineGeo.translate(0, -0.5, 0);
 
@@ -3409,21 +4485,39 @@ export class FairyTaleForestDirector {
         treeGrp.add(root);
       }
 
-      // Upper crown cap puffs resting on top of trunk
+      // Upper crown cap puffs resting on top of trunk with varied leaf textures & edge sprays
       for (let c = 0; c < 3; c++) {
+        const matIdx = (idx + c) % leafMats.length;
         const puff = this.shadowObj(
-          new THREE.Mesh(clusterGeo, leafMats[(idx + c) % leafMats.length]),
+          new THREE.Mesh(c % 2 === 0 ? clusterGeoA : clusterGeoB, leafMats[matIdx]),
           true,
           true
         );
-        puff.position.set(lx + (c - 1) * 0.58, ly + 0.25 + (c === 1 ? 0.42 : 0), lz + (rand() - 0.5) * 0.65);
+        const pxC = lx + (c - 1) * 0.62;
+        const pyC = ly + 0.25 + (c === 1 ? 0.44 : 0);
+        const pzC = lz + (rand() - 0.5) * 0.68;
+        puff.position.set(pxC, pyC, pzC);
         puff.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
-        const s = 1.05 + rand() * 0.42;
-        puff.scale.set(s * 1.15, s * 0.72, s * 1.05);
+        const s = 1.08 + rand() * 0.42;
+        puff.scale.set(s * 1.18, s * 0.72, s * 1.06);
         treeGrp.add(puff);
+
+        // Exposed small fork twig peeking out from beneath crown cap
+        const forkTwig = this.createTaperedBranchGeometry(
+          [
+            new THREE.Vector3(lx, ly - 0.12, lz),
+            new THREE.Vector3(pxC * 0.5 + lx * 0.5, pyC - 0.18, pzC * 0.5 + lz * 0.5),
+            new THREE.Vector3(pxC + (c - 1) * 0.35, pyC + 0.08, pzC + (c === 1 ? 0.3 : -0.25)),
+          ],
+          0.12,
+          0.032,
+          6,
+          5
+        );
+        treeGrp.add(this.shadowObj(new THREE.Mesh(forkTwig, trunkMat), true, true));
       }
 
-      // Sweeping inward boughs + dappled leafy edge clusters + hanging mossy wisps
+      // Sweeping inward boughs + forked sub-twigs + sculpted leafy clusters + alpha-cutout edge sprays + vines
       spec.boughs.forEach((b, bIdx) => {
         const pivot = new THREE.Group();
         const [px, py, pz] = b.pts[0];
@@ -3433,16 +4527,74 @@ export class FairyTaleForestDirector {
         const bGeo = this.createTaperedBranchGeometry(localPts, b.r0, b.r1, 12, 7);
         pivot.add(this.shadowObj(new THREE.Mesh(bGeo, trunkMat), true, true));
 
+        // Add visible forked secondary twig off each major bough
+        const midPt = localPts[Math.min(1, localPts.length - 1)];
+        const tipPt = localPts[localPts.length - 1];
+        for (const side of [-1, 1]) {
+          const twigPts = [
+            midPt.clone(),
+            midPt.clone().lerp(tipPt, 0.55).add(new THREE.Vector3(side * 0.28, 0.14 + (side > 0 ? 0.12 : 0), side * -0.26)),
+            tipPt.clone().add(new THREE.Vector3(side * 0.58, -0.05 + (side > 0 ? 0.18 : 0.04), side * -0.52)),
+          ];
+          const subTwigGeo = this.createTaperedBranchGeometry(twigPts, b.r0 * 0.44, 0.02, 7, 5);
+          pivot.add(this.shadowObj(new THREE.Mesh(subTwigGeo, trunkMat), true, true));
+        }
+
         b.puffs.forEach(([fx, fy, fz, fs], pIdx) => {
+          const matIdx = (idx + bIdx + pIdx) % leafMats.length;
           const leafMesh = this.shadowObj(
-            new THREE.Mesh(clusterGeo, leafMats[(idx + bIdx + pIdx) % leafMats.length]),
+            new THREE.Mesh(pIdx % 2 === 0 ? clusterGeoA : clusterGeoB, leafMats[matIdx]),
             true,
             true
           );
-          leafMesh.position.set(fx - px, fy - py, fz - pz);
+          const ox = fx - px;
+          const oy = fy - py;
+          const oz = fz - pz;
+          leafMesh.position.set(ox, oy, oz);
           leafMesh.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
-          leafMesh.scale.set(fs * 1.18, fs * 0.66, fs * 1.04);
+          leafMesh.scale.set(fs * 1.2, fs * 0.68, fs * 1.06);
           pivot.add(leafMesh);
+
+          // Add feathery leaf-spray fringe cards around every canopy puff silhouette
+          const sprayMat = sprayMats[matIdx];
+          const cards = this.isMobile ? 2 : 3;
+          for (let sc = 0; sc < cards; sc++) {
+            const ang = (sc / cards) * Math.PI * 2 + rand() * 0.6;
+            const spray = new THREE.Mesh(framingSprayGeo, sprayMat);
+            spray.position.set(
+              ox + Math.cos(ang) * fs * 0.88,
+              oy - fs * 0.12 + rand() * 0.25,
+              oz + Math.sin(ang) * fs * 0.82
+            );
+            spray.rotation.set(0.28 + rand() * 0.25, -ang + Math.PI * 0.5, (rand() - 0.5) * 0.45);
+            spray.scale.setScalar(fs * (0.82 + rand() * 0.24));
+            spray.renderOrder = 0;
+            pivot.add(spray);
+          }
+
+          // Delicate storybook blossoms nestled on hero framing canopy puffs (away from bird nest center)
+          const bCount = this.isMobile ? 2 : 4;
+          const bMat = fBlossomMats[(idx + bIdx) % fBlossomMats.length];
+          for (let bc = 0; bc < bCount; bc++) {
+            const ang = (bc / bCount) * Math.PI * 2 + pIdx * 0.9 + rand() * 0.5;
+            const bOx = ox + Math.cos(ang) * fs * (0.68 + rand() * 0.28);
+            const bOy = oy + fs * (0.28 + rand() * 0.34);
+            const bOz = oz + Math.sin(ang) * fs * (0.62 + rand() * 0.28);
+            if (b.nestAt && Math.hypot(bOx - (b.nestAt[0] - px), bOz - (b.nestAt[2] - pz)) < 0.72) continue;
+            const bScale = fs * (0.85 + rand() * 0.38);
+            const petalMesh = new THREE.Mesh(fBlossomPetalGeo, bMat);
+            const centerMesh = new THREE.Mesh(fBlossomCenterGeo, fBlossomCenterMat);
+            petalMesh.position.set(bOx, bOy, bOz);
+            centerMesh.position.set(bOx, bOy, bOz);
+            const rx = Math.sin(ang) * 0.55 + (rand() - 0.5) * 0.2;
+            const ry = rand() * Math.PI * 2;
+            const rz = -Math.cos(ang) * 0.55 + (rand() - 0.5) * 0.2;
+            petalMesh.rotation.set(rx, ry, rz);
+            centerMesh.rotation.set(rx, ry, rz);
+            petalMesh.scale.setScalar(bScale);
+            centerMesh.scale.setScalar(bScale);
+            pivot.add(petalMesh, centerMesh);
+          }
         });
 
         // Trailing soft mossy tendrils hanging gracefully off the overarching limb

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  BookOpen,
   Camera,
   ChevronDown,
   ChevronLeft,
@@ -9,6 +8,7 @@ import {
   ChevronUp,
   Crown,
   Disc3,
+  Download,
   Gauge,
   Leaf,
   Lightbulb,
@@ -19,11 +19,8 @@ import {
   Play,
   Redo2,
   RotateCcw,
-  ScrollText,
-  SlidersHorizontal,
   Sparkles,
   Trees,
-  Trophy,
   Undo2,
   Users,
   Volume2,
@@ -120,6 +117,7 @@ export default function App() {
   const [dwarfHover, setDwarfHover] = useState<{ id: DwarfId; x: number; y: number } | null>(null);
   const [mouseMenuVisible, setMouseMenuVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [canDownloadBundle, setCanDownloadBundle] = useState(false);
   const lastVersionTapRef = useRef(0);
   const mouseIdleTimerRef = useRef<number | null>(null);
   const swTalkTimerRef = useRef<number | null>(null);
@@ -130,6 +128,33 @@ export default function App() {
   const speechGapTimerRef = useRef<number | null>(null);
   const [activeSpokenMsg, setActiveSpokenMsg] = useState<SnowWhiteMessage | null>(null);
   const prevStoryModalOpenRef = useRef(false);
+
+  // Only probe for the Linux & Windows download bundle in non-desktop (AI Studio) builds
+  useEffect(() => {
+    if (__OFFLINE_DESKTOP__) return;
+    const ctrl = new AbortController();
+    fetch('./api/download-bundle', { method: 'HEAD', signal: ctrl.signal, cache: 'no-store' })
+      .then((res) => {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('zip')) {
+          setCanDownloadBundle(true);
+        }
+      })
+      .catch(() => {
+        // Not running against a server that provides the desktop bundle
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  const triggerDesktopBundleDownload = useCallback(() => {
+    if (__OFFLINE_DESKTOP__ || !canDownloadBundle) return;
+    const a = document.createElement('a');
+    a.href = './api/download-bundle';
+    a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }, [canDownloadBundle]);
 
   // Mount imperative Three.js engine exactly once
   useEffect(() => {
@@ -509,15 +534,6 @@ export default function App() {
     }
   }, []);
 
-  const openDrawer = (tab: DrawerTab) => {
-    if (drawerOpen && drawerTab === tab) {
-      setDrawerOpen(false);
-    } else {
-      setDrawerTab(tab);
-      setDrawerOpen(true);
-    }
-  };
-
   const lightActive = snapshot?.turn === 'light' && snapshot.winner === null && snapshot.drawReason === null;
   const darkActive = snapshot?.turn === 'dark' && snapshot.winner === null && snapshot.drawReason === null;
 
@@ -558,34 +574,40 @@ export default function App() {
                 <p className="font-display truncate text-xs italic leading-snug tracking-wide text-[#d9b879] sm:text-sm">
                   {t.storySubtitle}
                 </p>
-                <p
-                  onDoubleClick={() => {
-                    const a = document.createElement('a');
-                    a.href = './api/download-bundle';
-                    a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                  }}
-                  onPointerUp={(e) => {
-                    if (e.pointerType !== 'touch') return;
-                    const nowMs = Date.now();
-                    if (nowMs - lastVersionTapRef.current < 420) {
-                      lastVersionTapRef.current = 0;
-                      const a = document.createElement('a');
-                      a.href = './api/download-bundle';
-                      a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
-                      document.body.appendChild(a);
-                      a.click();
-                      document.body.removeChild(a);
-                    } else {
-                      lastVersionTapRef.current = nowMs;
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <p
+                    onDoubleClick={!__OFFLINE_DESKTOP__ ? triggerDesktopBundleDownload : undefined}
+                    onPointerUp={
+                      !__OFFLINE_DESKTOP__
+                        ? (e) => {
+                            if (e.pointerType !== 'touch' || !canDownloadBundle) return;
+                            const nowMs = Date.now();
+                            if (nowMs - lastVersionTapRef.current < 420) {
+                              lastVersionTapRef.current = 0;
+                              triggerDesktopBundleDownload();
+                            } else {
+                              lastVersionTapRef.current = nowMs;
+                            }
+                          }
+                        : undefined
                     }
-                  }}
-                  className="font-display cursor-default select-none truncate text-xs italic leading-snug tracking-wide text-[#d9b879] sm:text-sm"
-                >
-                  v1.1.0 · copyright by Jan Rom 2026
-                </p>
+                    className="font-display cursor-default select-none truncate text-xs italic leading-snug tracking-wide text-[#d9b879] sm:text-sm"
+                  >
+                    v1.1.0 · copyright by Jan Rom 2026
+                  </p>
+                  {!__OFFLINE_DESKTOP__ && canDownloadBundle && (
+                    <button
+                      type="button"
+                      onClick={triggerDesktopBundleDownload}
+                      title={t.navDownload}
+                      aria-label={t.navDownload}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#e3c284]/35 bg-[#1b140d]/65 px-2 py-0.5 font-sans text-[10px] font-medium tracking-wide text-[#f0dca8] transition hover:border-[#f3d48c]/70 hover:bg-[#2a1e12]/85 hover:text-[#fff3d2] sm:text-[11px]"
+                    >
+                      <Download className="h-3 w-3 shrink-0" />
+                      <span className="whitespace-nowrap">Linux &amp; Windows</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -611,7 +633,7 @@ export default function App() {
             </span>
           </div>
 
-          {/* Top-Right: Language Switcher, Compact Drawer Triggers & Snow White Avatar */}
+          {/* Top-Right: Language Switcher & Snow White Avatar */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-2">
             <div
               className="hud-surface-soft flex items-center gap-0.5 rounded-lg p-1"
@@ -637,40 +659,6 @@ export default function App() {
                 </button>
               ))}
             </div>
-
-            <nav
-              className="hud-surface-soft flex items-center gap-1 rounded-lg p-1"
-              aria-label={t.titleSetup}
-            >
-              <IconBtn
-                label={t.navNotation}
-                onClick={() => openDrawer('history')}
-                active={drawerOpen && drawerTab === 'history'}
-              >
-                <ScrollText className="h-4 w-4" />
-              </IconBtn>
-              <IconBtn
-                label={t.navRules}
-                onClick={() => openDrawer('rules')}
-                active={drawerOpen && drawerTab === 'rules'}
-              >
-                <BookOpen className="h-4 w-4" />
-              </IconBtn>
-              <IconBtn
-                label={t.navStats}
-                onClick={() => openDrawer('stats')}
-                active={drawerOpen && drawerTab === 'stats'}
-              >
-                <Trophy className="h-4 w-4" />
-              </IconBtn>
-              <IconBtn
-                label={t.navSetup}
-                onClick={() => openDrawer('settings')}
-                active={drawerOpen && drawerTab === 'settings'}
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-              </IconBtn>
-            </nav>
 
             {/* Snow White Portrait Avatar (Upper-Right Frame) */}
             <button

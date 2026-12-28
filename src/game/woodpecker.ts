@@ -40,28 +40,30 @@ export class WoodpeckerDirector {
   private readonly isMobile: boolean;
   private readonly enableShadows: boolean;
   private readonly onPeck: ((intensity: number, isDrum: boolean, pan: number) => void) | null;
+  private readonly getCamera: (() => THREE.PerspectiveCamera | null) | null;
 
   // Exact matching CatmullRomCurve3 of the large left-side oak trunks in forest.ts:
-  //   LeftMid  (-9.2, -1.65) -> (-8.1, 5.8, -1.9), rBase 0.62 (largest trunk, directly beside gameboard on 16:9!)
-  //   LeftBack (-8.65, -5.65) -> (-7.55, 5.45, -5.25), rBase 0.58 (fallback on narrow 4:3 screens)
+  //   LeftFront (-8.75, 2.35) -> (-7.9, 4.9, 1.65), rBase 0.56 (closest foreground trunk when zoomed out!)
+  //   LeftMid   (-9.2, -1.65) -> (-8.1, 5.8, -1.9), rBase 0.62 (closest visible trunk in default 16:9 view!)
+  //   LeftBack  (-8.65, -5.65) -> (-7.55, 5.45, -5.25), rBase 0.58 (fallback on narrow 4:3 screens)
+  private readonly leftFrontCurve: THREE.CatmullRomCurve3;
   private readonly leftMidCurve: THREE.CatmullRomCurve3;
   private readonly leftBackCurve: THREE.CatmullRomCurve3;
   private trunkCurve: THREE.CatmullRomCurve3;
   private trunkRStart = 0.62;
   private trunkREnd = 0.62 * 0.36;
 
-  // Bold, readable scale for the visible left oak trunk (~20.6 units away on LeftBack)
-  // Built at ~0.76 local height -> 0.76 * 1.45 ≈ 1.10 world units tall (unmistakable side profile!)
-  private static readonly WOODPECKER_SCALE = 1.45;
+  // Bold, readable scale on LeftFront / LeftMid / LeftBack trunks
+  private static readonly WOODPECKER_SCALE = 1.52;
 
-  // Clean right-facing flank normal so the woodpecker is silhouetted sharply against the bright clearing beside the trunk
-  private readonly flankDir = new THREE.Vector3(0.96, 0, 0.28).normalize();
+  // Right-and-slightly-forward flank normal so the woodpecker is clearly silhouetted AND faces the watcher
+  private readonly flankDir = new THREE.Vector3(0.86, 0, 0.51).normalize();
 
   private visible = true;
   private phase: WoodpeckerPhase = 'hidden';
   private phaseStart = 0;
   private phaseDur = 0;
-  private nextVisitAt = 2.0;
+  private nextVisitAt = 1.0;
 
   private trunkU = 0.3;
   private hitchStartU = 0.3;
@@ -88,22 +90,30 @@ export class WoodpeckerDirector {
   private readonly _arriveStart = new THREE.Vector3();
   private readonly _departEnd = new THREE.Vector3();
   private readonly _flightPos = new THREE.Vector3();
-  private readonly _flightTarget = new THREE.Vector3();
+  private readonly _flightDir = new THREE.Vector3();
+  private readonly _flightBack = new THREE.Vector3();
+  private readonly _flightRight = new THREE.Vector3();
   private readonly _flightUp = new THREE.Vector3(0, 1, 0);
   private readonly _flightQuat = new THREE.Quaternion();
   private readonly _beakImpactWorld = new THREE.Vector3();
+
+  private readonly _projVec = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
     isMobile: boolean,
     enableShadows: boolean,
-    callbacks?: { onPeck?: (intensity: number, isDrum: boolean, pan: number) => void }
+    callbacks?: {
+      onPeck?: (intensity: number, isDrum: boolean, pan: number) => void;
+      getCamera?: () => THREE.PerspectiveCamera | null;
+    }
   ) {
     this.isMobile = isMobile;
     this.enableShadows = enableShadows;
     this.onPeck = callbacks?.onPeck ?? null;
+    this.getCamera = callbacks?.getCamera ?? null;
 
-    // Mirror the exact LeftMid & LeftBack framing oak curves from forest.ts (lines 3182 & 3280)
+    // Mirror the exact LeftFront, LeftMid & LeftBack framing oak curves from forest.ts
     const makeOakCurve = (bx: number, bz: number, lx: number, ly: number, lz: number): THREE.CatmullRomCurve3 => {
       const midX = THREE.MathUtils.lerp(bx, lx, 0.42) + 0.15;
       const midZ = THREE.MathUtils.lerp(bz, lz, 0.48) + 0.12;
@@ -113,9 +123,10 @@ export class WoodpeckerDirector {
         new THREE.Vector3(lx, ly, lz),
       ]);
     };
+    this.leftFrontCurve = makeOakCurve(-8.75, 2.35, -7.9, 4.9, 1.65);
     this.leftMidCurve = makeOakCurve(-9.2, -1.65, -8.1, 5.8, -1.9);
     this.leftBackCurve = makeOakCurve(-8.65, -5.65, -7.55, 5.45, -5.25);
-    this.trunkCurve = this.leftBackCurve;
+    this.trunkCurve = this.leftMidCurve;
 
     this.buildWoodpecker();
     this.buildBarkChips();
@@ -392,6 +403,38 @@ export class WoodpeckerDirector {
     this.rightWingPivot.rotation.set(0, 0, flap);
   }
 
+  /**
+   * Builds a right-handed flight quaternion matching the woodpecker's anatomy:
+   *   +Y (head)  -> forward along flight direction (from -> to)
+   *   +Z (back)  -> up toward the sky (mantle & crimson nape face UP!)
+   *   -Z (belly) -> down toward the ground
+   *   +X (right) -> forward × up
+   */
+  private computeFlightQuat(from: THREE.Vector3, to: THREE.Vector3, outQuat: THREE.Quaternion): void {
+    this._flightDir.subVectors(to, from);
+    if (this._flightDir.lengthSq() < 1e-6) {
+      outQuat.copy(this._perchQuat);
+      return;
+    }
+    this._flightDir.normalize();
+    const d = this._flightDir.dot(this._flightUp);
+    this._flightBack.copy(this._flightUp).addScaledVector(this._flightDir, -d);
+    if (this._flightBack.lengthSq() < 1e-4) {
+      this._flightBack.set(0, 0, 1);
+    } else {
+      this._flightBack.normalize();
+    }
+    this._flightRight.crossVectors(this._flightDir, this._flightBack).normalize();
+    this._basis.makeBasis(this._flightRight, this._flightDir, this._flightBack);
+    outQuat.setFromRotationMatrix(this._basis);
+  }
+
+  /** Spreads wings horizontally outward (±Z) and flaps them up/down (±Y -> ±Z) during flight. */
+  private setFlightWingPose(spread: number, flapUp: number): void {
+    this.leftWingPivot.rotation.set(0, -flapUp, -spread);
+    this.rightWingPivot.rotation.set(0, flapUp, spread);
+  }
+
   private startBout(t: number): void {
     this.isDrumBout = Math.random() < 0.72;
     this.phase = 'drum';
@@ -439,23 +482,48 @@ export class WoodpeckerDirector {
     if (this.phase === 'hidden') {
       this.birdGroup.visible = false;
       if (t >= this.nextVisitAt) {
-        // Always use LeftBack so the woodpecker is clearly inside the left viewport on 16:9, 16:10, 3:2, and 4:3
-        // (LeftMid sits off-screen on narrower screens and hugs the extreme 7% edge even on 16:9!)
-        this.trunkCurve = this.leftBackCurve;
-        this.trunkRStart = 0.58;
-        this.trunkREnd = 0.58 * 0.36;
-        this.trunkU = 0.18 + Math.random() * 0.08;
+        // Choose the CLOSEST left-side framing oak trunk that sits comfortably inside the active viewport
+        const cam = this.getCamera?.() ?? null;
+        const candidates: Array<{ curve: THREE.CatmullRomCurve3; rBase: number; testU: number }> = [
+          { curve: this.leftFrontCurve, rBase: 0.56, testU: 0.34 },
+          { curve: this.leftMidCurve, rBase: 0.62, testU: 0.30 },
+          { curve: this.leftBackCurve, rBase: 0.58, testU: 0.24 },
+        ];
+        let chosen = candidates[1];
+        if (cam) {
+          chosen = candidates[2];
+          for (const cand of candidates) {
+            cand.curve.getPointAt(cand.testU, this._projVec);
+            this._projVec.addScaledVector(this.flankDir, cand.rBase);
+            this._projVec.project(cam);
+            if (
+              this._projVec.z >= -1 &&
+              this._projVec.z <= 1 &&
+              this._projVec.x >= -0.90 &&
+              this._projVec.x <= -0.18 &&
+              this._projVec.y >= -0.68 &&
+              this._projVec.y <= 0.72
+            ) {
+              chosen = cand;
+              break;
+            }
+          }
+        }
+        this.trunkCurve = chosen.curve;
+        this.trunkRStart = chosen.rBase;
+        this.trunkREnd = chosen.rBase * 0.36;
+        this.trunkU = chosen.testU - 0.04 + Math.random() * 0.08;
         this.boutsRemaining = 3;
         this.computeTrunkAnchor(this.trunkU, this._perchPos, this._perchQuat);
-        // Bounding approach across the open clearing right onto the visible left oak trunk
+        // Bounding approach across the open clearing right onto the close visible oak trunk
         this._arriveStart.set(
-          this._perchPos.x + 5.2,
-          this._perchPos.y + 2.4 + Math.random() * 0.6,
-          this._perchPos.z + 2.8
+          this._perchPos.x + 4.8,
+          this._perchPos.y + 2.1 + Math.random() * 0.5,
+          this._perchPos.z + 2.4
         );
         this.phase = 'arrive';
         this.phaseStart = t;
-        this.phaseDur = 1.15;
+        this.phaseDur = 1.05;
         this.birdGroup.visible = true;
       }
       return;
@@ -470,20 +538,20 @@ export class WoodpeckerDirector {
       const ease = 1 - Math.pow(1 - u, 2.2);
       this._flightPos.lerpVectors(this._arriveStart, this._perchPos, ease);
       // Classic undulating woodpecker bounding flight wave
-      this._flightPos.y += Math.sin(u * Math.PI * 2.5) * 0.32 * (1 - u);
+      this._flightPos.y += Math.sin(u * Math.PI * 2.5) * 0.28 * (1 - u);
 
       this.birdGroup.position.copy(this._flightPos);
-      // Blend smoothly from forward flight tilt into vertical clinging quaternion
-      this._flightTarget.copy(this._perchPos).sub(this._arriveStart).normalize();
-      this._basis.lookAt(this._flightPos, this._perchPos, this._flightUp);
-      this._flightQuat.setFromRotationMatrix(this._basis);
-      this.birdGroup.quaternion.slerpQuaternions(this._flightQuat, this._perchQuat, Math.pow(ease, 1.5));
+      // Keep back facing UP & head leading forward, then flare smoothly upright onto the vertical bark
+      this.computeFlightQuat(this._arriveStart, this._perchPos, this._flightQuat);
+      const flare = THREE.MathUtils.smoothstep(u, 0.62, 1.0);
+      this.birdGroup.quaternion.slerpQuaternions(this._flightQuat, this._perchQuat, flare);
 
-      const wingBeat = Math.abs(Math.sin(t * 26)) * 1.15 * (1 - ease * 0.55);
-      this.resetWingsCling(wingBeat);
-      this.upperBodyPivot.rotation.x = 0.1;
-      this.headPivot.rotation.set(0.08, 0, 0);
-      this.tailPivot.rotation.x = 0.18;
+      const wingSpread = THREE.MathUtils.lerp(1.26, 0.0, flare);
+      const flapUp = Math.sin(t * 24) * 0.66 * (1 - flare * 0.9);
+      this.setFlightWingPose(wingSpread, flapUp);
+      this.upperBodyPivot.rotation.x = 0.0;
+      this.headPivot.rotation.set(THREE.MathUtils.lerp(1.32, 0.12, flare), 0, 0);
+      this.tailPivot.rotation.x = 0.0;
 
       if (u >= 1) {
         this.birdGroup.position.copy(this._perchPos);
@@ -591,22 +659,28 @@ export class WoodpeckerDirector {
       return;
     }
 
-    // Depart in undulating woodpecker bounding flight back into the canopy
+    // Depart upright (head forward, back up, belly down) in undulating woodpecker bounding flight
     const u = Math.min(1, (t - this.phaseStart) / this.phaseDur);
-    const ease = Math.pow(u, 1.45);
+    const ease = Math.pow(u, 1.38);
     this._flightPos.lerpVectors(this._perchPos, this._departEnd, ease);
-    this._flightPos.y += Math.sin(u * Math.PI * 2.5) * 0.35;
+    this._flightPos.y += Math.sin(u * Math.PI * 2.5) * 0.32;
 
     this.birdGroup.position.copy(this._flightPos);
-    this._basis.lookAt(this._perchPos, this._departEnd, this._flightUp);
-    this._flightQuat.setFromRotationMatrix(this._basis);
-    this.birdGroup.quaternion.slerpQuaternions(this._perchQuat, this._flightQuat, Math.min(1, u * 2.2));
-    this.resetWingsCling(Math.abs(Math.sin(t * 28)) * 1.25);
+    this.computeFlightQuat(this._perchPos, this._departEnd, this._flightQuat);
+    const takeoff = THREE.MathUtils.smoothstep(u, 0.0, 0.32);
+    this.birdGroup.quaternion.slerpQuaternions(this._perchQuat, this._flightQuat, takeoff);
+
+    const wingSpread = THREE.MathUtils.lerp(0.18, 1.28, takeoff);
+    const flapUp = Math.sin(t * 25) * 0.72 * (0.4 + 0.6 * takeoff);
+    this.setFlightWingPose(wingSpread, flapUp);
+    this.upperBodyPivot.rotation.x = 0.0;
+    this.headPivot.rotation.set(THREE.MathUtils.lerp(0.12, 1.32, takeoff), 0, 0);
+    this.tailPivot.rotation.x = 0.0;
 
     if (u >= 1) {
       this.birdGroup.visible = false;
       this.phase = 'hidden';
-      this.nextVisitAt = t + 8.0 + Math.random() * 7.0;
+      this.nextVisitAt = t + 5.5 + Math.random() * 3.5;
     }
   }
 

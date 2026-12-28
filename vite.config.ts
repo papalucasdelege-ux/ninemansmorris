@@ -6,6 +6,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    define: {
+      __OFFLINE_DESKTOP__: JSON.stringify(process.env.OFFLINE_DESKTOP === '1'),
+    },
     plugins: [
       react(),
       tailwindcss(),

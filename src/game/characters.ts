@@ -589,9 +589,32 @@ export class CharacterDirector {
   private readonly rockingChairZ = -4.25;
   private readonly rockingChairYaw = 0.72; // angled gracefully toward board & camera
   private readonly rockerRadius = 0.62;
+  private postMatchDispersed = false;
+  private docRockingActive = false;
   private docRockingSeated = false;
   private docRockingToolHidden = false;
   private docRockingAngle = 0;
+  private docPreMatchChairNextAt = 16.0;
+  private docPreMatchChairUntil = 0;
+
+  // Handcrafted wooden garden bench parallel to the upper edge of the boardgame (visible from startup)
+  private gardenBenchGroup: THREE.Group | null = null;
+  private readonly gardenBenchX = 0.0;
+  private readonly gardenBenchZ = -7.95;
+  private readonly benchSeatLeftX = -0.46;
+  private readonly benchSeatRightX = 0.46;
+  private readonly benchSeatY = GROUND_Y + 0.42;
+  private benchPhase: 'idle' | 'sw-walk-to' | 'seated' | 'sw-stand-up' = 'idle';
+  private benchPhaseStart = 0;
+  private benchStayDur = 15.0;
+  private benchNextAt = 9.5;
+  private benchSwStartX = 0.1;
+  private benchSwStartZ = -5.88;
+  private benchSwAlone = false;
+  private benchCompanionId: DwarfId | null = null;
+  private benchCompanionPhase: 'none' | 'walk-to' | 'seated' | 'stand-up' = 'none';
+  private benchCompanionStart = 0;
+  private benchCompanionToolHidden = false;
 
   constructor(scene: THREE.Scene, isMobile: boolean, enableShadows: boolean) {
     this.isMobile = isMobile;
@@ -618,6 +641,7 @@ export class CharacterDirector {
     this.buildIndividualDwarfs();
     this.buildDocPipe();
     this.buildRockingChair();
+    this.buildGardenBench();
     this.buildReadingProps();
     this.buildSparkPool();
     this.buildDanceSparkPool();
@@ -1735,6 +1759,118 @@ export class CharacterDirector {
     this.rockingChairBase = base;
     this.rockingChairPivot = pivot;
     this.group.add(base);
+  }
+
+  /** Handcrafted slatted wooden garden bench parallel to the upper edge of the boardgame (facing +Z). */
+  private buildGardenBench(): void {
+    const bench = new THREE.Group();
+    bench.name = 'WoodenGardenBench';
+    bench.position.set(this.gardenBenchX, GROUND_Y, this.gardenBenchZ);
+    bench.scale.setScalar(1.22);
+
+    // Subtle soft ground contact shadow pad
+    const padMat = new THREE.MeshBasicMaterial({
+      color: 0x160e07,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    this.materials.push(padMat);
+    const pad = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.95, 18)), padMat);
+    pad.rotation.x = -Math.PI * 0.5;
+    pad.scale.set(1.08, 0.46, 1);
+    pad.position.y = 0.008;
+    bench.add(pad);
+
+    // All-wood palette: warm honey-oak planks paired with darker walnut-oak frame & trim
+    const oakMat = this.mat(0x8e6036, 0.72);
+    const darkTrimMat = this.mat(0x5d391d, 0.66);
+    const cast = this.enableShadows;
+
+    const addPart = (mesh: THREE.Mesh, x: number, y: number, z: number) => {
+      mesh.position.set(x, y, z);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = cast;
+      bench.add(mesh);
+      return mesh;
+    };
+
+    // 4 sturdy legs + side aprons + lower cross-stretchers
+    const frontLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.038, 0.34, 7));
+    const backLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.038, 0.36, 7));
+    const sideApronGeo = this.trackGeo(new THREE.BoxGeometry(0.048, 0.052, 0.48));
+    const frontStretcherGeo = this.trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 1.52, 6));
+    frontStretcherGeo.rotateZ(Math.PI * 0.5);
+
+    for (const sx of [-0.74, 0.74]) {
+      addPart(new THREE.Mesh(frontLegGeo, darkTrimMat), sx, 0.17, 0.21);
+      addPart(new THREE.Mesh(backLegGeo, darkTrimMat), sx, 0.18, -0.21);
+      addPart(new THREE.Mesh(sideApronGeo, oakMat), sx, 0.295, 0);
+      addPart(new THREE.Mesh(sideApronGeo, darkTrimMat), sx, 0.13, 0).scale.set(0.65, 0.72, 0.86);
+    }
+    addPart(new THREE.Mesh(frontStretcherGeo, darkTrimMat), 0, 0.125, -0.02);
+
+    // Front, rear & center support apron rails beneath seat planks
+    const apronGeo = this.trackGeo(new THREE.BoxGeometry(1.52, 0.058, 0.042));
+    addPart(new THREE.Mesh(apronGeo, oakMat), 0, 0.29, 0.21);
+    addPart(new THREE.Mesh(apronGeo, oakMat), 0, 0.29, -0.21);
+    addPart(new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.048, 0.44)), darkTrimMat), 0, 0.29, 0);
+
+    // 4 solid contoured wooden seat planks with crisp narrow daylight gaps
+    const plankGeo = this.trackGeo(new THREE.BoxGeometry(1.66, 0.04, 0.104));
+    for (let i = 0; i < 4; i++) {
+      const pz = -0.17 + i * 0.118;
+      addPart(new THREE.Mesh(plankGeo, i % 2 === 0 ? oakMat : darkTrimMat), 0, 0.34, pz);
+    }
+
+    // Turned armrest posts + gently sloping wide wooden armrests
+    const armPostGeo = this.trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.24, 7));
+    const armRestGeo = this.trackGeo(new THREE.BoxGeometry(0.09, 0.036, 0.48));
+    for (const sx of [-0.76, 0.76]) {
+      addPart(new THREE.Mesh(armPostGeo, oakMat), sx, 0.46, 0.19);
+      const rest = addPart(new THREE.Mesh(armRestGeo, darkTrimMat), sx, 0.58, -0.01);
+      rest.rotation.x = 0.04;
+    }
+
+    // Slightly reclined slatted garden backrest (2 stiles, 2 rails, 7 vertical slats, arched crest)
+    const backGrp = new THREE.Group();
+    backGrp.position.set(0, 0.34, -0.22);
+    backGrp.rotation.x = -0.14;
+    bench.add(backGrp);
+
+    const stileGeo = this.trackGeo(new THREE.BoxGeometry(0.056, 0.58, 0.048));
+    for (const sx of [-0.74, 0.74]) {
+      const stile = new THREE.Mesh(stileGeo, darkTrimMat);
+      stile.position.set(sx, 0.29, 0);
+      stile.castShadow = cast;
+      stile.receiveShadow = cast;
+      backGrp.add(stile);
+    }
+    const lowRailGeo = this.trackGeo(new THREE.BoxGeometry(1.5, 0.046, 0.036));
+    const lowRail = new THREE.Mesh(lowRailGeo, oakMat);
+    lowRail.position.set(0, 0.12, 0);
+    lowRail.castShadow = cast;
+    backGrp.add(lowRail);
+
+    const slatGeo = this.trackGeo(new THREE.BoxGeometry(0.054, 0.44, 0.028));
+    for (let i = 0; i < 7; i++) {
+      const x = -0.54 + i * 0.18;
+      const slat = new THREE.Mesh(slatGeo, i % 2 === 0 ? oakMat : darkTrimMat);
+      slat.position.set(x, 0.34, 0);
+      slat.castShadow = cast;
+      slat.receiveShadow = cast;
+      backGrp.add(slat);
+    }
+
+    const crestGeo = this.trackGeo(new THREE.BoxGeometry(1.62, 0.075, 0.05));
+    const crest = new THREE.Mesh(crestGeo, darkTrimMat);
+    crest.position.set(0, 0.57, 0);
+    crest.castShadow = cast;
+    crest.receiveShadow = cast;
+    backGrp.add(crest);
+
+    this.gardenBenchGroup = bench;
+    this.group.add(bench);
   }
 
   private placeDocPipeOnBoardEdge(restX: number): void {
@@ -4045,7 +4181,35 @@ export class CharacterDirector {
     this.stopBoardDance(this.lastAnimTime);
     this.gameEndState = state;
     if (state !== 'none') {
+      this.postMatchDispersed = false;
+      this.docRockingActive = false;
+      this.docPreMatchChairUntil = 0;
+      this.releaseGardenBench(this.lastAnimTime + 12.0);
       this.cancelSocialScene();
+      this.releasePeeOccupant();
+      this.releaseTeaOccupant();
+      this.hideDocPipe();
+      this.hideReadingBook();
+      this.resetSneezyBroomOffset();
+      this.pieceHopDwarfId = null;
+      this.pieceHopPhase = 'idle';
+      for (const d of this.dwarfs) {
+        this.forageDirector.cancelDwarf(d.id);
+        if (d.idleAct !== 'signature' && d.idleAct !== 'pickaxe-strike') {
+          if (d.toolIsDown) this.resetDwarfTool(d);
+          d.teaCup.visible = false;
+          this.resetDwarfHat(d);
+          this.resetDwarfArmScales(d);
+          d.idleAct = 'signature';
+        }
+        d.root.visible = true;
+        d.roamActive = false;
+        d.roamInitialized = false;
+        d.roamWaypoints.length = 0;
+        d.roamWpIdx = 0;
+        d.roamStuckTime = 0;
+        d.stillUntil = 0;
+      }
     }
     if (state === 'win') {
       this.setMood('win', 999);
@@ -4053,7 +4217,7 @@ export class CharacterDirector {
       this.dwarfs.forEach((d) => {
         d.reactionKind = 'cheer';
         d.reactionTimer = 999;
-        d.postMatchDisperseAt = this.applauseStartTime + 6.0 + d.index * 0.22;
+        d.postMatchDisperseAt = this.applauseStartTime + 5.8 + d.index * 0.2;
         d.postMatchActive = false;
         d.postMatchStart = 0;
       });
@@ -4083,7 +4247,12 @@ export class CharacterDirector {
     } else {
       this.setMood('welcome', 2.0);
       this.resetSocialArmScales();
+      this.postMatchDispersed = false;
+      this.docRockingActive = false;
       this.docRockingSeated = false;
+      this.releaseGardenBench(this.lastAnimTime + 9.0);
+      this.docPreMatchChairUntil = 0;
+      this.docPreMatchChairNextAt = this.lastAnimTime + 14.0 + Math.random() * 8.0;
       this.docRockingAngle = 0;
       if (this.rockingChairPivot) this.rockingChairPivot.rotation.x = 0;
       if (this.docRockingToolHidden) {
@@ -4907,6 +5076,7 @@ export class CharacterDirector {
         this.dwarfFleeMap.clear();
       }
     }
+    this.updateGardenBench(t, dt);
     this.updateSnowWhite(t, dt);
 
     for (let i = 0; i < this.dwarfs.length; i++) {
@@ -4939,6 +5109,8 @@ export class CharacterDirector {
       ) {
         return false;
       }
+      if (id === 'doc' && (this.docRockingActive || this.docRockingSeated)) return false;
+      if (this.benchCompanionId === id && this.benchCompanionPhase !== 'none') return false;
       const d = this.dwarfs.find((dw) => dw.id === id);
       if (!d) return false;
       return (
@@ -4952,7 +5124,7 @@ export class CharacterDirector {
     // Always keep Snow White and every dwarf cleanly separated (even during active play, carrying, roaming & butterfly chases)
     this.resolveSnowWhiteDwarfSeparation();
     this.updateSteam(t, dt);
-    if (this.rockingChairPivot && (!this.docRockingSeated || this.gameEndState === 'none' || this.bootDangerTimer > 0)) {
+    if (this.rockingChairPivot && (!this.docRockingSeated || this.boardDanceActive || this.bootDangerTimer > 0)) {
       this.docRockingAngle = THREE.MathUtils.damp(this.docRockingAngle, 0, 5.0, dt);
       this.rockingChairPivot.rotation.x = this.docRockingAngle;
     }
@@ -4995,14 +5167,16 @@ export class CharacterDirector {
       const d = this.dwarfs[i];
       if (!d.root.visible) continue;
       if (this.pieceHopDwarfId === d.id) continue;
-      if (d.id === 'doc' && this.docRockingSeated) continue;
+      if (d.id === 'doc' && (this.docRockingSeated || this.docRockingActive)) continue;
+      if (this.benchCompanionId === d.id && this.benchCompanionPhase !== 'none') continue;
+      if (this.benchPhase === 'seated' || this.benchPhase === 'sw-walk-to') continue;
 
       const atHome =
         !roamMode &&
         !d.task &&
         !d.postMatchActive &&
         Math.hypot(d.root.position.x - d.homePos.x, d.root.position.z - d.homePos.z) < 0.25;
-      const minSwDist = atHome ? 1.04 : 1.48;
+      const minSwDist = atHome ? 1.0 : 1.24;
 
       let dx = d.root.position.x - sw.root.position.x;
       let dz = d.root.position.z - sw.root.position.z;
@@ -5013,7 +5187,7 @@ export class CharacterDirector {
         dz = -0.35;
         dist = Math.hypot(dx, dz);
       }
-      const push = minSwDist - dist;
+      const push = (minSwDist - dist) * 0.45;
       const nx = dx / dist;
       const nz = dz / dist;
       d.root.position.x += nx * push;
@@ -5026,10 +5200,11 @@ export class CharacterDirector {
   }
 
   private resolvePostMatchSeparation(dt: number): void {
-    const minDwarfDist = 1.38;
-    const minSwDist = 1.62;
-    const minChairDist = 1.36;
-    const maxStep = Math.min(0.45, Math.max(0.08, dt * 3.4));
+    const minDwarfDist = 1.12;
+    const minSwDist = 1.28;
+    const minChairDist = 1.08;
+    // Gentle steering cap so separation never overpowers the dwarfs' calm walking pace or pins them shaking in place
+    const maxStep = Math.min(0.14, Math.max(0.02, dt * 0.58));
     const sw = this.snowWhite;
 
     const roamMode = this.waitingForFirstMove && this.gameEndState === 'none';
@@ -5038,13 +5213,17 @@ export class CharacterDirector {
       const a = this.dwarfs[i];
       if ((!a.postMatchActive && !roamMode) || !a.root.visible) continue;
       if (this.pieceHopDwarfId === a.id) continue;
-      const aFixed = a.id === 'doc' && this.docRockingSeated;
+      const aFixed =
+        (a.id === 'doc' && (this.docRockingSeated || this.docRockingActive)) ||
+        (this.benchCompanionId === a.id && this.benchCompanionPhase !== 'none');
 
       for (let j = i + 1; j < this.dwarfs.length; j++) {
         const b = this.dwarfs[j];
         if ((!b.postMatchActive && !roamMode) || !b.root.visible) continue;
         if (this.pieceHopDwarfId === b.id) continue;
-        const bFixed = b.id === 'doc' && this.docRockingSeated;
+        const bFixed =
+          (b.id === 'doc' && (this.docRockingSeated || this.docRockingActive)) ||
+          (this.benchCompanionId === b.id && this.benchCompanionPhase !== 'none');
         if (aFixed && bFixed) continue;
 
         let dx = b.root.position.x - a.root.position.x;
@@ -5056,15 +5235,15 @@ export class CharacterDirector {
           dz = 0.25;
           dist = Math.hypot(dx, dz);
         }
-        const push = Math.min(maxStep, (minDwarfDist - dist) * 0.55);
+        const push = Math.min(maxStep, (minDwarfDist - dist) * 0.42);
         const nx = dx / dist;
         const nz = dz / dist;
         if (aFixed) {
-          b.root.position.x += nx * push * 1.8;
-          b.root.position.z += nz * push * 1.8;
+          b.root.position.x += nx * push * 1.4;
+          b.root.position.z += nz * push * 1.4;
         } else if (bFixed) {
-          a.root.position.x -= nx * push * 1.8;
-          a.root.position.z -= nz * push * 1.8;
+          a.root.position.x -= nx * push * 1.4;
+          a.root.position.z -= nz * push * 1.4;
         } else {
           a.root.position.x -= nx * push;
           a.root.position.z -= nz * push;
@@ -5075,7 +5254,7 @@ export class CharacterDirector {
 
       if (aFixed) continue;
 
-      // Keep roaming dwarfs clear of Snow White
+      // Keep roaming dwarfs gently clear of Snow White
       if (sw && sw.root.visible) {
         let dx = a.root.position.x - sw.root.position.x;
         let dz = a.root.position.z - sw.root.position.z;
@@ -5086,41 +5265,52 @@ export class CharacterDirector {
             dz = -0.35;
             dist = Math.hypot(dx, dz);
           }
-          const push = Math.min(maxStep * 1.4, minSwDist - dist);
+          const push = Math.min(maxStep * 1.2, (minSwDist - dist) * 0.5);
           a.root.position.x += (dx / dist) * push;
           a.root.position.z += (dz / dist) * push;
         }
       }
 
-      // Keep roaming dwarfs clear of the wooden rocking chair even before Doc sits down
+      // Keep other dwarfs clear of the wooden rocking chair (Doc is excluded via aFixed when walking to/in it!)
       if (this.rockingChairBase) {
         const dx = a.root.position.x - this.rockingChairX;
         const dz = a.root.position.z - this.rockingChairZ;
         const dist = Math.hypot(dx, dz);
         if (dist < minChairDist && dist > 0.001) {
-          const push = Math.min(maxStep * 1.4, minChairDist - dist);
+          const push = Math.min(maxStep * 1.3, (minChairDist - dist) * 0.55);
           a.root.position.x += (dx / dist) * push;
           a.root.position.z += (dz / dist) * push;
         }
       }
 
-      // Keep clear of board outer rail in post-match; in non-match roamMode dwarfs can walk over the board & all edges
-      if (!roamMode && Math.abs(a.root.position.x) < 4.92 && a.root.position.z > -4.92) {
-        const pushBack = -4.92 - a.root.position.z;
-        const pushSide = (a.root.position.x < 0 ? -4.92 : 4.92) - a.root.position.x;
-        if (Math.abs(pushBack) < Math.abs(pushSide)) {
-          a.root.position.z = -4.92;
-        } else {
-          a.root.position.x = a.root.position.x < 0 ? -4.92 : 4.92;
+      // Keep wandering dwarfs cleanly clear of the wooden garden bench behind the board
+      if (this.gardenBenchGroup) {
+        const bx = a.root.position.x - this.gardenBenchX;
+        const bz = a.root.position.z - this.gardenBenchZ;
+        if (Math.abs(bx) < 1.54 && Math.abs(bz) < 0.84) {
+          const pushZ = bz >= 0 ? 0.84 - bz : -0.84 - bz;
+          a.root.position.z += THREE.MathUtils.clamp(pushZ * 0.5, -maxStep * 1.3, maxStep * 1.3);
         }
       }
-      if (roamMode) {
-        a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.65, 6.65);
-        a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -7.45, 5.75);
-      } else {
-        a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.45, 6.45);
-        a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -7.45, -1.85);
+
+      // Keep post-match dwarfs strolling around the finished board rectangle rather than through its pieces
+      if (!roamMode && Math.abs(a.root.position.x) < 4.82 && Math.abs(a.root.position.z) < 4.82) {
+        const pushBack = -4.82 - a.root.position.z;
+        const pushFront = 4.82 - a.root.position.z;
+        const pushSide = (a.root.position.x < 0 ? -4.82 : 4.82) - a.root.position.x;
+        const dBack = Math.abs(pushBack);
+        const dFront = Math.abs(pushFront);
+        const dSide = Math.abs(pushSide);
+        if (dBack <= dSide && dBack <= dFront) {
+          a.root.position.z = -4.82;
+        } else if (dFront <= dSide) {
+          a.root.position.z = 4.82;
+        } else {
+          a.root.position.x = a.root.position.x < 0 ? -4.82 : 4.82;
+        }
       }
+      a.root.position.x = THREE.MathUtils.clamp(a.root.position.x, -6.65, 6.65);
+      a.root.position.z = THREE.MathUtils.clamp(a.root.position.z, -8.55, 5.75);
     }
   }
 
@@ -5381,6 +5571,238 @@ export class CharacterDirector {
     }
   }
 
+  private releaseBenchCompanion(resumeAt?: number): void {
+    if (this.benchCompanionId) {
+      const comp = this.dwarfs.find((dw) => dw.id === this.benchCompanionId);
+      if (comp && this.benchCompanionToolHidden && comp.toolGroup && !comp.toolIsDown) {
+        comp.toolGroup.visible = true;
+      }
+      if (comp) {
+        comp.roamX = comp.root.position.x;
+        comp.roamZ = comp.root.position.z;
+      }
+    }
+    this.benchCompanionId = null;
+    this.benchCompanionPhase = 'none';
+    this.benchCompanionToolHidden = false;
+    if (resumeAt !== undefined) this.benchNextAt = Math.max(this.benchNextAt, resumeAt);
+  }
+
+  private releaseGardenBench(resumeAt: number): void {
+    this.releaseBenchCompanion();
+    this.benchPhase = 'idle';
+    this.benchNextAt = Math.max(this.benchNextAt, resumeAt);
+  }
+
+  /**
+   * Manages the wooden garden bench behind the upper board edge:
+   * during off-match life, Snow White periodically strolls over to sit alone
+   * or side-by-side with a companion dwarf for a relaxing woodland chat.
+   */
+  private updateGardenBench(t: number, dt: number): void {
+    const sw = this.snowWhite;
+    if (!sw || !this.gardenBenchGroup) return;
+
+    const postMatchOffActive = this.gameEndState !== 'none' && this.postMatchDispersed;
+    const isOffMatch = (this.waitingForFirstMove && this.gameEndState === 'none') || postMatchOffActive;
+    const effectiveMood = postMatchOffActive ? 'welcome' : this.snowWhiteReaction;
+    const eligible =
+      this.visible &&
+      isOffMatch &&
+      !this.boardDanceActive &&
+      !this.desperate &&
+      !this.swFleeActive &&
+      this.bootDangerTimer === 0 &&
+      this.swCottagePhase === 'idle' &&
+      !this.socialScene &&
+      effectiveMood === 'welcome';
+
+    if (!eligible) {
+      if (this.benchPhase !== 'idle' || this.benchCompanionId !== null) {
+        this.releaseGardenBench(t + 10.0);
+      }
+      return;
+    }
+
+    // Release companion immediately if called for a match move/task
+    if (this.benchCompanionId) {
+      const compCheck = this.dwarfs.find((dw) => dw.id === this.benchCompanionId);
+      if (!compCheck || compCheck.task || this.pieceHopDwarfId === compCheck.id || compCheck.reactionKind !== 'none') {
+        this.releaseBenchCompanion();
+      }
+    }
+
+    if (this.benchPhase === 'idle') {
+      if (t >= this.benchNextAt && !this.snowWhiteDancing) {
+        this.benchSwAlone = Math.random() < 0.42;
+        this.benchSwStartX = sw.root.position.x;
+        this.benchSwStartZ = sw.root.position.z;
+        this.benchStayDur = 13.0 + Math.random() * 6.5;
+        this.benchPhase = 'sw-walk-to';
+        this.benchPhaseStart = t;
+        this.benchCompanionId = null;
+        this.benchCompanionPhase = 'none';
+
+        if (!this.benchSwAlone) {
+          const candidates = this.dwarfs.filter(
+            (dw) =>
+              dw.root.visible &&
+              !dw.task &&
+              dw.idleAct === 'signature' &&
+              dw.reactionKind === 'none' &&
+              !this.forageDirector.isDwarfActive(dw.id) &&
+              !(dw.id === 'doc' && (this.docRockingActive || this.docRockingSeated)) &&
+              this.pieceHopDwarfId !== dw.id
+          );
+          if (candidates.length > 0) {
+            const pick = candidates[Math.floor(Math.random() * candidates.length)];
+            this.benchCompanionId = pick.id;
+            this.benchCompanionPhase = 'walk-to';
+            this.benchCompanionStart = t;
+            if (pick.toolGroup && !pick.toolIsDown) {
+              pick.toolGroup.visible = false;
+              this.benchCompanionToolHidden = true;
+            }
+          } else {
+            this.benchSwAlone = true;
+          }
+        }
+      }
+      return;
+    }
+
+    const swSeatX = this.gardenBenchX + (this.benchCompanionId ? this.benchSeatLeftX : 0.0);
+    const swSeatZ = this.gardenBenchZ + 0.10;
+    const swFrontZ = this.gardenBenchZ + 0.72;
+
+    if (this.benchPhase === 'sw-walk-to') {
+      const dx = swSeatX - sw.root.position.x;
+      const dz = swFrontZ - sw.root.position.z;
+      const dist = Math.hypot(dx, dz);
+      sw.root.visible = true;
+      if (dist > 0.14) {
+        const step = Math.min(dist, 0.92 * dt);
+        sw.root.position.x += (dx / dist) * step;
+        sw.root.position.z += (dz / dist) * step;
+        sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, sw.homePos.y + Math.sin(t * 2.6) * 0.045, 8, dt);
+        const yaw = Math.atan2(dx, dz);
+        let diff = yaw - sw.body.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        sw.body.rotation.y += diff * Math.min(1, dt * 6);
+        sw.body.rotation.x = THREE.MathUtils.damp(sw.body.rotation.x, 0.04, 6, dt);
+        sw.body.rotation.z = Math.sin(t * 2.1) * 0.025;
+        sw.leftArm.rotation.x = THREE.MathUtils.damp(sw.leftArm.rotation.x, -0.14 + Math.sin(t * 2.6) * 0.07, 8, dt);
+        sw.rightArm.rotation.x = THREE.MathUtils.damp(sw.rightArm.rotation.x, -0.14 - Math.sin(t * 2.6) * 0.07, 8, dt);
+      } else {
+        this.benchPhase = 'seated';
+        this.benchPhaseStart = t;
+      }
+    } else if (this.benchPhase === 'seated') {
+      sw.root.visible = true;
+      sw.root.position.x = THREE.MathUtils.damp(sw.root.position.x, swSeatX, 5.5, dt);
+      sw.root.position.z = THREE.MathUtils.damp(sw.root.position.z, swSeatZ, 5.5, dt);
+      sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, this.benchSeatY + 0.06, 6.0, dt);
+
+      // Gently turn toward companion dwarf occasionally while seated, otherwise look warmly over the board
+      const chatLook = this.benchCompanionId && this.benchCompanionPhase === 'seated'
+        ? Math.sin(t * 0.72) * 0.28 + 0.18
+        : Math.sin(t * 0.42) * 0.16;
+      let diff = chatLook - sw.body.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      sw.body.rotation.y += diff * Math.min(1, dt * 3.8);
+      sw.body.rotation.x = THREE.MathUtils.damp(sw.body.rotation.x, -0.05 + Math.sin(t * 1.1) * 0.015, 5, dt);
+      sw.body.rotation.z = THREE.MathUtils.damp(sw.body.rotation.z, Math.sin(t * 0.9) * 0.018, 5, dt);
+      sw.leftArm.rotation.x = THREE.MathUtils.damp(sw.leftArm.rotation.x, -0.45, 5, dt);
+      sw.leftArm.rotation.z = THREE.MathUtils.damp(sw.leftArm.rotation.z, -0.22, 5, dt);
+      sw.rightArm.rotation.x = THREE.MathUtils.damp(sw.rightArm.rotation.x, -0.45 + (this.benchCompanionId ? Math.sin(t * 1.6) * 0.08 : 0), 5, dt);
+      sw.rightArm.rotation.z = THREE.MathUtils.damp(sw.rightArm.rotation.z, 0.22, 5, dt);
+
+      if (t - this.benchPhaseStart >= this.benchStayDur) {
+        this.benchPhase = 'sw-stand-up';
+        this.benchPhaseStart = t;
+        if (this.benchCompanionId && this.benchCompanionPhase !== 'stand-up') {
+          this.benchCompanionPhase = 'stand-up';
+          this.benchCompanionStart = t;
+        }
+      }
+    } else if (this.benchPhase === 'sw-stand-up') {
+      const k = Math.min(1, (t - this.benchPhaseStart) / 0.75);
+      sw.root.position.z = THREE.MathUtils.damp(sw.root.position.z, swFrontZ, 6, dt);
+      sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, sw.homePos.y, 6, dt);
+      sw.body.rotation.x = THREE.MathUtils.damp(sw.body.rotation.x, 0.0, 6, dt);
+      if (k >= 1) {
+        this.swStrollTargetX = sw.root.position.x;
+        this.swStrollTargetZ = swFrontZ + 0.12;
+        this.swStrollNextAt = t + 3.5 + Math.random() * 2.5;
+        this.benchPhase = 'idle';
+        this.benchNextAt = t + 19.0 + Math.random() * 14.0;
+      }
+    }
+
+    // Companion dwarf choreography (walks calmly over, hops onto right seat, chats, stands up gracefully)
+    if (this.benchCompanionId) {
+      const comp = this.dwarfs.find((dw) => dw.id === this.benchCompanionId);
+      if (!comp) {
+        this.releaseBenchCompanion();
+        return;
+      }
+      const dSeatX = this.gardenBenchX + this.benchSeatRightX;
+      const dSeatZ = this.gardenBenchZ + 0.11;
+      const dFrontZ = this.gardenBenchZ + 0.74;
+
+      if (this.benchCompanionPhase === 'walk-to') {
+        const dx = dSeatX - comp.root.position.x;
+        const dz = dFrontZ - comp.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.16) {
+          const step = Math.min(dist, 0.88 * dt);
+          comp.root.position.x += (dx / dist) * step;
+          comp.root.position.z += (dz / dist) * step;
+          const yaw = Math.atan2(dx, dz);
+          let diff = yaw - comp.root.rotation.y;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          comp.root.rotation.y += diff * Math.min(1, dt * 7);
+          const waddle = t * 7.0;
+          comp.root.position.y = THREE.MathUtils.damp(comp.root.position.y, comp.homePos.y + Math.abs(Math.sin(waddle)) * 0.09, 12, dt);
+          comp.body.rotation.x = THREE.MathUtils.damp(comp.body.rotation.x, 0.08, 8, dt);
+          comp.body.rotation.z = Math.sin(waddle) * 0.07;
+          comp.leftArm.rotation.x = Math.sin(waddle) * 0.42;
+          comp.rightArm.rotation.x = -Math.sin(waddle) * 0.42;
+        } else {
+          this.benchCompanionPhase = 'seated';
+          this.benchCompanionStart = t;
+        }
+      } else if (this.benchCompanionPhase === 'seated') {
+        comp.root.position.x = THREE.MathUtils.damp(comp.root.position.x, dSeatX, 5.5, dt);
+        comp.root.position.z = THREE.MathUtils.damp(comp.root.position.z, dSeatZ, 5.5, dt);
+        comp.root.position.y = THREE.MathUtils.damp(comp.root.position.y, this.benchSeatY + 0.03, 6.0, dt);
+
+        let diff = -0.18 - comp.root.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        comp.root.rotation.y += diff * Math.min(1, dt * 4.5);
+        comp.body.rotation.x = THREE.MathUtils.damp(comp.body.rotation.x, -0.04, 6, dt);
+        comp.body.rotation.z = THREE.MathUtils.damp(comp.body.rotation.z, Math.sin(t * 1.4 + comp.idlePhase) * 0.04, 6, dt);
+        comp.head.rotation.y = Math.sin(t * 0.95 + comp.idlePhase) * 0.34 - 0.16;
+        comp.head.rotation.x = Math.sin(t * 2.2 + comp.idlePhase) * 0.06;
+        comp.leftArm.rotation.x = THREE.MathUtils.damp(comp.leftArm.rotation.x, -0.52, 6, dt);
+        comp.rightArm.rotation.x = THREE.MathUtils.damp(comp.rightArm.rotation.x, -0.44 + Math.sin(t * 1.9 + comp.idlePhase) * 0.12, 6, dt);
+      } else if (this.benchCompanionPhase === 'stand-up') {
+        const k = Math.min(1, (t - this.benchCompanionStart) / 0.65);
+        comp.root.position.z = THREE.MathUtils.damp(comp.root.position.z, dFrontZ, 6, dt);
+        comp.root.position.y = THREE.MathUtils.damp(comp.root.position.y, comp.homePos.y, 6, dt);
+        comp.body.rotation.x = THREE.MathUtils.damp(comp.body.rotation.x, 0, 6, dt);
+        comp.head.rotation.y = THREE.MathUtils.damp(comp.head.rotation.y, 0, 6, dt);
+        if (k >= 1) {
+          this.releaseBenchCompanion();
+        }
+      }
+    }
+  }
+
   private updateSnowWhite(t: number, dt: number): void {
     const sw = this.snowWhite;
     if (!sw) return;
@@ -5390,17 +5812,23 @@ export class CharacterDirector {
       if (this.snowWhiteReactionTimer === 0) this.snowWhiteReaction = 'welcome';
     }
 
+    if (this.benchPhase !== 'idle') {
+      return;
+    }
+
     const mood = this.snowWhiteReaction;
     if (this.socialScene?.kind === 'sw-dance') {
       return;
     }
+    const postMatchOffActive = this.gameEndState !== 'none' && this.postMatchDispersed;
+    const isOffMatch = (this.waitingForFirstMove && this.gameEndState === 'none') || postMatchOffActive;
+    const effectiveMood = postMatchOffActive ? 'welcome' : mood;
     const canCottageVisit =
-      this.waitingForFirstMove &&
-      this.gameEndState === 'none' &&
+      isOffMatch &&
       !this.boardDanceActive &&
       !this.desperate &&
       !this.swFleeActive &&
-      mood === 'welcome';
+      effectiveMood === 'welcome';
 
     if (
       canCottageVisit &&
@@ -5512,8 +5940,8 @@ export class CharacterDirector {
         const dur = 3.0;
         const k = Math.min(1, elapsed / dur);
         const ease = k * k * (3 - 2 * k);
-        const targetX = this.waitingForFirstMove ? this.swStrollTargetX : sw.homePos.x;
-        const targetZ = this.waitingForFirstMove ? this.swStrollTargetZ : sw.homePos.z;
+        const targetX = isOffMatch ? this.swStrollTargetX : sw.homePos.x;
+        const targetZ = isOffMatch ? this.swStrollTargetZ : sw.homePos.z;
         const ctrlX = (this.swCottageStartX + targetX) * 0.5;
         const ctrlZ = Math.min(this.swCottageStartZ, targetZ) - 0.55;
         const inv = 1 - ease;
@@ -5554,7 +5982,7 @@ export class CharacterDirector {
     }
 
     const canDance =
-      !this.desperate && !this.boardDanceActive && mood === 'welcome' && this.gameEndState === 'none';
+      !this.desperate && !this.boardDanceActive && effectiveMood === 'welcome' && (this.gameEndState === 'none' || postMatchOffActive);
 
     if (!canDance && this.snowWhiteDancing) {
       this.snowWhiteDancing = false;
@@ -5573,8 +6001,8 @@ export class CharacterDirector {
       }
     }
 
-    const swBaseX = this.waitingForFirstMove && this.gameEndState === 'none' ? this.swStrollTargetX : sw.homePos.x;
-    const swBaseZ = this.waitingForFirstMove && this.gameEndState === 'none' ? this.swStrollTargetZ : sw.homePos.z;
+    const swBaseX = isOffMatch ? this.swStrollTargetX : sw.homePos.x;
+    const swBaseZ = isOffMatch ? this.swStrollTargetZ : sw.homePos.z;
     let posX = swBaseX;
     let posY = sw.homePos.y + Math.sin(t * 1.35) * 0.065;
     let posZ = swBaseZ;
@@ -5642,29 +6070,29 @@ export class CharacterDirector {
         rArmZ = 0.64;
         headX = -0.05;
       }
-    } else if (mood === 'thinking') {
+    } else if (effectiveMood === 'thinking') {
       headX = 0.14 + Math.sin(t * 2.1) * 0.04;
       rArmX = -1.05;
       rArmZ = -0.18;
       lArmX = -0.25;
-    } else if (mood === 'mill' || mood === 'win') {
+    } else if (effectiveMood === 'mill' || effectiveMood === 'win') {
       const clap = Math.sin(t * 10.5);
       lArmX = -1.02;
       lArmZ = 0.22 + clap * 0.16;
       rArmX = -1.02;
       rArmZ = -0.22 - clap * 0.16;
       posY += Math.abs(Math.sin(t * 4.5)) * 0.08;
-    } else if (mood === 'throwing' || mood === 'placing' || mood === 'moving') {
+    } else if (effectiveMood === 'throwing' || effectiveMood === 'placing' || effectiveMood === 'moving') {
       rArmX = -0.95 + Math.sin(t * 5.2) * 0.15;
       rArmZ = 0.22;
       lArmX = -0.22;
-    } else if (mood === 'surprised') {
+    } else if (effectiveMood === 'surprised') {
       lArmX = -1.32;
       lArmZ = 0.22;
       rArmX = -1.32;
       rArmZ = -0.22;
       headX = -0.12;
-    } else if (mood === 'desperate') {
+    } else if (effectiveMood === 'desperate') {
       // Worried hand-wringing posture with anxious gentle head shake
       const sway = Math.sin(t * 4.4);
       lArmX = -1.08 + sway * 0.08;
@@ -5673,7 +6101,7 @@ export class CharacterDirector {
       rArmZ = -0.34;
       bodyX = 0.12;
       headX = 0.1;
-    } else if (mood === 'lose' || mood === 'draw') {
+    } else if (effectiveMood === 'lose' || effectiveMood === 'draw') {
       bodyX = 0.18 + Math.sin(t * 1.8) * 0.05;
       lArmX = -0.35;
       lArmZ = -0.45;
@@ -5989,10 +6417,10 @@ export class CharacterDirector {
       if (d.reactionTimer === 0) d.reactionKind = 'none';
     }
 
-    // After cheering/clapping for ~5–6 seconds at match end, each dwarf breaks formation & roams diverse activities
+    // After cheering/clapping for ~5–6 seconds at match end, each dwarf breaks formation & begins full independent off-match life
     if (
-      (d.reactionKind === 'applaud' || d.reactionKind === 'cheer') &&
       this.gameEndState !== 'none' &&
+      !d.postMatchActive &&
       d.postMatchDisperseAt > 0 &&
       t >= d.postMatchDisperseAt
     ) {
@@ -6000,6 +6428,22 @@ export class CharacterDirector {
       d.reactionTimer = 0;
       d.postMatchActive = true;
       d.postMatchStart = t;
+      d.roamX = d.root.position.x;
+      d.roamZ = d.root.position.z;
+      d.roamFaceYaw = d.root.rotation.y;
+      d.stillUntil = 0;
+      d.idleNextActAt = t + 4.5 + d.index * 1.4;
+      if (!this.postMatchDispersed) {
+        this.postMatchDispersed = true;
+        this.swNextCottageAt = t + 8.0 + Math.random() * 5.0;
+        this.swStrollNextAt = t + 2.2;
+        this.swIdleNextAt = t + 2.8;
+        this.snowWhiteNextDanceAt = t + 10.0 + Math.random() * 6.0;
+        this.nextSocialSceneAt = t + 9.0 + Math.random() * 5.0;
+      }
+      if (d.id === 'doc') {
+        this.docRockingActive = true;
+      }
       this.resetDwarfArmScales(d);
     }
 
@@ -6060,8 +6504,21 @@ export class CharacterDirector {
       d.root.visible = true;
     }
 
-    // Schedule next varied idle act when quiet (prioritize picking up a rested tool once timer expires)
-    if (d.reactionKind === 'none' && this.gameEndState === 'none' && d.idleAct === 'signature') {
+    // Schedule next varied idle act when quiet (works both during play/pre-match and during independent post-match life!)
+    const docInChair = d.id === 'doc' && (this.docRockingActive || this.docRockingSeated);
+    const onBench = this.benchCompanionId === d.id && this.benchCompanionPhase !== 'none';
+    if (onBench) return;
+    const canSchedulePostMatchIdle =
+      this.gameEndState !== 'none' &&
+      d.postMatchActive &&
+      !docInChair;
+    const isFreeOffMatch = this.waitingForFirstMove || canSchedulePostMatchIdle;
+    if (
+      d.reactionKind === 'none' &&
+      !docInChair &&
+      (this.gameEndState === 'none' || canSchedulePostMatchIdle) &&
+      d.idleAct === 'signature'
+    ) {
       if (
         d.toolIsDown &&
         d.toolGroup &&
@@ -6074,8 +6531,8 @@ export class CharacterDirector {
         d.lastIdleAct = 'picktool';
         d.idleActStart = t;
         d.idleActDuration = 2.8;
-      } else if (t >= d.idleNextActAt && (this.waitingForFirstMove || t >= d.stillUntil)) {
-        const maxIdleConcurrent = this.waitingForFirstMove ? 3 : 2;
+      } else if (t >= d.idleNextActAt && (isFreeOffMatch || t >= d.stillUntil)) {
+        const maxIdleConcurrent = isFreeOffMatch ? 3 : 2;
         if (
           this.socialScene !== null ||
           this.countActiveIdleActs(d.id) >= maxIdleConcurrent
@@ -6084,7 +6541,7 @@ export class CharacterDirector {
         } else {
           let nextAct = this.pickNextIdleAct(d);
           if (
-            this.waitingForFirstMove &&
+            isFreeOffMatch &&
             (nextAct === 'settool' || nextAct === 'sweep' || nextAct === 'read' || nextAct === 'pipe')
           ) {
             nextAct = d.toolIsDown ? 'scratch' : 'tool';
@@ -6188,9 +6645,12 @@ export class CharacterDirector {
       }
     }
 
-    let posX = this.waitingForFirstMove && this.gameEndState === 'none' ? d.roamX : d.homePos.x;
-    let posZ = this.waitingForFirstMove && this.gameEndState === 'none' ? d.roamZ : d.homePos.z;
-    let rootRotY = this.waitingForFirstMove && this.gameEndState === 'none' ? d.roamFaceYaw : d.homeRotY;
+    const keepRoamAnchor =
+      (this.waitingForFirstMove && this.gameEndState === 'none') ||
+      (d.postMatchActive && this.gameEndState !== 'none');
+    let posX = keepRoamAnchor ? d.roamX : d.homePos.x;
+    let posZ = keepRoamAnchor ? d.roamZ : d.homePos.z;
+    let rootRotY = keepRoamAnchor ? d.roamFaceYaw : d.homeRotY;
     let yOff = Math.sin(p * 1.6) * 0.048;
     let bodyZ = 0;
     let bodyX = 0;
@@ -7845,7 +8305,10 @@ export class CharacterDirector {
       this.gameEndState === 'none' &&
       !this.boardDanceActive &&
       d.idleAct === 'signature' &&
-      d.reactionKind === 'none'
+      d.reactionKind === 'none' &&
+      !docInChair &&
+      !(d.id === 'doc' && (this.docRockingActive || this.docRockingSeated)) &&
+      !(this.benchCompanionId === d.id && this.benchCompanionPhase !== 'none')
     ) {
       const getSector = (sx: number, sz: number): number => {
         if (sz < -4.6) return sx < 0 ? 0 : 1; // back-left / back-right meadow
@@ -8064,11 +8527,17 @@ export class CharacterDirector {
     }
 
     // Post-match independent multi-station activities (each dwarf cycles across 4 distinct positions & movements!)
-    if (!fleeSpot && d.postMatchActive && this.gameEndState !== 'none') {
+    if (
+      !fleeSpot &&
+      d.postMatchActive &&
+      this.gameEndState !== 'none' &&
+      d.idleAct === 'signature' &&
+      d.reactionKind === 'none'
+    ) {
       type PostStation = { x: number; z: number; rotY: number; dur: number; act: number };
       const itineraries: Record<DwarfId, readonly PostStation[]> = {
-        // Each dwarf has his own dedicated, non-overlapping territory (pairwise min distance >= 1.44)
-        // Doc stays seated in the wooden rocking chair at (-5.18, -4.25); fallback stations match clearing bounds
+        // Each dwarf has his own dedicated, non-overlapping territory (clear of Snow White & the wooden rocking chair)
+        // Doc sits comfortably in the wooden rocking chair at (-5.18, -4.25) puffing his pipe
         doc: [
           { x: -5.18, z: -4.25, rotY: 0.72, dur: 8.5, act: 0 },
           { x: -5.18, z: -4.25, rotY: 0.72, dur: 7.5, act: 1 },
@@ -8089,19 +8558,19 @@ export class CharacterDirector {
           { x: -3.75, z: -6.25, rotY: 0.55, dur: 7.5, act: 2 },  // tiptoe flower sniff
           { x: -2.95, z: -7.05, rotY: 0.25, dur: 7.5, act: 3 },  // gentle meadow wave
         ],
-        // Center-west playful zone (clear of Snow White at (0.1, -5.88))
+        // Center-west playful zone (comfortably clear of Snow White's stroll area)
         dopey: [
-          { x: -1.35, z: -7.10, rotY: 0.32, dur: 7.0, act: 0 },  // ground poke + surprise hop
-          { x: -1.35, z: -5.35, rotY: 0.08, dur: 7.5, act: 1 },  // silly windmill arms & frog-hop
-          { x: -1.55, z: -6.25, rotY: 0.48, dur: 7.5, act: 2 },  // playful tiptoe bounce
-          { x: -0.75, z: -7.25, rotY: -0.15, dur: 8.0, act: 3 }, // dizzy twirl & wobble
+          { x: -1.75, z: -7.10, rotY: 0.32, dur: 7.0, act: 0 },  // ground poke + surprise hop
+          { x: -1.75, z: -5.35, rotY: 0.08, dur: 7.5, act: 1 },  // silly windmill arms & frog-hop
+          { x: -1.95, z: -6.25, rotY: 0.48, dur: 7.5, act: 2 },  // playful tiptoe bounce
+          { x: -1.25, z: -7.25, rotY: -0.15, dur: 8.0, act: 3 }, // dizzy twirl & wobble
         ],
         // Center-east sunlit clearing
         happy: [
-          { x: 1.65, z: -5.40, rotY: -0.15, dur: 7.5, act: 0 },  // joyful jig & arm pumps
-          { x: 2.25, z: -7.15, rotY: -0.25, dur: 8.0, act: 1 },  // full-circle spin & bow
-          { x: 2.55, z: -5.85, rotY: -0.45, dur: 7.0, act: 2 },  // skipping claps
-          { x: 1.75, z: -6.60, rotY: 0.12, dur: 8.0, act: 3 },   // chatty laugh & wave
+          { x: 1.95, z: -5.40, rotY: -0.15, dur: 7.5, act: 0 },  // joyful jig & arm pumps
+          { x: 2.35, z: -7.15, rotY: -0.25, dur: 8.0, act: 1 },  // full-circle spin & bow
+          { x: 2.65, z: -5.85, rotY: -0.45, dur: 7.0, act: 2 },  // skipping claps
+          { x: 1.95, z: -6.60, rotY: 0.12, dur: 8.0, act: 3 },   // chatty laugh & wave
         ],
         // North-east quiet corner
         sleepy: [
@@ -8170,8 +8639,12 @@ export class CharacterDirector {
         if (navDist > 0.01) {
           posX = curX + (wdx / navDist) * step;
           posZ = curZ + (wdz / navDist) * step;
+          d.roamX = posX;
+          d.roamZ = posZ;
           rootRotY = Math.atan2(wdx, wdz);
+          d.roamFaceYaw = rootRotY;
         }
+        roamDirectMove = true;
         moveDamp = 8.5;
         const gaitFreq =
           d.id === 'dopey' || d.id === 'happy'
@@ -8192,7 +8665,10 @@ export class CharacterDirector {
       } else {
         posX = station.x;
         posZ = station.z;
+        d.roamX = posX;
+        d.roamZ = posZ;
         rootRotY = station.rotY;
+        d.roamFaceYaw = rootRotY;
         moveDamp = 6.0;
         const act = station.act;
         // 28 distinct personality-matched post-match movements across the 7 dwarfs
@@ -8490,105 +8966,146 @@ export class CharacterDirector {
       }
     }
 
-    // Special cozy post-match scene: Doc walks to the wooden rocking chair, sits down, rocks & smokes his pipe!
-    if (
-      !fleeSpot &&
-      d.postMatchActive &&
-      this.gameEndState !== 'none' &&
-      d.id === 'doc' &&
-      this.rockingChairBase &&
-      this.rockingChairPivot
-    ) {
-      const standFrontX = this.rockingChairX + Math.sin(this.rockingChairYaw) * 0.56;
-      const standFrontZ = this.rockingChairZ + Math.cos(this.rockingChairYaw) * 0.56;
-      const distChair = Math.hypot(standFrontX - d.root.position.x, standFrontZ - d.root.position.z);
+    // Special cozy off-match scene: Doc walks calmly to the wooden rocking chair, sits down, rocks & smokes his pipe
+    // Works both after every match AND periodically while waiting before the first move!
+    if (d.id === 'doc' && this.rockingChairBase && this.rockingChairPivot) {
+      const canPreMatchChair =
+        this.waitingForFirstMove &&
+        this.gameEndState === 'none' &&
+        !this.boardDanceActive &&
+        !fleeSpot &&
+        d.idleAct === 'signature' &&
+        d.reactionKind === 'none' &&
+        !this.forageDirector.isDwarfActive('doc');
 
-      if (!this.docRockingSeated && distChair > 0.24) {
-        // Walk cleanly around upper-left corner right up to the chair cushion without grazing the board
-        let navX = standFrontX;
-        let navZ = standFrontZ;
-        if (d.root.position.z < -4.65 && d.root.position.x > -4.85) {
-          navX = -5.12;
-          navZ = -5.05;
+      if (canPreMatchChair) {
+        if (!this.docRockingActive && t >= this.docPreMatchChairNextAt) {
+          this.docRockingActive = true;
+          this.docPreMatchChairUntil = t + 22.0 + Math.random() * 8.0;
+        } else if (this.docRockingActive && this.docRockingSeated && t >= this.docPreMatchChairUntil) {
+          this.docRockingActive = false;
+          this.docRockingSeated = false;
+          this.docPreMatchChairNextAt = t + 26.0 + Math.random() * 14.0;
+          if (this.docRockingToolHidden && d.toolGroup && !d.toolIsDown) {
+            d.toolGroup.visible = true;
+          }
+          this.docRockingToolHidden = false;
+          if (d.idleAct !== 'pipe') this.hideDocPipe();
+          d.roamX = this.rockingChairX + Math.sin(this.rockingChairYaw) * 0.65;
+          d.roamZ = this.rockingChairZ + Math.cos(this.rockingChairYaw) * 0.65;
+          d.roamWaitUntil = t + 0.6;
         }
-        const wdx = navX - d.root.position.x;
-        const wdz = navZ - d.root.position.z;
-        const navDist = Math.hypot(wdx, wdz) || 0.001;
-        const step = Math.min(navDist, 1.65 * dt);
-        posX = d.root.position.x + (wdx / navDist) * step;
-        posZ = d.root.position.z + (wdz / navDist) * step;
-        rootRotY = Math.atan2(wdx, wdz);
-        moveDamp = 14;
-        const walkPhase = t * 11.2;
-        yOff = Math.abs(Math.sin(walkPhase)) * 0.12;
-        bodyZ = Math.sin(walkPhase) * 0.09;
-        bodyX = 0.08;
-        lArmX = Math.sin(walkPhase) * 0.52;
-        rArmX = -Math.sin(walkPhase) * 0.52;
-        snapTransform = false;
-      } else {
-        this.docRockingSeated = true;
-        if (d.toolGroup && !d.toolIsDown && d.toolGroup.visible) {
-          d.toolGroup.visible = false;
-          this.docRockingToolHidden = true;
-        }
-        // Smooth gentle rocking motion rolling the curved rockers flush on the grass
-        const rockAngle = Math.sin(t * 2.05) * 0.16;
-        this.docRockingAngle = THREE.MathUtils.damp(this.docRockingAngle, rockAngle, 8.0, dt);
-        this.rockingChairPivot.rotation.x = this.docRockingAngle;
-        this.rockingChairBase.updateMatrixWorld(true);
-        this.rockingChairSeatAnchor.getWorldPosition(_pos);
+      } else if (this.gameEndState === 'none' && this.docRockingActive) {
+        this.docRockingActive = false;
+      }
 
-        posX = _pos.x;
-        posZ = _pos.z;
-        yOff = _pos.y - d.homePos.y;
-        rootRotY = this.rockingChairYaw;
-        moveDamp = 18;
-        snapTransform = true;
+      const wantChair =
+        !fleeSpot &&
+        !this.boardDanceActive &&
+        ((d.postMatchActive && this.gameEndState !== 'none') ||
+          (this.docRockingActive && this.waitingForFirstMove && this.gameEndState === 'none'));
 
-        // Rhythmic pipe puffing cycle: lift to mouth for lush puffs, lower gently to rest between puffs
-        const puffPhase = (t % 4.6) / 4.6;
-        const puffLift = puffPhase < 0.45
-          ? Math.sin((puffPhase / 0.45) * Math.PI)
-          : 0;
-        const puffing = puffPhase < 0.46;
+      if (wantChair) {
+        this.docRockingActive = true;
+        const standFrontX = this.rockingChairX + Math.sin(this.rockingChairYaw) * 0.56;
+        const standFrontZ = this.rockingChairZ + Math.cos(this.rockingChairYaw) * 0.56;
+        const distChair = Math.hypot(standFrontX - d.root.position.x, standFrontZ - d.root.position.z);
 
-        bodyX = -0.14 + this.docRockingAngle * 0.92;
-        bodyZ = Math.sin(t * 0.85) * 0.025;
-        headX = 0.08 + puffLift * 0.06 - this.docRockingAngle * 0.25;
-        headY = Math.sin(t * 0.55) * 0.16;
-        lArmX = -0.92;
-        lArmZ = 0.16;
-        rArmX = THREE.MathUtils.lerp(-0.98, -1.52, puffLift);
-        rArmZ = THREE.MathUtils.lerp(-0.18, 0.26, puffLift);
+        if (!this.docRockingSeated && distChair > 0.28) {
+          // Walk cleanly around upper-left corner right up to the chair cushion at a calm natural pace
+          let navX = standFrontX;
+          let navZ = standFrontZ;
+          if (d.root.position.x > -4.96 && d.root.position.z < -4.45) {
+            navX = -5.28;
+            navZ = -5.1;
+          } else if (d.root.position.x > -4.96 && d.root.position.z >= -4.45 && d.root.position.z < -3.95) {
+            navX = -5.62;
+            navZ = -4.08;
+          }
+          const wdx = navX - d.root.position.x;
+          const wdz = navZ - d.root.position.z;
+          const navDist = Math.hypot(wdx, wdz) || 0.001;
+          const step = Math.min(navDist, 0.88 * dt);
+          posX = d.root.position.x + (wdx / navDist) * step;
+          posZ = d.root.position.z + (wdz / navDist) * step;
+          d.roamX = posX;
+          d.roamZ = posZ;
+          rootRotY = Math.atan2(wdx, wdz);
+          roamDirectMove = true;
+          moveDamp = 8.5;
+          const walkPhase = t * 7.2;
+          yOff = Math.abs(Math.sin(walkPhase)) * 0.085;
+          bodyZ = Math.sin(walkPhase) * 0.07;
+          bodyX = 0.06;
+          lArmX = Math.sin(walkPhase) * 0.38;
+          rArmX = -Math.sin(walkPhase) * 0.38;
+          snapTransform = false;
+        } else {
+          this.docRockingSeated = true;
+          if (d.toolGroup && !d.toolIsDown && d.toolGroup.visible) {
+            d.toolGroup.visible = false;
+            this.docRockingToolHidden = true;
+          }
+          // Smooth gentle rocking motion rolling the curved rockers flush on the grass
+          const rockAngle = Math.sin(t * 2.05) * 0.16;
+          this.docRockingAngle = THREE.MathUtils.damp(this.docRockingAngle, rockAngle, 8.0, dt);
+          this.rockingChairPivot.rotation.x = this.docRockingAngle;
+          this.rockingChairBase.updateMatrixWorld(true);
+          this.rockingChairSeatAnchor.getWorldPosition(_pos);
 
-        // Place Doc's briar pipe & glowing ember right between his lips & resting hand
-        if (this.pipeGroup) {
-          d.root.position.set(posX, d.homePos.y + yOff, posZ);
-          d.root.rotation.y = rootRotY;
-          d.body.rotation.x = bodyX;
-          d.root.updateMatrixWorld(true);
-          this.pipeGroup.visible = true;
-          d.body.localToWorld(_mouthWorld.set(-0.04, d.head.position.y + 0.075, 0.23));
-          d.body.localToWorld(_handWorld.set(0.14, d.head.position.y - 0.16, 0.34));
-          this.pipeGroup.position.lerpVectors(_handWorld, _mouthWorld, puffLift);
-          this.pipeGroup.rotation.set(this.docRockingAngle * 0.45, rootRotY - 0.22, 0);
-          if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
-          if (this.pipeEmberMat) {
-            this.pipeEmberMat.emissiveIntensity = puffing
-              ? 1.55 + Math.sin(t * 14.0) * 0.22
-              : 0.65 + Math.sin(t * 4.5) * 0.1;
+          posX = _pos.x;
+          posZ = _pos.z;
+          d.roamX = posX;
+          d.roamZ = posZ;
+          yOff = _pos.y - d.homePos.y;
+          rootRotY = this.rockingChairYaw;
+          moveDamp = 18;
+          snapTransform = true;
+
+          // Rhythmic pipe puffing cycle: lift to mouth for lush puffs, lower gently to rest between puffs
+          const puffPhase = (t % 4.6) / 4.6;
+          const puffLift = puffPhase < 0.45
+            ? Math.sin((puffPhase / 0.45) * Math.PI)
+            : 0;
+          const puffing = puffPhase < 0.46;
+
+          bodyX = -0.14 + this.docRockingAngle * 0.92;
+          bodyZ = Math.sin(t * 0.85) * 0.025;
+          headX = 0.08 + puffLift * 0.06 - this.docRockingAngle * 0.25;
+          headY = Math.sin(t * 0.55) * 0.16;
+          lArmX = -0.92;
+          lArmZ = 0.16;
+          rArmX = THREE.MathUtils.lerp(-0.98, -1.52, puffLift);
+          rArmZ = THREE.MathUtils.lerp(-0.18, 0.26, puffLift);
+
+          // Place Doc's briar pipe & glowing ember right between his lips & resting hand
+          if (this.pipeGroup) {
+            d.root.position.set(posX, d.homePos.y + yOff, posZ);
+            d.root.rotation.y = rootRotY;
+            d.body.rotation.x = bodyX;
+            d.root.updateMatrixWorld(true);
+            this.pipeGroup.visible = true;
+            d.body.localToWorld(_mouthWorld.set(-0.04, d.head.position.y + 0.075, 0.23));
+            d.body.localToWorld(_handWorld.set(0.14, d.head.position.y - 0.16, 0.34));
+            this.pipeGroup.position.lerpVectors(_handWorld, _mouthWorld, puffLift);
+            this.pipeGroup.rotation.set(this.docRockingAngle * 0.45, rootRotY - 0.22, 0);
+            if (this.pipeFlameMesh) this.pipeFlameMesh.visible = false;
+            if (this.pipeEmberMat) {
+              this.pipeEmberMat.emissiveIntensity = puffing
+                ? 1.55 + Math.sin(t * 14.0) * 0.22
+                : 0.65 + Math.sin(t * 4.5) * 0.1;
+            }
           }
         }
+      } else if (this.docRockingSeated) {
+        // Hop off chair cleanly if startled by giant boot or match resumes
+        this.docRockingSeated = false;
+        if (this.docRockingToolHidden && d.toolGroup && !d.toolIsDown) {
+          d.toolGroup.visible = true;
+        }
+        this.docRockingToolHidden = false;
+        if (d.idleAct !== 'pipe') this.hideDocPipe();
       }
-    } else if (d.id === 'doc' && this.docRockingSeated) {
-      // Hop off chair cleanly if startled by giant boot
-      this.docRockingSeated = false;
-      if (this.docRockingToolHidden && d.toolGroup && !d.toolIsDown) {
-        d.toolGroup.visible = true;
-      }
-      this.docRockingToolHidden = false;
-      if (d.idleAct !== 'pipe') this.hideDocPipe();
     }
 
     if (fleeSpot) {
@@ -9101,10 +9618,11 @@ export class CharacterDirector {
   }
 
   private tryStartSocialScene(t: number): void {
+    const canPostMatchSocial = this.gameEndState !== 'none' && this.postMatchDispersed;
     if (
       this.boardDanceActive ||
       this.socialScene ||
-      this.gameEndState !== 'none' ||
+      (this.gameEndState !== 'none' && !canPostMatchSocial) ||
       t < this.nextSocialSceneAt
     ) {
       return;
@@ -9114,6 +9632,7 @@ export class CharacterDirector {
       d.idleAct === 'signature' &&
       d.reactionKind === 'none' &&
       !this.forageDirector.isDwarfActive(d.id) &&
+      !(d.id === 'doc' && (this.docRockingSeated || this.docRockingActive)) &&
       d.root.visible;
 
     const kinds: SocialSceneKind[] = [

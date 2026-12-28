@@ -15,7 +15,8 @@ export interface ForageDwarfRig {
   toolIsDown: boolean;
 }
 
-type CollectorRole = 'sticks' | 'flowers';
+type CollectorRole = 'sticks' | 'flowers' | 'pinecones';
+type PineConeShape = 'spruce' | 'scotch' | 'sugar' | 'larch';
 
 type GatherPhase =
   | 'idle'
@@ -31,8 +32,11 @@ type ChasePhase = 'idle' | 'run-to-butterfly' | 'swipe' | 'gasp' | 'walk-home';
 interface GroundItem {
   mesh: THREE.Group;
   homeX: number;
+  homeY?: number;
   homeZ: number;
+  homeRotX?: number;
   homeRotY: number;
+  homeRotZ?: number;
   homeScale: number;
   pileX: number;
   pileY: number;
@@ -120,7 +124,7 @@ const FLOWER_SPOTS: ReadonlyArray<[number, number, number, number]> = [
   [-5.35,  2.55, -0.3, 1.02],  // front-left clearing
   [-3.35, -6.85, 0.6, 0.95],   // back-left arc
   [-1.85, -6.95, 1.4, 1.04],   // back center-left
-  [-0.35, -7.05, -0.8, 0.98],  // center-back behind Snow White
+  [-0.98, -7.32, -0.8, 0.98],  // center-back behind garden bench
   [ 1.55, -6.95, 0.45, 1.02],  // back center-right
   [ 3.15, -6.85, -1.1, 0.96],  // back-right arc
   [ 5.85, -6.35, 0.95, 1.0],   // far back-right
@@ -139,13 +143,40 @@ const FLOWER_COLORS: readonly number[] = [
   0x84d2f6, // sky forget-me-not
 ];
 
-// Woven flower basket sits on the LEFT side for Sneezy; stick bundle sits symmetrically on the RIGHT for Grumpy
+// 12 pine cones of 4 distinct botanical shapes visible right from the startup screen
+// (clear of the board frame, piece reserve lanes, dwarf lineup, rocking chair, garden bench & center HUD dock)
+const PINE_CONE_SPOTS: ReadonlyArray<[number, number, number, number, PineConeShape]> = [
+  [-3.95,  5.18,  0.55, 1.18, 'sugar'],
+  [ 3.88,  5.12, -0.78, 1.14, 'spruce'],
+  [-2.78,  5.34,  1.42, 1.08, 'scotch'],
+  [ 2.86,  5.28, -1.35, 1.06, 'larch'],
+  [-6.55, -4.35,  0.32, 1.12, 'spruce'],
+  [ 6.52, -4.42, -0.46, 1.16, 'sugar'],
+  [-4.85, -6.58,  1.88, 1.05, 'scotch'],
+  [ 4.22, -6.62, -1.92, 1.10, 'larch'],
+  [-1.24, -6.58,  0.84, 1.04, 'spruce'],
+  [ 1.24, -6.62, -0.62, 1.12, 'sugar'],
+  [ 6.14,  3.35,  2.15, 1.16, 'scotch'],
+  [-6.14,  3.25, -2.05, 1.08, 'larch'],
+];
+
+const PINE_CONE_COLORS: Record<PineConeShape, number> = {
+  spruce: 0x8f552d, // warm Norway spruce cinnamon
+  scotch: 0x734424, // deep Scots pine chestnut
+  sugar:  0xa3683b, // classic honey-russet sugar cone
+  larch:  0xb98249, // golden-amber rosette larch cone
+};
+
+// Woven flower basket sits on the LEFT side for Sneezy; stick bundle sits on the RIGHT for Grumpy;
+// slatted wooden pine-cone crate sits in the back-right clearing for Happy.
 const FLOWER_BASKET_POS = new THREE.Vector3(-4.65, GROUND_Y, -5.45);
 const STICK_PILE_POS = new THREE.Vector3(4.65, GROUND_Y, -5.45);
+const PINE_CONE_CRATE_POS = new THREE.Vector3(5.88, GROUND_Y, -5.85);
 
 const _tmpVec = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _cachedBarkTex: { tex: THREE.CanvasTexture | null } = { tex: null };
+const _cachedPineConeTex: { tex: THREE.CanvasTexture | null } = { tex: null };
 
 function getBarkCanvasTexture(): THREE.CanvasTexture {
   if (_cachedBarkTex.tex) return _cachedBarkTex.tex;
@@ -172,6 +203,54 @@ function getBarkCanvasTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   _cachedBarkTex.tex = tex;
+  return tex;
+}
+
+/** Shared overlapping diamond woody scale texture cached once across all ground pine cones. */
+function getPineConeCanvasTexture(): THREE.CanvasTexture {
+  if (_cachedPineConeTex.tex) return _cachedPineConeTex.tex;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#382012';
+    ctx.fillRect(0, 0, size, size);
+    const rows = 9;
+    const cols = 7;
+    const rowH = size / rows;
+    const colW = size / cols;
+    for (let r = -1; r <= rows; r++) {
+      const stagger = (r & 1) * (colW * 0.5);
+      for (let c = -1; c <= cols + 1; c++) {
+        const cx = c * colW + stagger;
+        const cy = r * rowH;
+        const rx = colW * 0.54;
+        const ry = rowH * 0.72;
+        const grad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
+        grad.addColorStop(0, '#4f2f1a');
+        grad.addColorStop(0.65, '#9d683b');
+        grad.addColorStop(1, '#d9aa73');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - ry * 0.9);
+        ctx.quadraticCurveTo(cx + rx, cy - ry * 0.1, cx + rx * 0.78, cy + ry * 0.6);
+        ctx.quadraticCurveTo(cx, cy + ry, cx - rx * 0.78, cy + ry * 0.6);
+        ctx.quadraticCurveTo(cx - rx, cy - ry * 0.1, cx, cy - ry * 0.9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(34, 18, 9, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  _cachedPineConeTex.tex = tex;
   return tex;
 }
 
@@ -228,6 +307,7 @@ export class WoodlandForageDirector {
 
   private stickCollector: CollectorState;
   private flowerCollector: CollectorState;
+  private pineConeCollector: CollectorState;
   private chaser: ChaserState;
   private butterflies: ButterflyActor[] = [];
   private netGroup: THREE.Group;
@@ -287,6 +367,7 @@ export class WoodlandForageDirector {
 
     const sticks = this.buildSticks(stickMat, stickEndMat);
     const { basket, flowers } = this.buildFlowersAndBasket(stemMat, leafMat, centerMat);
+    const pineCones = this.buildPineConesAndCrate(barkTex);
     this.basketGroup = basket;
     this.netGroup = this.buildButterflyNet();
     this.buildButterflies();
@@ -337,6 +418,23 @@ export class WoodlandForageDirector {
       targetIdx: -1,
       items: flowers,
       pileOrigin: FLOWER_BASKET_POS,
+      waypoints: [],
+      wpIdx: 0,
+      toolHiddenByUs: false,
+      fullPileAt: 0,
+    };
+
+    // Happy gathers the 4 distinct pine cone shapes later (visible undisturbed on startup first)
+    this.pineConeCollector = {
+      role: 'pinecones',
+      dwarfId: 'happy',
+      phase: 'idle',
+      phaseStart: 0,
+      phaseDur: 0,
+      nextStartAt: 11.5,
+      targetIdx: -1,
+      items: pineCones,
+      pileOrigin: PINE_CONE_CRATE_POS,
       waypoints: [],
       wpIdx: 0,
       toolHiddenByUs: false,
@@ -604,6 +702,209 @@ export class WoodlandForageDirector {
     return { basket, flowers };
   }
 
+  private createPineConeShapeGeo(shape: PineConeShape): THREE.BufferGeometry {
+    const segs = this.isMobile ? 8 : 10;
+    let profile: THREE.Vector2[];
+    if (shape === 'spruce') {
+      // Long slender drooping Norway spruce cone with crisp bract ridges
+      profile = [
+        new THREE.Vector2(0.002, -0.19),
+        new THREE.Vector2(0.022, -0.17),
+        new THREE.Vector2(0.044, -0.13),
+        new THREE.Vector2(0.036, -0.10),
+        new THREE.Vector2(0.056, -0.055),
+        new THREE.Vector2(0.044, -0.02),
+        new THREE.Vector2(0.062,  0.03),
+        new THREE.Vector2(0.046,  0.07),
+        new THREE.Vector2(0.058,  0.115),
+        new THREE.Vector2(0.036,  0.155),
+        new THREE.Vector2(0.016,  0.18),
+        new THREE.Vector2(0.002,  0.19),
+      ];
+    } else if (shape === 'scotch') {
+      // Plump rounded egg-shaped Scots pine cone
+      profile = [
+        new THREE.Vector2(0.002, -0.13),
+        new THREE.Vector2(0.048, -0.115),
+        new THREE.Vector2(0.078, -0.075),
+        new THREE.Vector2(0.062, -0.042),
+        new THREE.Vector2(0.088,  0.0),
+        new THREE.Vector2(0.068,  0.042),
+        new THREE.Vector2(0.082,  0.082),
+        new THREE.Vector2(0.052,  0.115),
+        new THREE.Vector2(0.022,  0.132),
+        new THREE.Vector2(0.002,  0.138),
+      ];
+    } else if (shape === 'larch') {
+      // Compact wide-open flared rosette larch/cedar cone
+      profile = [
+        new THREE.Vector2(0.002, -0.105),
+        new THREE.Vector2(0.058, -0.09),
+        new THREE.Vector2(0.096, -0.05),
+        new THREE.Vector2(0.062, -0.018),
+        new THREE.Vector2(0.104,  0.02),
+        new THREE.Vector2(0.068,  0.055),
+        new THREE.Vector2(0.088,  0.088),
+        new THREE.Vector2(0.045,  0.112),
+        new THREE.Vector2(0.002,  0.118),
+      ];
+    } else {
+      // Classic oversized graceful teardrop sugar-pine cone
+      profile = [
+        new THREE.Vector2(0.002, -0.175),
+        new THREE.Vector2(0.026, -0.155),
+        new THREE.Vector2(0.055, -0.11),
+        new THREE.Vector2(0.044, -0.075),
+        new THREE.Vector2(0.078, -0.025),
+        new THREE.Vector2(0.062,  0.02),
+        new THREE.Vector2(0.086,  0.07),
+        new THREE.Vector2(0.064,  0.115),
+        new THREE.Vector2(0.072,  0.145),
+        new THREE.Vector2(0.042,  0.168),
+        new THREE.Vector2(0.002,  0.175),
+      ];
+    }
+    const geo = new THREE.LatheGeometry(profile, segs);
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
+  }
+
+  private buildPineConesAndCrate(barkTex: THREE.CanvasTexture): GroundItem[] {
+    // Cozy slatted wooden collector crate resting at PINE_CONE_CRATE_POS
+    const crate = new THREE.Group();
+    const woodMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: barkTex, color: 0xb68a5c, roughness: 0.88, metalness: 0.02 })
+    );
+    const postMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x6f4b2a, roughness: 0.9, metalness: 0.02 })
+    );
+    const mossMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x457030, roughness: 0.96, metalness: 0.0 })
+    );
+    const baseGeo = this.trackGeo(new THREE.BoxGeometry(0.56, 0.04, 0.48));
+    const base = new THREE.Mesh(baseGeo, woodMat);
+    base.position.y = 0.02;
+    base.castShadow = this.enableShadows;
+    base.receiveShadow = this.enableShadows;
+    crate.add(base);
+
+    const mossGeo = this.trackGeo(new THREE.BoxGeometry(0.49, 0.04, 0.41));
+    const moss = new THREE.Mesh(mossGeo, mossMat);
+    moss.position.y = 0.055;
+    moss.receiveShadow = this.enableShadows;
+    crate.add(moss);
+
+    const postGeo = this.trackGeo(new THREE.BoxGeometry(0.05, 0.24, 0.05));
+    for (const px of [-0.255, 0.255]) {
+      for (const pz of [-0.215, 0.215]) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(px, 0.12, pz);
+        post.castShadow = this.enableShadows;
+        crate.add(post);
+      }
+    }
+    const slatFBGeo = this.trackGeo(new THREE.BoxGeometry(0.56, 0.065, 0.028));
+    const slatLRGeo = this.trackGeo(new THREE.BoxGeometry(0.028, 0.065, 0.48));
+    for (const sy of [0.095, 0.19]) {
+      for (const sz of [-0.23, 0.23]) {
+        const s = new THREE.Mesh(slatFBGeo, woodMat);
+        s.position.set(0, sy, sz);
+        s.castShadow = this.enableShadows;
+        crate.add(s);
+      }
+      for (const sx of [-0.27, 0.27]) {
+        const s = new THREE.Mesh(slatLRGeo, woodMat);
+        s.position.set(sx, sy, 0);
+        s.castShadow = this.enableShadows;
+        crate.add(s);
+      }
+    }
+    crate.position.copy(PINE_CONE_CRATE_POS);
+    crate.rotation.y = -0.28;
+    this.group.add(crate);
+
+    // 4 cached shape geometries & cached woody scale texture
+    const coneTex = getPineConeCanvasTexture();
+    const shapeGeos: Record<PineConeShape, THREE.BufferGeometry> = {
+      spruce: this.createPineConeShapeGeo('spruce'),
+      scotch: this.createPineConeShapeGeo('scotch'),
+      sugar: this.createPineConeShapeGeo('sugar'),
+      larch: this.createPineConeShapeGeo('larch'),
+    };
+    const shapeMats: Record<PineConeShape, THREE.MeshStandardMaterial> = {
+      spruce: this.trackMat(new THREE.MeshStandardMaterial({ map: coneTex, color: PINE_CONE_COLORS.spruce, roughness: 0.86 })),
+      scotch: this.trackMat(new THREE.MeshStandardMaterial({ map: coneTex, color: PINE_CONE_COLORS.scotch, roughness: 0.88 })),
+      sugar:  this.trackMat(new THREE.MeshStandardMaterial({ map: coneTex, color: PINE_CONE_COLORS.sugar,  roughness: 0.84 })),
+      larch:  this.trackMat(new THREE.MeshStandardMaterial({ map: coneTex, color: PINE_CONE_COLORS.larch,  roughness: 0.82 })),
+    };
+    const stemGeo = this.trackGeo(new THREE.CylinderGeometry(0.012, 0.016, 0.065, 5));
+    const stemMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x452b18, roughness: 0.94 }));
+
+    // Tidy layered pile offsets tucked inside the wooden crate
+    const crateSlots: ReadonlyArray<[number, number, number, number, number]> = [
+      [-0.14, 0.13, -0.09, 0.45, 1.38],
+      [ 0.12, 0.13, -0.08, -0.62, 1.45],
+      [-0.02, 0.13,  0.10,  1.15, 1.32],
+      [ 0.15, 0.14,  0.09, -1.25, 1.48],
+      [-0.15, 0.14,  0.08,  0.88, 1.40],
+      [ 0.0,  0.17, -0.02,  0.18, 0.25],
+      [-0.10, 0.21, -0.05,  2.15, 1.28],
+      [ 0.10, 0.21,  0.02, -0.84, 1.35],
+      [ 0.02, 0.22, -0.10,  1.42, 1.44],
+      [-0.05, 0.24,  0.06, -0.22, 1.18],
+      [ 0.08, 0.26, -0.04,  0.65, 1.05],
+      [ 0.0,  0.29,  0.0,   1.85, 0.82],
+    ];
+
+    const items: GroundItem[] = [];
+    for (let i = 0; i < PINE_CONE_SPOTS.length; i++) {
+      const [hx, hz, rotY, sc, shape] = PINE_CONE_SPOTS[i];
+      const coneGrp = new THREE.Group();
+
+      const body = new THREE.Mesh(shapeGeos[shape], shapeMats[shape]);
+      body.castShadow = this.enableShadows;
+      body.receiveShadow = this.enableShadows;
+      coneGrp.add(body);
+
+      const stem = new THREE.Mesh(stemGeo, stemMat);
+      stem.position.y =
+        shape === 'spruce' ? 0.195 : shape === 'sugar' ? 0.18 : shape === 'scotch' ? 0.142 : 0.122;
+      coneGrp.add(stem);
+
+      // Larch rosette cones sit upright/canted; long cones rest naturally on their sides
+      const homeRotX = shape === 'larch' ? 0.42 : shape === 'scotch' ? 1.18 : 1.46;
+      const homeRotZ = (i % 2 === 0 ? 1 : -1) * 0.14;
+      const restLift = (shape === 'larch' ? 0.085 : shape === 'scotch' ? 0.075 : 0.078) * sc;
+      const homeY = GROUND_Y + restLift;
+
+      coneGrp.position.set(hx, homeY, hz);
+      coneGrp.rotation.set(homeRotX, rotY, homeRotZ);
+      coneGrp.scale.setScalar(sc);
+      this.group.add(coneGrp);
+
+      const [px, py, pz, pYaw, pTilt] = crateSlots[i % crateSlots.length];
+      items.push({
+        mesh: coneGrp,
+        homeX: hx,
+        homeY,
+        homeZ: hz,
+        homeRotX,
+        homeRotY: rotY,
+        homeRotZ,
+        homeScale: sc,
+        pileX: PINE_CONE_CRATE_POS.x + px,
+        pileY: GROUND_Y + py,
+        pileZ: PINE_CONE_CRATE_POS.z + pz,
+        pileRotX: pTilt,
+        pileRotY: pYaw,
+        pileRotZ: (i % 2 === 0 ? 0.18 : -0.18),
+        state: 'ground',
+        swayPhase: i * 0.9,
+      });
+    }
+    return items;
+  }
+
   private buildButterflyNet(): THREE.Group {
     const net = new THREE.Group();
     const handleMat = this.trackMat(
@@ -772,6 +1073,7 @@ export class WoodlandForageDirector {
   public isDwarfActive(id: DwarfId): boolean {
     if (id === this.stickCollector.dwarfId) return this.stickCollector.phase !== 'idle';
     if (id === this.flowerCollector.dwarfId) return this.flowerCollector.phase !== 'idle';
+    if (id === this.pineConeCollector.dwarfId) return this.pineConeCollector.phase !== 'idle';
     if (id === this.chaser.dwarfId) return this.chaser.phase !== 'idle';
     return false;
   }
@@ -783,6 +1085,8 @@ export class WoodlandForageDirector {
       this.releaseCollector(this.stickCollector, t + 8.0);
     } else if (id === this.flowerCollector.dwarfId && this.flowerCollector.phase !== 'idle') {
       this.releaseCollector(this.flowerCollector, t + 9.0);
+    } else if (id === this.pineConeCollector.dwarfId && this.pineConeCollector.phase !== 'idle') {
+      this.releaseCollector(this.pineConeCollector, t + 9.5);
     } else if (id === this.chaser.dwarfId && this.chaser.phase !== 'idle') {
       this.releaseChaser(t + 10.0);
     }
@@ -796,10 +1100,10 @@ export class WoodlandForageDirector {
         item.state = 'ground';
         item.mesh.position.set(
           item.homeX,
-          state.role === 'sticks' ? GROUND_Y + 0.042 * item.homeScale : GROUND_Y,
+          item.homeY ?? (state.role === 'sticks' ? GROUND_Y + 0.042 * item.homeScale : GROUND_Y),
           item.homeZ
         );
-        item.mesh.rotation.set(0, item.homeRotY, 0);
+        item.mesh.rotation.set(item.homeRotX ?? 0, item.homeRotY, item.homeRotZ ?? 0);
       }
     }
     if (d && state.toolHiddenByUs && d.toolGroup && !d.toolIsDown) {
@@ -830,6 +1134,7 @@ export class WoodlandForageDirector {
       const soon = this.lastTime + 1.2;
       if (this.flowerCollector.phase === 'idle') this.flowerCollector.nextStartAt = Math.min(this.flowerCollector.nextStartAt, soon);
       if (this.stickCollector.phase === 'idle') this.stickCollector.nextStartAt = Math.min(this.stickCollector.nextStartAt, soon + 2.2);
+      if (this.pineConeCollector.phase === 'idle') this.pineConeCollector.nextStartAt = Math.min(this.pineConeCollector.nextStartAt, soon + 9.5);
       if (this.chaser.phase === 'idle') this.chaser.nextStartAt = Math.min(this.chaser.nextStartAt, soon + 7.5);
     }
   }
@@ -839,6 +1144,7 @@ export class WoodlandForageDirector {
     if (!show) {
       this.releaseCollector(this.stickCollector, 0);
       this.releaseCollector(this.flowerCollector, 0);
+      this.releaseCollector(this.pineConeCollector, 0);
       this.releaseChaser(0);
     }
   }
@@ -857,6 +1163,7 @@ export class WoodlandForageDirector {
 
     this.updateCollector(this.stickCollector, t, dt, canDwarfForage);
     this.updateCollector(this.flowerCollector, t, dt, canDwarfForage);
+    this.updateCollector(this.pineConeCollector, t, dt, canDwarfForage);
     this.updateChaser(t, dt, canDwarfForage);
   }
 
@@ -946,10 +1253,10 @@ export class WoodlandForageDirector {
         item.state = 'ground';
         item.mesh.position.set(
           item.homeX,
-          state.role === 'sticks' ? GROUND_Y + 0.042 * item.homeScale : GROUND_Y,
+          item.homeY ?? (state.role === 'sticks' ? GROUND_Y + 0.042 * item.homeScale : GROUND_Y),
           item.homeZ
         );
-        item.mesh.rotation.set(0, item.homeRotY, 0);
+        item.mesh.rotation.set(item.homeRotX ?? 0, item.homeRotY, item.homeRotZ ?? 0);
       }
       state.nextStartAt = Math.max(state.nextStartAt, t + 2.5);
     }
@@ -1137,8 +1444,16 @@ export class WoodlandForageDirector {
       d.root.getWorldQuaternion(_tmpQuat);
       item.mesh.quaternion.copy(_tmpQuat);
       item.mesh.rotateX(0.12);
+    } else if (role === 'pinecones') {
+      // Hold sculpted pine cone snugly between both hands in front of chest
+      _tmpVec.set(0, 0.44, 0.32);
+      d.root.localToWorld(_tmpVec);
+      item.mesh.position.copy(_tmpVec);
+      d.root.getWorldQuaternion(_tmpQuat);
+      item.mesh.quaternion.copy(_tmpQuat);
+      item.mesh.rotateX(0.45);
     } else {
-      // Hold wildflower upright right in front of Bashful's smiling face
+      // Hold wildflower upright right in front of Sneezy's smiling face
       _tmpVec.set(0.06, 0.44, 0.33);
       d.root.localToWorld(_tmpVec);
       item.mesh.position.copy(_tmpVec);

@@ -185,6 +185,20 @@ async function startServer(): Promise<void> {
     next(err);
   });
 
+  app.head('/api/download-bundle', (_req, res) => {
+    const bundlePath = path.resolve(SERVER_ASSETS_DIR, BUNDLE_FILENAME);
+    if (!bundlePath.startsWith(SERVER_ASSETS_DIR + path.sep) || !fs.existsSync(bundlePath)) {
+      res.status(404).end();
+      return;
+    }
+    const stat = fs.statSync(bundlePath);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.status(200).end();
+  });
+
   app.get('/api/download-bundle', (_req, res) => {
     const bundlePath = path.resolve(SERVER_ASSETS_DIR, BUNDLE_FILENAME);
     if (!bundlePath.startsWith(SERVER_ASSETS_DIR + path.sep)) {

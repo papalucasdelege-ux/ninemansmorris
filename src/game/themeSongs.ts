@@ -93,6 +93,7 @@ class ThemeSongsController {
   private introMonitorTimer: number | null = null;
   private introFadingOut = false;
   private fullIntroPlayback = false;
+  private playGen = 0;
   private targetVolume = 0.22;
   private lastNewMatchMs = 0;
   private lastLanguage: Language = 'en';
@@ -191,16 +192,11 @@ class ThemeSongsController {
     const intro = this.tracks.intro;
     intro.finished = true;
     this.introFadingOut = false;
+    this.fullIntroPlayback = false;
+    this.playGen++;
     this.stopIntroMonitor();
     this.clearFade();
-    if (intro.audio) {
-      try {
-        intro.audio.pause();
-        intro.audio.volume = this.getDesiredVolume('intro');
-      } catch {
-        // Ignore media element errors
-      }
-    }
+    this.pauseTrack('intro', true);
     if (this.activeTrack === 'intro') {
       this.wantPlay = false;
       this.activeTrack = null;
@@ -219,9 +215,29 @@ class ThemeSongsController {
       el.loop = false;
       el.preload = 'none';
       el.volume = this.getDesiredVolume(id);
+      const enforceSingleTrack = () => {
+        if (
+          this.activeTrack !== id ||
+          !this.wantPlay ||
+          !this.lastSoundEnabled ||
+          track.finished
+        ) {
+          try {
+            el.volume = 0;
+            el.pause();
+          } catch {
+            // Ignore pause errors on detached media elements
+          }
+          return;
+        }
+        this.pauseOtherTracks(id);
+      };
+      el.addEventListener('play', enforceSingleTrack);
+      el.addEventListener('playing', enforceSingleTrack);
       el.addEventListener('ended', () => {
         track.finished = true;
         if (this.activeTrack === id) {
+          this.playGen++;
           this.wantPlay = false;
           this.activeTrack = null;
           this.introFadingOut = false;
@@ -236,6 +252,7 @@ class ThemeSongsController {
       });
       el.addEventListener('error', () => {
         if (this.activeTrack === id) {
+          this.playGen++;
           this.wantPlay = false;
           this.stopIntroMonitor();
           this.detachGestureListeners();
@@ -253,13 +270,18 @@ class ThemeSongsController {
     }
   }
 
-  private pauseTrack(id: TrackId): void {
+  private pauseTrack(id: TrackId, resetTime = false): void {
     const el = this.tracks[id].audio;
-    if (el && !el.paused) {
+    if (el) {
       try {
+        // Always pause unconditionally even if an async play() promise is still pending.
+        el.volume = 0;
         el.pause();
+        if (resetTime) {
+          el.currentTime = 0;
+        }
       } catch {
-        // Ignore pause errors on detached media elements
+        // Ignore pause/seek errors on detached media elements
       }
     }
     if (id === 'intro') {
@@ -270,7 +292,7 @@ class ThemeSongsController {
   private pauseOtherTracks(keepId: TrackId | null): void {
     (Object.keys(this.tracks) as TrackId[]).forEach((id) => {
       if (id !== keepId) {
-        this.pauseTrack(id);
+        this.pauseTrack(id, keepId !== null);
       }
     });
   }
@@ -335,6 +357,8 @@ class ThemeSongsController {
     const el = this.ensureAudio(id);
     if (!el) return;
 
+    this.pauseOtherTracks(id);
+    const gen = ++this.playGen;
     const desiredVol = this.getDesiredVolume(id);
     el.volume = desiredVol;
     this.targetVolume = desiredVol;
@@ -351,13 +375,28 @@ class ThemeSongsController {
       this.startIntroMonitor();
     }
 
-    if (playResult && typeof playResult.catch === 'function') {
-      playResult.catch(() => {
-        if (id === 'intro') this.stopIntroMonitor();
-        if (this.wantPlay && this.activeTrack === id && !track.finished) {
-          this.attachGestureListeners();
-        }
-      });
+    if (playResult && typeof playResult.then === 'function') {
+      playResult
+        .then(() => {
+          if (
+            gen !== this.playGen ||
+            this.activeTrack !== id ||
+            !this.wantPlay ||
+            !this.lastSoundEnabled ||
+            track.finished
+          ) {
+            this.pauseTrack(id);
+            return;
+          }
+          this.pauseOtherTracks(id);
+        })
+        .catch(() => {
+          if (gen !== this.playGen) return;
+          if (id === 'intro') this.stopIntroMonitor();
+          if (this.wantPlay && this.activeTrack === id && !track.finished) {
+            this.attachGestureListeners();
+          }
+        });
     }
   }
 
@@ -373,8 +412,11 @@ class ThemeSongsController {
     intro.finished = false;
     this.introFadingOut = false;
     this.fullIntroPlayback = false;
+    this.playGen++;
+    this.detachGestureListeners();
     this.stopIntroMonitor();
     this.clearFade();
+    this.pauseOtherTracks('intro');
     if (intro.audio) {
       try {
         intro.audio.currentTime = 0;
@@ -400,8 +442,11 @@ class ThemeSongsController {
     const intro = this.tracks.intro;
     intro.finished = true;
     this.introFadingOut = false;
+    this.fullIntroPlayback = false;
+    this.playGen++;
+    this.detachGestureListeners();
     this.stopIntroMonitor();
-    this.pauseTrack('intro');
+    this.pauseTrack('intro', true);
 
     // Never replay a language song that has already played through once
     if (this.tracks[language].finished) {
@@ -424,8 +469,11 @@ class ThemeSongsController {
     const intro = this.tracks.intro;
     intro.finished = false;
     this.introFadingOut = false;
+    this.playGen++;
+    this.detachGestureListeners();
     this.stopIntroMonitor();
     this.clearFade();
+    this.pauseOtherTracks('intro');
     if (intro.audio) {
       try {
         intro.audio.currentTime = 0;
@@ -452,6 +500,7 @@ class ThemeSongsController {
     this.wantPlay = shouldPlay;
 
     if (!shouldPlay || nextTrack === null) {
+      this.playGen++;
       this.detachGestureListeners();
       this.stopIntroMonitor();
       if (nextTrack !== null) {
@@ -487,9 +536,11 @@ class ThemeSongsController {
   }
 
   public dispose(): void {
+    this.playGen++;
     this.wantPlay = false;
     this.activeTrack = null;
     this.introFadingOut = false;
+    this.fullIntroPlayback = false;
     this.stopIntroMonitor();
     this.detachGestureListeners();
     this.clearFade();
@@ -497,4 +548,12 @@ class ThemeSongsController {
   }
 }
 
+const THEME_SONGS_GLOBAL_KEY = '__morrisThemeSongsController__';
+const globalScope = globalThis as typeof globalThis & {
+  [THEME_SONGS_GLOBAL_KEY]?: ThemeSongsController;
+};
+if (globalScope[THEME_SONGS_GLOBAL_KEY]) {
+  globalScope[THEME_SONGS_GLOBAL_KEY].dispose();
+}
 export const themeSongs = new ThemeSongsController();
+globalScope[THEME_SONGS_GLOBAL_KEY] = themeSongs;

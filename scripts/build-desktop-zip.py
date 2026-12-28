@@ -14,12 +14,14 @@ Contains:
 """
 
 import os
+import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DIST_DIR = ROOT / "dist"
+DIST_DIR = ROOT / ".dist-desktop"
 OUT_DIR = ROOT / "server-assets"
 OUT_ZIP = OUT_DIR / "Nine-Mens-Morris-Linux-Windows.zip"
 ARCHIVE_ROOT = "Nine-Mens-Morris-Linux-Windows"
@@ -442,54 +444,70 @@ def add_text_file(zf: zipfile.ZipFile, arcname: str, content: str, executable: b
 
 
 def main() -> int:
-    if not (DIST_DIR / "index.html").exists():
-        print("Error: dist/index.html not found. Run 'npm run build' first.", file=sys.stderr)
-        return 1
+    if DIST_DIR.exists():
+        shutil.rmtree(DIST_DIR)
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_zip = OUT_ZIP.with_suffix(".zip.tmp")
+    # Build a dedicated offline desktop bundle with __OFFLINE_DESKTOP__=true so the
+    # AI Studio-only download option is completely stripped from the exported package.
+    env = os.environ.copy()
+    env["OFFLINE_DESKTOP"] = "1"
+    vite_bin = ROOT / "node_modules" / ".bin" / ("vite.cmd" if os.name == "nt" else "vite")
+    cmd = [str(vite_bin), "build", "--outDir", ".dist-desktop", "--emptyOutDir"] if vite_bin.exists() else ["npx", "vite", "build", "--outDir", ".dist-desktop", "--emptyOutDir"]
 
-    file_count = 0
-    with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        # 1. Cross-platform launchers & README
-        add_text_file(zf, f"{ARCHIVE_ROOT}/Play-Windows.bat", PLAY_WINDOWS_BAT, executable=False, crlf=True)
-        add_text_file(zf, f"{ARCHIVE_ROOT}/start-windows.ps1", START_WINDOWS_PS1, executable=False, crlf=True)
-        add_text_file(zf, f"{ARCHIVE_ROOT}/play-linux.sh", PLAY_LINUX_SH, executable=True, crlf=False)
-        add_text_file(zf, f"{ARCHIVE_ROOT}/Nine-Mens-Morris.desktop", DESKTOP_ENTRY, executable=True, crlf=False)
-        add_text_file(zf, f"{ARCHIVE_ROOT}/server.py", SERVER_PY, executable=True, crlf=False)
-        add_text_file(zf, f"{ARCHIVE_ROOT}/README.txt", README_TXT, executable=False, crlf=True)
+    try:
+        print("Building offline desktop app (download option stripped)...")
+        result = subprocess.run(cmd, cwd=str(ROOT), env=env, check=False)
+        if result.returncode != 0 or not (DIST_DIR / "index.html").exists():
+            print("Error: Offline desktop Vite build failed.", file=sys.stderr)
+            return 1
 
-        # 2. Complete built game (HTML, JS, CSS, Three.js, baked MP3/WAV audio)
-        for root, dirs, files in os.walk(DIST_DIR):
-            rel_dir = Path(root).relative_to(DIST_DIR)
-            # Never recurse into downloads or server-assets directories
-            if rel_dir.parts and rel_dir.parts[0] in ("downloads", "server-assets"):
-                dirs[:] = []
-                continue
-            dirs[:] = sorted(d for d in dirs if d not in ("downloads", "server-assets"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_zip = OUT_ZIP.with_suffix(".zip.tmp")
 
-            for fname in sorted(files):
-                lower_name = fname.lower()
-                if fname in SKIP_FILES or lower_name.startswith(".env") or lower_name.endswith(SKIP_SUFFIXES):
+        file_count = 0
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            # 1. Cross-platform launchers & README
+            add_text_file(zf, f"{ARCHIVE_ROOT}/Play-Windows.bat", PLAY_WINDOWS_BAT, executable=False, crlf=True)
+            add_text_file(zf, f"{ARCHIVE_ROOT}/start-windows.ps1", START_WINDOWS_PS1, executable=False, crlf=True)
+            add_text_file(zf, f"{ARCHIVE_ROOT}/play-linux.sh", PLAY_LINUX_SH, executable=True, crlf=False)
+            add_text_file(zf, f"{ARCHIVE_ROOT}/Nine-Mens-Morris.desktop", DESKTOP_ENTRY, executable=True, crlf=False)
+            add_text_file(zf, f"{ARCHIVE_ROOT}/server.py", SERVER_PY, executable=True, crlf=False)
+            add_text_file(zf, f"{ARCHIVE_ROOT}/README.txt", README_TXT, executable=False, crlf=True)
+
+            # 2. Complete built game (HTML, JS, CSS, Three.js, baked MP3/WAV audio)
+            for root, dirs, files in os.walk(DIST_DIR):
+                rel_dir = Path(root).relative_to(DIST_DIR)
+                # Never recurse into downloads or server-assets directories
+                if rel_dir.parts and rel_dir.parts[0] in ("downloads", "server-assets"):
+                    dirs[:] = []
                     continue
-                full = Path(root) / fname
-                rel = full.relative_to(DIST_DIR).as_posix()
-                if any(rel.startswith(pref) for pref in SKIP_PREFIXES):
-                    continue
-                arcname = f"{ARCHIVE_ROOT}/app/{rel}"
-                # Store already-compressed audio formats without wasting CPU
-                compress = (
-                    zipfile.ZIP_STORED
-                    if fname.lower().endswith((".mp3", ".png", ".jpg", ".jpeg", ".webp", ".zip"))
-                    else zipfile.ZIP_DEFLATED
-                )
-                zf.write(full, arcname, compress_type=compress)
-                file_count += 1
+                dirs[:] = sorted(d for d in dirs if d not in ("downloads", "server-assets"))
 
-    os.replace(tmp_zip, OUT_ZIP)
-    size_mb = OUT_ZIP.stat().st_size / (1024 * 1024)
-    print(f"Created {OUT_ZIP.relative_to(ROOT)} ({size_mb:.2f} MB, {file_count} app files + 6 launchers/docs)")
-    return 0
+                for fname in sorted(files):
+                    lower_name = fname.lower()
+                    if fname in SKIP_FILES or lower_name.startswith(".env") or lower_name.endswith(SKIP_SUFFIXES):
+                        continue
+                    full = Path(root) / fname
+                    rel = full.relative_to(DIST_DIR).as_posix()
+                    if any(rel.startswith(pref) for pref in SKIP_PREFIXES):
+                        continue
+                    arcname = f"{ARCHIVE_ROOT}/app/{rel}"
+                    # Store already-compressed audio formats without wasting CPU
+                    compress = (
+                        zipfile.ZIP_STORED
+                        if fname.lower().endswith((".mp3", ".png", ".jpg", ".jpeg", ".webp", ".zip"))
+                        else zipfile.ZIP_DEFLATED
+                    )
+                    zf.write(full, arcname, compress_type=compress)
+                    file_count += 1
+
+        os.replace(tmp_zip, OUT_ZIP)
+        size_mb = OUT_ZIP.stat().st_size / (1024 * 1024)
+        print(f"Created {OUT_ZIP.relative_to(ROOT)} ({size_mb:.2f} MB, {file_count} app files + 6 launchers/docs)")
+        return 0
+    finally:
+        if DIST_DIR.exists():
+            shutil.rmtree(DIST_DIR, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -665,6 +665,7 @@ export class MorrisEngine {
         {
           onPeck: (intensity, isDrum, pan) =>
             woodAudio.playWoodpeckerPeck(intensity, isDrum, pan),
+          getCamera: () => this.camera,
         }
       );
       this.woodpeckerDirector.setVisible(this.showForest && this.showNatureAnimations);

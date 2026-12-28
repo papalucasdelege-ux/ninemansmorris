@@ -291,6 +291,8 @@ export class GiantFootDirector {
   private readonly bootGroup2 = new THREE.Group();
   private readonly bootPairRight: THREE.Group[] = [];
   private readonly bootPairLeft: THREE.Group[] = [];
+  private readonly legRigsRight: Array<{ calfPivot: THREE.Group; kneePivot: THREE.Group }> = [];
+  private readonly legRigsLeft: Array<{ calfPivot: THREE.Group; kneePivot: THREE.Group }> = [];
   private readonly footprints: FootprintRecord[] = [];
   private planeGeoRight: THREE.PlaneGeometry | null = null;
   private planeGeoLeft: THREE.PlaneGeometry | null = null;
@@ -474,7 +476,9 @@ export class GiantFootDirector {
     laceSegGeo.rotateZ(Math.PI / 2);
     const bowGeo = this.trackGeo(new THREE.TorusGeometry(0.18, 0.045, 8, 14));
     const cuffHemGeo = this.trackGeo(new THREE.TorusGeometry(1.18, 0.18, 12, 24));
-    const legGeo = this.trackGeo(new THREE.CylinderGeometry(1.48, 1.2, 7.6, 22));
+    const calfGeo = this.trackGeo(new THREE.CylinderGeometry(1.36, 1.18, 4.15, 22));
+    const kneeCapGeo = this.trackGeo(new THREE.SphereGeometry(1.38, 18, 14));
+    const thighGeo = this.trackGeo(new THREE.CylinderGeometry(1.66, 1.38, 5.8, 22));
 
     // Snug anatomically shaped Vibram sole silhouette aligned directly beneath the leather upper
     // Zero negative scale anywhere so normals, clearcoat highlights & shadows stay physically accurate!
@@ -494,7 +498,9 @@ export class GiantFootDirector {
       return shape;
     };
 
-    const buildBootInstance = (sideSign: 1 | -1): THREE.Group => {
+    const buildBootInstance = (
+      sideSign: 1 | -1
+    ): { root: THREE.Group; calfPivot: THREE.Group; kneePivot: THREE.Group } => {
       const root = new THREE.Group();
       const s = sideSign;
 
@@ -653,15 +659,33 @@ export class GiantFootDirector {
       bowR.rotation.set(0.26, -0.44 * s, -0.48 * s);
       root.add(bowR);
 
-      // 11. Tall giant mossy-green hiking trouser leg extending upward off-camera
+      // 11. Articulated giant mossy-green hiking trouser leg (ankle cuff -> calf -> knee cap -> thigh)
+      const calfPivot = new THREE.Group();
+      calfPivot.position.set(0, 3.22, -0.46);
+
       const cuffHem = new THREE.Mesh(cuffHemGeo, cuffTrimMat);
       cuffHem.rotation.x = Math.PI / 2;
-      cuffHem.position.set(0, 3.45, -0.46);
-      root.add(cuffHem);
+      cuffHem.position.set(0, 0.22, 0);
+      calfPivot.add(cuffHem);
 
-      const leg = new THREE.Mesh(legGeo, trouserMat);
-      leg.position.set(0, 7.25, -0.48);
-      root.add(leg);
+      const calf = new THREE.Mesh(calfGeo, trouserMat);
+      calf.position.set(0, 2.18, -0.02);
+      calfPivot.add(calf);
+
+      const kneePivot = new THREE.Group();
+      kneePivot.position.set(0, 4.25, -0.02);
+
+      const kneeCap = new THREE.Mesh(kneeCapGeo, trouserMat);
+      kneeCap.scale.set(0.98, 0.96, 1.04);
+      kneeCap.position.set(0, 0, 0.08);
+      kneePivot.add(kneeCap);
+
+      const thigh = new THREE.Mesh(thighGeo, trouserMat);
+      thigh.position.set(0, 2.9, -0.04);
+      kneePivot.add(thigh);
+
+      calfPivot.add(kneePivot);
+      root.add(calfPivot);
 
       if (this.enableShadows) {
         root.traverse((child) => {
@@ -673,7 +697,7 @@ export class GiantFootDirector {
       }
 
       root.scale.setScalar(1.12);
-      return root;
+      return { root, calfPivot, kneePivot };
     };
 
     // Place both a true RIGHT boot and a true mirrored LEFT boot inside each animated boot group
@@ -681,11 +705,13 @@ export class GiantFootDirector {
     for (const grp of [this.bootGroup, this.bootGroup2]) {
       const rightBoot = buildBootInstance(1);
       const leftBoot = buildBootInstance(-1);
-      rightBoot.visible = true;
-      leftBoot.visible = false;
-      this.bootPairRight.push(rightBoot);
-      this.bootPairLeft.push(leftBoot);
-      grp.add(rightBoot, leftBoot);
+      rightBoot.root.visible = true;
+      leftBoot.root.visible = false;
+      this.bootPairRight.push(rightBoot.root);
+      this.bootPairLeft.push(leftBoot.root);
+      this.legRigsRight.push({ calfPivot: rightBoot.calfPivot, kneePivot: rightBoot.kneePivot });
+      this.legRigsLeft.push({ calfPivot: leftBoot.calfPivot, kneePivot: leftBoot.kneePivot });
+      grp.add(rightBoot.root, leftBoot.root);
     }
   }
 
@@ -1114,6 +1140,7 @@ export class GiantFootDirector {
       this.bootPairRight[pairIdx].visible = !step.isLeft;
       this.bootPairLeft[pairIdx].visible = step.isLeft;
     }
+    const legRig = step.isLeft ? this.legRigsLeft[pairIdx] : this.legRigsRight[pairIdx];
     group.scale.set(1, 1, 1);
 
     const fwdX = Math.sin(step.yaw);
@@ -1123,21 +1150,35 @@ export class GiantFootDirector {
     if (elapsed < tDesc) {
       const u = elapsed / tDesc;
       const ease = u * u * u;
-      // Forward heel-strike descent: swings in from behind, heel slightly lower than toe
-      const swing = -1.35 * (1 - ease);
+      const midSwing = Math.sin(u * Math.PI);
+      // Forward heel-strike descent: arcs naturally in from behind, toes lifted until heel touches down
+      const swing = -1.65 * (1 - ease);
+      const arcLift = (1 - ease) * 10.5 + midSwing * 1.15;
       group.visible = true;
       group.position.set(
         step.x + fwdX * swing,
-        step.surfaceY + (1 - ease) * 10.5,
+        step.surfaceY + arcLift,
         step.z + fwdZ * swing
       );
-      group.rotation.set(-0.22 * (1 - ease), step.yaw, 0);
+      group.rotation.set(-0.26 * (1 - ease), step.yaw, 0);
+      if (legRig) {
+        // Shin leads slightly forward into heel strike; knee bends forward & smoothly extends at landing
+        legRig.calfPivot.rotation.x = 0.24 * midSwing + 0.1 * (1 - ease);
+        legRig.kneePivot.rotation.x = -0.52 * midSwing - 0.16 * (1 - ease);
+      }
       return false;
     }
     if (elapsed < tHold) {
+      const u = (elapsed - tDesc) / Math.max(0.001, GiantFootDirector.STEP_HOLD_SEC);
+      const flex = Math.sin(u * Math.PI);
       group.visible = true;
       group.position.set(step.x, step.surfaceY, step.z);
       group.rotation.set(0, step.yaw, 0);
+      if (legRig) {
+        // Natural weight-bearing knee flex as the giant's weight rolls smoothly over the planted boot
+        legRig.calfPivot.rotation.x = 0.08 * flex;
+        legRig.kneePivot.rotation.x = -0.18 * flex;
+      }
       if (!alreadyStamped) {
         markStamped();
         this.stampStep(step);
@@ -1151,20 +1192,28 @@ export class GiantFootDirector {
       }
       const u = (elapsed - tHold) / GiantFootDirector.STEP_LIFT_SEC;
       const ease = u * u;
-      // Forward toe-off lift: heel rises first, toes trail downward as foot strides ahead
-      const swing = 1.45 * ease;
+      // Natural toe-off lift: heel peels up first, toes trail downward, knee folds clearly forward
+      const swing = 1.68 * ease;
       group.visible = true;
       group.position.set(
         step.x + fwdX * swing,
-        step.surfaceY + ease * 11.5,
+        step.surfaceY + ease * 11.4,
         step.z + fwdZ * swing
       );
-      group.rotation.set(0.28 * ease, step.yaw, 0);
+      group.rotation.set(0.34 * ease, step.yaw, 0);
+      if (legRig) {
+        legRig.calfPivot.rotation.x = 0.1 * ease;
+        legRig.kneePivot.rotation.x = -0.7 * ease;
+      }
       return false;
     }
     if (!alreadyStamped) {
       markStamped();
       this.stampStep(step);
+    }
+    if (legRig) {
+      legRig.calfPivot.rotation.x = 0;
+      legRig.kneePivot.rotation.x = 0;
     }
     group.visible = false;
     return elapsed >= tEnd;
