@@ -217,6 +217,7 @@ export default function App() {
 
   useEffect(() => {
     setSelectedRankIdx(0);
+    setRankPopup(null);
   }, [snapshot?.moveRankSummary]);
 
   const swMessages = snapshot?.snowWhiteMessages;

@@ -308,18 +308,18 @@ function getCachedBranchTextures(isMobile: boolean): BranchTextureCache {
   bellyC.height = 128;
   const belCtx = bellyC.getContext('2d');
   if (belCtx) {
-    belCtx.fillStyle = '#f1ece0';
+    belCtx.fillStyle = '#e6e2da';
     belCtx.fillRect(0, 0, 128, 128);
     for (let y = 6; y < 128; y += 11) {
-      belCtx.fillStyle = '#474e56';
+      belCtx.fillStyle = 'rgba(104, 103, 98, 0.72)';
       belCtx.beginPath();
       for (let x = 0; x <= 128; x += 8) {
-        const dy = Math.sin(x * 0.24 + y) * 1.1;
+        const dy = Math.sin(x * 0.24 + y) * 1.0;
         if (x === 0) belCtx.moveTo(x, y + dy);
         else belCtx.lineTo(x, y + dy);
       }
-      belCtx.lineTo(128, y + 4.2);
-      belCtx.lineTo(0, y + 4.2);
+      belCtx.lineTo(128, y + 3.1);
+      belCtx.lineTo(0, y + 3.1);
       belCtx.closePath();
       belCtx.fill();
     }
@@ -337,15 +337,15 @@ function getCachedBranchTextures(isMobile: boolean): BranchTextureCache {
   const tCtx = tailC.getContext('2d');
   if (tCtx) {
     const tg = tCtx.createLinearGradient(0, 0, 0, 128);
-    tg.addColorStop(0, '#5a6875');
-    tg.addColorStop(0.76, '#39434c');
-    tg.addColorStop(0.92, '#2a3138');
-    tg.addColorStop(1, '#f0ece1');
+    tg.addColorStop(0, '#727476');
+    tg.addColorStop(0.76, '#58595b');
+    tg.addColorStop(0.92, '#464749');
+    tg.addColorStop(1, '#e2dfd6');
     tCtx.fillStyle = tg;
     tCtx.fillRect(0, 0, 64, 128);
 
     // Delicate feather barb hatching
-    tCtx.strokeStyle = 'rgba(20, 26, 32, 0.28)';
+    tCtx.strokeStyle = 'rgba(34, 34, 32, 0.24)';
     tCtx.lineWidth = 0.8;
     for (let y = 6; y < 122; y += 4) {
       tCtx.beginPath();
@@ -356,24 +356,24 @@ function getCachedBranchTextures(isMobile: boolean): BranchTextureCache {
       tCtx.stroke();
     }
 
-    // Crisp central white spots & edged notches
-    tCtx.fillStyle = '#f2ede2';
+    // Soft off-white central spots & edged notches
+    tCtx.fillStyle = '#e0ddd4';
     for (let row = 0; row < 5; row++) {
       const y = 20 + row * 20;
       tCtx.beginPath();
-      tCtx.ellipse(32, y, 5.2, 2.8, 0, 0, Math.PI * 2);
+      tCtx.ellipse(32, y, 4.6, 2.5, 0, 0, Math.PI * 2);
       tCtx.fill();
       tCtx.beginPath();
-      tCtx.ellipse(10, y + 8, 3.6, 2.1, -0.25, 0, Math.PI * 2);
+      tCtx.ellipse(10, y + 8, 3.2, 1.9, -0.25, 0, Math.PI * 2);
       tCtx.fill();
       tCtx.beginPath();
-      tCtx.ellipse(54, y + 8, 3.6, 2.1, 0.25, 0, Math.PI * 2);
+      tCtx.ellipse(54, y + 8, 3.2, 1.9, 0.25, 0, Math.PI * 2);
       tCtx.fill();
     }
 
     // Central feather shaft (rachis)
-    tCtx.strokeStyle = '#252b31';
-    tCtx.lineWidth = 1.6;
+    tCtx.strokeStyle = '#3b3a37';
+    tCtx.lineWidth = 1.5;
     tCtx.beginPath();
     tCtx.moveTo(32, 0);
     tCtx.lineTo(32, 120);
@@ -396,12 +396,12 @@ function getCachedBranchTextures(isMobile: boolean): BranchTextureCache {
   const sbCtx = slateBumpC.getContext('2d');
 
   if (sCtx && sbCtx) {
-    sCtx.fillStyle = '#607180';
+    sCtx.fillStyle = '#7e8182';
     sCtx.fillRect(0, 0, fs, fs);
     sbCtx.fillStyle = '#707070';
     sbCtx.fillRect(0, 0, fs, fs);
 
-    // Soft overlapping scalloped feather rows
+    // Soft overlapping scalloped neutral dove-ash feather rows
     const rows = 10;
     const cols = 8;
     const rh = fs / rows;
@@ -411,19 +411,19 @@ function getCachedBranchTextures(isMobile: boolean): BranchTextureCache {
       for (let c = -1; c <= cols; c++) {
         const fx = c * cw + stagger;
         const fy = r * rh;
-        const tone = (rand() - 0.5) * 16;
-        const cr = Math.round(92 + tone);
-        const cg = Math.round(109 + tone);
-        const cb = Math.round(124 + tone);
+        const tone = (rand() - 0.5) * 14;
+        const cr = Math.round(121 + tone);
+        const cg = Math.round(124 + tone);
+        const cb = Math.round(126 + tone);
 
         sCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
         sCtx.beginPath();
         sCtx.ellipse(fx, fy, cw * 0.62, rh * 0.85, 0, 0, Math.PI);
         sCtx.fill();
 
-        // Subtle cool-silver feather tip rim highlight
-        sCtx.strokeStyle = 'rgba(182, 198, 212, 0.28)';
-        sCtx.lineWidth = 1.1;
+        // Subtle soft ash feather tip rim highlight
+        sCtx.strokeStyle = 'rgba(182, 184, 182, 0.2)';
+        sCtx.lineWidth = 1.0;
         sCtx.beginPath();
         sCtx.ellipse(fx, fy, cw * 0.58, rh * 0.8, 0, 0.15, Math.PI - 0.15);
         sCtx.stroke();
@@ -625,9 +625,9 @@ function buildCuckooBodyGeometry(segs: number): THREE.BufferGeometry {
     new THREE.Vector2(0.004, 0.228),
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
-  // Orient rump -> -Z, proud breast -> +Z, slightly narrower side-to-side like a real cuckoo
+  // Orient rump -> -Z, proud breast -> +Z, slender streamlined European cuckoo profile
   geo.rotateX(Math.PI * 0.5);
-  geo.scale(0.84, 0.92, 1.0);
+  geo.scale(0.68, 0.77, 1.03);
   geo.computeVertexNormals();
   return geo;
 }
@@ -645,7 +645,7 @@ function buildCuckooBellyGeometry(segs: number): THREE.BufferGeometry {
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
   geo.rotateX(Math.PI * 0.5);
-  geo.scale(0.84, 0.9, 1.0);
+  geo.scale(0.68, 0.75, 1.02);
   geo.computeVertexNormals();
   return geo;
 }
@@ -661,7 +661,7 @@ function buildCuckooNeckGeometry(segs: number): THREE.BufferGeometry {
     new THREE.Vector2(0.004, 0.084),
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
-  geo.scale(0.88, 1.0, 1.02);
+  geo.scale(0.74, 1.02, 0.86);
   geo.computeVertexNormals();
   return geo;
 }
@@ -680,7 +680,7 @@ function buildCuckooMantleGeometry(segs: number): THREE.BufferGeometry {
   const geo = new THREE.LatheGeometry(pts, segs, Math.PI * 0.12, Math.PI * 0.76);
   geo.rotateX(Math.PI * 0.5);
   geo.rotateZ(Math.PI * 0.5);
-  geo.scale(0.92, 0.86, 1.04);
+  geo.scale(0.75, 0.72, 1.05);
   geo.computeVertexNormals();
   return geo;
 }
@@ -698,7 +698,7 @@ function buildCuckooHeadGeometry(segs: number): THREE.BufferGeometry {
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
   geo.rotateX(Math.PI * 0.5);
-  geo.scale(0.86, 0.88, 1.04);
+  geo.scale(0.76, 0.8, 1.01);
   geo.computeVertexNormals();
   return geo;
 }
@@ -1856,7 +1856,7 @@ export class CuckooDirector {
     );
     const ashThroatMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xaab4be,
+        color: 0xb2b3b0,
         bumpMap: tex.slateBump,
         bumpScale: isMobile ? 0.006 : 0.011,
         roughness: 0.78,
@@ -1865,21 +1865,21 @@ export class CuckooDirector {
     );
     const darkSlateMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x738290,
+        color: 0x8e908e,
         map: tex.slateMap,
         bumpMap: tex.slateBump,
         bumpScale: isMobile ? 0.009 : 0.017,
-        roughness: 0.66,
+        roughness: 0.68,
         metalness: 0.02,
         side: THREE.DoubleSide,
       })
     );
     const primaryMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x35404b,
+        color: 0x52514e,
         bumpMap: tex.slateBump,
         bumpScale: 0.012,
-        roughness: 0.7,
+        roughness: 0.72,
         side: THREE.DoubleSide,
       })
     );
@@ -1888,53 +1888,53 @@ export class CuckooDirector {
         map: tex.tailMap,
         bumpMap: tex.slateBump,
         bumpScale: 0.01,
-        roughness: 0.68,
+        roughness: 0.7,
         side: THREE.DoubleSide,
       })
     );
     const rachisMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x22282e, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ color: 0x3a3936, roughness: 0.48 })
     );
     const bellyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: tex.bellyMap,
         bumpMap: tex.slateBump,
         bumpScale: 0.008,
-        roughness: 0.86,
+        roughness: 0.88,
       })
     );
     const beakBaseMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xa88a3e, roughness: 0.36, metalness: 0.03 })
+      new THREE.MeshStandardMaterial({ color: 0x9e8f64, roughness: 0.4, metalness: 0.02 })
     );
     const beakTipMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x2c251f, roughness: 0.28, metalness: 0.05 })
+      new THREE.MeshStandardMaterial({ color: 0x423a32, roughness: 0.32, metalness: 0.04 })
     );
     const gapeMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xdea13b, roughness: 0.42 })
+      new THREE.MeshStandardMaterial({ color: 0xc29e5e, roughness: 0.46 })
     );
     const mouthMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xc85748, roughness: 0.66 })
+      new THREE.MeshStandardMaterial({ color: 0xa86459, roughness: 0.68 })
     );
     const eyelidMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x3e4b58, roughness: 0.7 })
+      new THREE.MeshStandardMaterial({ color: 0x5f6262, roughness: 0.74 })
     );
     const eyeRingMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf4c445, roughness: 0.38 })
+      new THREE.MeshStandardMaterial({ color: 0xd4b566, roughness: 0.44 })
     );
     const irisMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xe89c24, roughness: 0.14, metalness: 0.06 })
+      new THREE.MeshStandardMaterial({ color: 0xbe924a, roughness: 0.18, metalness: 0.04 })
     );
     const eyePupilMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x0c0c0e })
+      new THREE.MeshBasicMaterial({ color: 0x101012 })
     );
     const glintMat = this.trackMat(
       new THREE.MeshBasicMaterial({ color: 0xffffff })
     );
     const footMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xd99e3c, roughness: 0.52 })
+      new THREE.MeshStandardMaterial({ color: 0xb89658, roughness: 0.56 })
     );
     const clawMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x241e18, roughness: 0.34 })
+      new THREE.MeshStandardMaterial({ color: 0x3a322a, roughness: 0.38 })
     );
 
     const birdSegs = isMobile ? 14 : 22;
@@ -1958,7 +1958,7 @@ export class CuckooDirector {
     // Soft contoured cream-and-charcoal barred breast & belly
     const bellyGeo = this.trackGeo(buildCuckooBellyGeometry(birdSegs));
     this.bellyMesh = new THREE.Mesh(bellyGeo, bellyMat);
-    this.bellyMesh.position.set(0, 0.1, 0.044);
+    this.bellyMesh.position.set(0, 0.106, 0.036);
     this.bellyMesh.rotation.x = -0.34;
     this.birdGroup.add(this.bellyMesh);
 
@@ -1966,28 +1966,28 @@ export class CuckooDirector {
     const ventGeo = this.trackGeo(new THREE.SphereGeometry(0.068, 10, 8));
     const vent = new THREE.Mesh(ventGeo, bellyMat);
     vent.position.set(0, 0.088, -0.145);
-    vent.scale.set(0.88, 0.62, 1.32);
+    vent.scale.set(0.7, 0.5, 1.24);
     this.birdGroup.add(vent);
 
-    const upperCovertGeo = this.trackGeo(buildCovertShellGeometry(0.16, 0.068, 0.018));
+    const upperCovertGeo = this.trackGeo(buildCovertShellGeometry(0.16, 0.058, 0.016));
     for (const [cx, cy, ry] of [
       [0.0, 0.122, 0.0],
-      [-0.032, 0.114, 0.18],
-      [0.032, 0.114, -0.18],
+      [-0.025, 0.114, 0.16],
+      [0.025, 0.114, -0.16],
     ] as Array<[number, number, number]>) {
       const uc = new THREE.Mesh(upperCovertGeo, darkSlateMat);
       uc.position.set(cx, cy, -0.13);
       uc.rotation.set(0.24, ry, 0);
       this.birdGroup.add(uc);
       const lc = new THREE.Mesh(upperCovertGeo, bellyMat);
-      lc.position.set(cx * 0.85, cy - 0.052, -0.135);
+      lc.position.set(cx * 0.85, cy - 0.05, -0.135);
       lc.rotation.set(0.12, ry * 0.85, 0);
-      lc.scale.set(0.88, 1.0, 0.78);
+      lc.scale.set(0.84, 1.0, 0.78);
       this.birdGroup.add(lc);
     }
 
     // Tapered sculptural neck-mantle + authentic pale ash-grey throat bib (puffs on every call)
-    this.throatPivot.position.set(0, 0.214, 0.116);
+    this.throatPivot.position.set(0, 0.214, 0.114);
     const neckGeo = this.trackGeo(buildCuckooNeckGeometry(birdSegs));
     const neck = new THREE.Mesh(neckGeo, slateMat);
     neck.rotation.x = 0.22;
@@ -1995,8 +1995,8 @@ export class CuckooDirector {
 
     const throatBibGeo = this.trackGeo(new THREE.SphereGeometry(0.072, 12, 10));
     const throatBib = new THREE.Mesh(throatBibGeo, ashThroatMat);
-    throatBib.position.set(0, -0.008, 0.044);
-    throatBib.scale.set(0.88, 1.06, 0.72);
+    throatBib.position.set(0, -0.008, 0.038);
+    throatBib.scale.set(0.7, 0.94, 0.58);
     this.throatPivot.add(throatBib);
     this.birdGroup.add(this.throatPivot);
 
@@ -2037,7 +2037,7 @@ export class CuckooDirector {
 
     for (const sx of [-1, 1]) {
       const legGroup = new THREE.Group();
-      legGroup.position.set(sx * 0.048, 0.055, 0.008);
+      legGroup.position.set(sx * 0.038, 0.06, 0.008);
 
       const thigh = new THREE.Mesh(thighGeo, bellyMat);
       thigh.position.set(0, -0.01, 0);
@@ -2075,24 +2075,24 @@ export class CuckooDirector {
     }
 
     // Sculpted head with smooth crown, lore bridge, auricular cheeks, eyelids & two-tone bill
-    this.headPivot.position.set(0, 0.268, 0.165);
+    this.headPivot.position.set(0, 0.264, 0.16);
     const headGeo = this.trackGeo(buildCuckooHeadGeometry(birdSegs));
     const head = new THREE.Mesh(headGeo, slateMat);
     head.rotation.x = -0.06;
     this.headPivot.add(head);
 
     // Soft raised forehead lore + subtle pale cheek auricular tufts
-    const loreGeo = this.trackGeo(new THREE.SphereGeometry(0.036, 10, 7));
+    const loreGeo = this.trackGeo(new THREE.SphereGeometry(0.034, 10, 7));
     const lore = new THREE.Mesh(loreGeo, slateMat);
-    lore.position.set(0, 0.011, 0.095);
-    lore.scale.set(0.94, 0.72, 1.28);
+    lore.position.set(0, 0.011, 0.09);
+    lore.scale.set(0.88, 0.68, 1.24);
     this.headPivot.add(lore);
 
-    const cheekGeo = this.trackGeo(new THREE.SphereGeometry(0.044, 8, 6));
+    const cheekGeo = this.trackGeo(new THREE.SphereGeometry(0.042, 8, 6));
     for (const sx of [-1, 1]) {
       const cheek = new THREE.Mesh(cheekGeo, ashThroatMat);
-      cheek.position.set(sx * 0.056, -0.018, 0.022);
-      cheek.scale.set(0.58, 0.72, 1.18);
+      cheek.position.set(sx * 0.047, -0.016, 0.02);
+      cheek.scale.set(0.5, 0.66, 1.1);
       this.headPivot.add(cheek);
     }
 
@@ -2104,7 +2104,7 @@ export class CuckooDirector {
     const glintGeo = this.trackGeo(new THREE.SphereGeometry(0.004, 6, 5));
     for (const sx of [-1, 1]) {
       const eyeGroup = new THREE.Group();
-      eyeGroup.position.set(sx * 0.072, 0.022, 0.044);
+      eyeGroup.position.set(sx * 0.061, 0.02, 0.04);
       eyeGroup.rotation.y = sx * Math.PI * 0.34;
 
       const lid = new THREE.Mesh(eyelidGeo, eyelidMat);
@@ -2173,11 +2173,11 @@ export class CuckooDirector {
     // Graduated 5-feather spotted tail fan with raised 3D central rachis quill ridges
     this.tailPivot.position.set(0, 0.088, -0.175);
     const tailSpecs: Array<[number, number, number, number]> = [
-      [0.0, 0.44, 0.072, 0.008],   // Central long rectrix
-      [-0.024, 0.405, 0.068, 0.004],
-      [0.024, 0.405, 0.068, 0.004],
-      [-0.044, 0.355, 0.062, 0.0], // Outer shorter graduated feathers
-      [0.044, 0.355, 0.062, 0.0],
+      [0.0, 0.44, 0.058, 0.007],   // Central long slender rectrix
+      [-0.02, 0.405, 0.054, 0.003],
+      [0.02, 0.405, 0.054, 0.003],
+      [-0.036, 0.355, 0.05, 0.0], // Outer shorter graduated feathers
+      [0.036, 0.355, 0.05, 0.0],
     ];
     const rachisGeo = this.trackGeo(
       buildTaperedBranchGeometry(
@@ -2209,28 +2209,28 @@ export class CuckooDirector {
     }
     this.birdGroup.add(this.tailPivot);
 
-    // Multi-tiered anatomical wings (shoulder dome + 3 staggered covert shells + alula + secondaries + 6 pointed primaries!)
-    const shoulderGeo = this.trackGeo(new THREE.SphereGeometry(0.088, 12, 10));
-    const lesserCovertGeo = this.trackGeo(buildCovertShellGeometry(0.145, 0.11, 0.022));
-    const medCovertGeo = this.trackGeo(buildCovertShellGeometry(0.195, 0.115, 0.032));
-    const secCovertGeo = this.trackGeo(buildCovertShellGeometry(0.245, 0.105, 0.04));
-    const alulaGeo = this.trackGeo(buildFeatherBladeGeometry(0.11, 0.032, 0.015));
-    const primaryGeo = this.trackGeo(buildFeatherBladeGeometry(0.33, 0.052, 0.036));
+    // Multi-tiered anatomical wings (sleek shoulder dome + 3 staggered covert shells + alula + secondaries + 6 pointed primaries!)
+    const shoulderGeo = this.trackGeo(new THREE.SphereGeometry(0.082, 12, 10));
+    const lesserCovertGeo = this.trackGeo(buildCovertShellGeometry(0.145, 0.09, 0.02));
+    const medCovertGeo = this.trackGeo(buildCovertShellGeometry(0.195, 0.094, 0.028));
+    const secCovertGeo = this.trackGeo(buildCovertShellGeometry(0.245, 0.088, 0.036));
+    const alulaGeo = this.trackGeo(buildFeatherBladeGeometry(0.11, 0.028, 0.014));
+    const primaryGeo = this.trackGeo(buildFeatherBladeGeometry(0.33, 0.045, 0.032));
 
     const buildWing = (pivot: THREE.Group, sx: number) => {
-      pivot.position.set(sx * 0.092, 0.165, 0.038);
+      pivot.position.set(sx * 0.072, 0.158, 0.032);
 
-      // Rounded shoulder scapular cushion hugging flank
+      // Rounded shoulder scapular cushion hugging sleek flank
       const shoulder = new THREE.Mesh(shoulderGeo, slateMat);
-      shoulder.scale.set(0.56, 0.78, 1.38);
-      shoulder.position.set(sx * 0.014, -0.012, -0.046);
+      shoulder.scale.set(0.46, 0.68, 1.32);
+      shoulder.position.set(sx * 0.012, -0.01, -0.042);
       shoulder.rotation.x = -0.22;
       pivot.add(shoulder);
 
       // Layered curved lesser & median wing coverts for real shingled silhouette
       const lesser = new THREE.Mesh(lesserCovertGeo, slateMat);
-      lesser.position.set(sx * 0.02, 0.022, -0.005);
-      lesser.rotation.set(-0.2, sx * 0.08, -sx * 0.24);
+      lesser.position.set(sx * 0.016, 0.02, -0.005);
+      lesser.rotation.set(-0.2, sx * 0.08, -sx * 0.22);
       pivot.add(lesser);
 
       const median = new THREE.Mesh(medCovertGeo, darkSlateMat);

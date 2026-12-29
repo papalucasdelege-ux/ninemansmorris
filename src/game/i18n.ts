@@ -871,7 +871,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     rankExplainSides:
       "Actif pour les deux camps — se met à jour automatiquement à votre tour comme à celui de Blanche-Neige après chaque coup, prise, annulation ou rétablissement.",
     rankPvLabel: 'Ligne prévue',
-    rankDeltaLabel: 'vs #1',
+    rankDeltaLabel: 'écart n°1',
     rankInspectHint: 'Cliquez sur un coup ci-dessous pour voir le détail exact de son score :',
     rankTotalLabel: 'Total',
     rankFactorLabels: {

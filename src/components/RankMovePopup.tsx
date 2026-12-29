@@ -56,6 +56,9 @@ function fmtLine(line: number[]): string {
 }
 
 interface CopyPack {
+  close: string;
+  rankTitle: (rank: number, notation: string) => string;
+  breakdownTitle: string;
   advantages: string;
   disadvantages: string;
   noneCon: string;
@@ -88,6 +91,9 @@ interface CopyPack {
 
 const COPY: Record<Language, CopyPack> = {
   en: {
+    close: 'Close',
+    rankTitle: (r, n) => `Rank #${r} ${n}`,
+    breakdownTitle: 'Score breakdown',
     advantages: 'Advantages',
     disadvantages: 'Disadvantages / Risks',
     noneCon: 'No major tactical drawback found — a very clean move.',
@@ -98,7 +104,7 @@ const COPY: Record<Language, CopyPack> = {
     legendThreat: '2-piece threat',
     moveType: { place: 'Place', move: 'Move', fly: 'Fly', capture: 'Capture' },
     proBestMove: 'Strongest legal move found at this search depth.',
-    proCloseToBest: (d) => `Nearly equal to #1 (${fmtSigned(d)}).`,
+    proCloseToBest: (d) => `Nearly equal to #1 (${fmtSigned(d)} pts).`,
     proWinNow: 'Forces a decisive winning advantage immediately.',
     proDoubleMill: (lines) => `Closes a double mill (${lines}) for massive control.`,
     proMill: (line) => `Closes a mill (${line}) and earns a capture.`,
@@ -110,7 +116,7 @@ const COPY: Record<Language, CopyPack> = {
     proMobility: (d) => `Improves your movement options (+${d} legal steps).`,
     proSafe: 'Keeps a solid, balanced structure without giving ground.',
     conGapLarge: (r, d) => `Significantly weaker than #1 (rank #${r}, ${fmtSigned(d)} points).`,
-    conGapSmall: (r, d) => `Slightly behind the top choice (rank #${r}, ${fmtSigned(d)}).`,
+    conGapSmall: (r, d) => `Slightly behind the top choice (rank #${r}, ${fmtSigned(d)} points).`,
     conOppMillNow: (line) => `Leaves an immediate opponent mill threat open on ${line}.`,
     conMobilityDrop: (d) => `Reduces piece mobility (${d} fewer legal steps).`,
     conCorner: (node) => `Places on a 2-way corner (${node}), giving fewer future paths than a hub.`,
@@ -118,17 +124,20 @@ const COPY: Record<Language, CopyPack> = {
     conBehindMaterial: (v) => `Material score remains negative (${fmtSigned(v)}).`,
   },
   de: {
+    close: 'Schließen',
+    rankTitle: (r, n) => `Rang #${r} ${n}`,
+    breakdownTitle: 'Punkte-Aufschlüsselung',
     advantages: 'Vorteile',
     disadvantages: 'Nachteile / Risiken',
     noneCon: 'Kein größerer taktischer Nachteil — ein sehr sauberer Zug.',
     nonePro: 'Hält die Stellung ruhig, ohne sofort zu drohen.',
     playBtn: 'Zug spielen',
     legendMill: 'Mühle',
-    legendBlock: 'Blockiert',
+    legendBlock: 'Blockiert Gegner',
     legendThreat: '2er-Drohung',
     moveType: { place: 'Setzen', move: 'Ziehen', fly: 'Springen', capture: 'Schlagen' },
     proBestMove: 'Stärkster legaler Zug in dieser Rechentiefe.',
-    proCloseToBest: (d) => `Fast gleichwertig mit #1 (${fmtSigned(d)}).`,
+    proCloseToBest: (d) => `Fast gleichwertig mit #1 (${fmtSigned(d)} Pkt.).`,
     proWinNow: 'Erzwingt sofort einen entscheidenden Siegvorteil.',
     proDoubleMill: (lines) => `Schließt eine Doppelmühle (${lines}) für enorme Kontrolle.`,
     proMill: (line) => `Schließt eine Mühle (${line}) und erlaubt einen Schlag.`,
@@ -140,7 +149,7 @@ const COPY: Record<Language, CopyPack> = {
     proMobility: (d) => `Erhöht deine Beweglichkeit (+${d} Zugmöglichkeiten).`,
     proSafe: 'Bewahrt eine stabile, ausgewogene Stellung.',
     conGapLarge: (r, d) => `Deutlich schwächer als #1 (Rang #${r}, ${fmtSigned(d)} Punkte).`,
-    conGapSmall: (r, d) => `Leicht hinter dem besten Zug (Rang #${r}, ${fmtSigned(d)}).`,
+    conGapSmall: (r, d) => `Leicht hinter dem besten Zug (Rang #${r}, ${fmtSigned(d)} Punkte).`,
     conOppMillNow: (line) => `Lässt eine sofortige gegnerische Mühledrohung auf ${line} offen.`,
     conMobilityDrop: (d) => `Verringert die Beweglichkeit (${d} Zugmöglichkeiten).`,
     conCorner: (node) => `Liegt in einer 2-Wege-Ecke (${node}) mit weniger Optionen als ein Kreuzungspunkt.`,
@@ -148,17 +157,20 @@ const COPY: Record<Language, CopyPack> = {
     conBehindMaterial: (v) => `Materialwertung bleibt im Rückstand (${fmtSigned(v)}).`,
   },
   fr: {
+    close: 'Fermer',
+    rankTitle: (r, n) => `Rang n°${r} ${n}`,
+    breakdownTitle: 'Détail du score',
     advantages: 'Avantages',
     disadvantages: 'Inconvénients / Risques',
     noneCon: 'Aucun défaut tactique majeur — un coup très propre.',
     nonePro: 'Maintient principalement la position sans menace immédiate.',
     playBtn: 'Jouer ce coup',
     legendMill: 'Moulin',
-    legendBlock: 'Bloque',
+    legendBlock: 'Bloque l’adversaire',
     legendThreat: 'Menace à 2',
     moveType: { place: 'Poser', move: 'Déplacer', fly: 'Sauter', capture: 'Prendre' },
     proBestMove: 'Coup légal le plus fort trouvé à cette profondeur.',
-    proCloseToBest: (d) => `Presque égal au #1 (${fmtSigned(d)}).`,
+    proCloseToBest: (d) => `Presque égal au n°1 (${fmtSigned(d)} pts).`,
     proWinNow: 'Force un avantage gagnant décisif immédiatement.',
     proDoubleMill: (lines) => `Ferme un double moulin (${lines}) pour un contrôle massif.`,
     proMill: (line) => `Ferme un moulin (${line}) et donne droit à une prise.`,
@@ -169,8 +181,8 @@ const COPY: Record<Language, CopyPack> = {
     proHub: (node, deg) => `Contrôle un carrefour clé à ${deg} voies (${node}), très flexible.`,
     proMobility: (d) => `Améliore votre mobilité (+${d} coups légaux).`,
     proSafe: 'Maintient une structure équilibrée sans concéder de terrain.',
-    conGapLarge: (r, d) => `Nettement moins fort que #1 (rang #${r}, ${fmtSigned(d)} points).`,
-    conGapSmall: (r, d) => `Légèrement derrière le meilleur choix (rang #${r}, ${fmtSigned(d)}).`,
+    conGapLarge: (r, d) => `Nettement moins fort que le n°1 (rang n°${r}, ${fmtSigned(d)} points).`,
+    conGapSmall: (r, d) => `Légèrement derrière le meilleur choix (rang n°${r}, ${fmtSigned(d)} points).`,
     conOppMillNow: (line) => `Laisse une menace de moulin adverse ouverte sur ${line}.`,
     conMobilityDrop: (d) => `Réduit la mobilité (${d} options de mouvement).`,
     conCorner: (node) => `Occupe un coin à 2 voies (${node}), moins flexible qu’un carrefour.`,
@@ -266,7 +278,7 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
   onPlay,
   onClose,
 }) => {
-  const c = COPY[language];
+  const c = COPY[language] ?? COPY.en;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -402,10 +414,10 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
     >
       <div
         role="dialog"
-        aria-label={`#${move.rank} ${move.notation}`}
-        style={window.innerWidth >= 640 ? popupStyle : undefined}
+        aria-label={c.rankTitle(move.rank, move.notation)}
+        style={typeof window !== 'undefined' && window.innerWidth >= 640 ? popupStyle : undefined}
         onClick={(e) => e.stopPropagation()}
-        className="w-[calc(100vw-24px)] max-w-[490px] rounded-xl border border-[#dab986]/45 bg-[#17110c]/95 p-3 text-[#efe0c4] shadow-2xl backdrop-blur-md sm:fixed"
+        className="w-[calc(100vw-24px)] max-w-[490px] rounded-xl border border-[#dab986]/45 bg-[#17110c]/96 p-3 text-[#efe0c4] shadow-2xl sm:fixed"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-2 border-b border-[#dab986]/20 pb-2">
@@ -439,7 +451,7 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={c.close}
             className="cursor-pointer rounded-md p-1 text-[#cbb593] transition-colors hover:bg-white/10 hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -690,7 +702,11 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
         )}
 
         {/* Factor breakdown */}
-        <div className="mt-1.5 grid grid-cols-3 gap-x-2.5 gap-y-0.5 rounded bg-black/30 px-2 py-1.5 font-mono-tabular text-[9.5px]">
+        <div className="mt-1.5 rounded bg-black/30 px-2 py-1.5">
+          <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-wide text-[#cbb593]">
+            {c.breakdownTitle}
+          </div>
+          <div className="grid grid-cols-3 gap-x-2.5 gap-y-0.5 font-mono-tabular text-[9.5px]">
           {FACTOR_KEYS.map((key) => {
             const val = move.breakdown[key];
             const cls =
@@ -715,6 +731,7 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
             >
               {fmtSigned(move.breakdown.total)}
             </span>
+          </div>
           </div>
         </div>
 
