@@ -1,3 +1,4 @@
+import { DWARF_REMARK_COUNT, DWARF_SITUATION_INDEX } from './story.ts';
 import type { DwarfId, Language, SnowWhiteMessage } from './types.ts';
 
 interface ClipPart {
@@ -666,7 +667,7 @@ class AoedeLocalPlayer {
     dwarf: DwarfId,
     variantIdx: number
   ): Promise<AudioBuffer | null> {
-    const idx = ((variantIdx % 3) + 3) % 3;
+    const idx = ((variantIdx % DWARF_REMARK_COUNT) + DWARF_REMARK_COUNT) % DWARF_REMARK_COUNT;
     const id = `dwarf:${lang}/${dwarf}_${idx}`;
     const cached = this.bufferCache.get(id);
     if (cached) return cached;
@@ -724,18 +725,14 @@ class AoedeLocalPlayer {
     lang: Language,
     callbacks?: { onStart?: (durationMs: number) => void; onEnd?: () => void }
   ): Promise<boolean> {
-    // Dedicated offline playback for all 63 character-voiced dwarf remarks
+    // Dedicated offline playback for all 126 character-voiced dwarf remarks
     if (msg.key === 'dwarfRemark') {
       const dwarf: DwarfId =
         msg.speaker && msg.speaker !== 'snow-white' ? msg.speaker : msg.dwarfId ?? 'doc';
       const sitIdx =
-        msg.dwarfSituation === 'advantage'
-          ? 0
-          : msg.dwarfSituation === 'action'
-            ? 1
-            : msg.dwarfSituation === 'pressure'
-              ? 2
-              : (msg.variantIndex ?? msg.id);
+        msg.dwarfSituation !== undefined
+          ? DWARF_SITUATION_INDEX[msg.dwarfSituation]
+          : (msg.variantIndex ?? msg.id);
 
       this.stop();
       const gen = this.playGen;

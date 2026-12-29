@@ -250,7 +250,13 @@ export type SnowWhiteMood =
   | 'lose'
   | 'draw';
 
-export type DwarfSituation = 'advantage' | 'action' | 'pressure';
+export type DwarfSituation =
+  | 'advantage'
+  | 'action'
+  | 'pressure'
+  | 'giant'
+  | 'woodland'
+  | 'endgame';
 
 export type SnowWhiteMessageKey =
   | 'welcome'
