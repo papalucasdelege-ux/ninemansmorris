@@ -661,6 +661,41 @@ class AoedeLocalPlayer {
     return promise;
   }
 
+  private async loadDwarfClip(
+    lang: Language,
+    dwarf: DwarfId,
+    variantIdx: number
+  ): Promise<AudioBuffer | null> {
+    const idx = ((variantIdx % 3) + 3) % 3;
+    const id = `dwarf:${lang}/${dwarf}_${idx}`;
+    const cached = this.bufferCache.get(id);
+    if (cached) return cached;
+
+    const inflight = this.loadingCache.get(id);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(`./audio/dwarfs/${lang}/${dwarf}_${idx}.mp3`);
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        const ctx = this.ensureContext();
+        if (!ctx) return null;
+        // Preserve each dwarf's authentic baked Voice Design rhythm, yawns, sneezes & laughs untouched
+        const decoded = await ctx.decodeAudioData(arr);
+        this.bufferCache.set(id, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.loadingCache.delete(id);
+      }
+    })();
+
+    this.loadingCache.set(id, promise);
+    return promise;
+  }
+
   public stop(): void {
     this.playGen++;
     if (this.endTimer !== null && typeof window !== 'undefined') {
@@ -689,6 +724,71 @@ class AoedeLocalPlayer {
     lang: Language,
     callbacks?: { onStart?: (durationMs: number) => void; onEnd?: () => void }
   ): Promise<boolean> {
+    // Dedicated offline playback for all 63 character-voiced dwarf remarks
+    if (msg.key === 'dwarfRemark') {
+      const dwarf: DwarfId =
+        msg.speaker && msg.speaker !== 'snow-white' ? msg.speaker : msg.dwarfId ?? 'doc';
+      const sitIdx =
+        msg.dwarfSituation === 'advantage'
+          ? 0
+          : msg.dwarfSituation === 'action'
+            ? 1
+            : msg.dwarfSituation === 'pressure'
+              ? 2
+              : (msg.variantIndex ?? msg.id);
+
+      this.stop();
+      const gen = this.playGen;
+      const ctx = this.ensureContext();
+      if (!ctx) return false;
+
+      const buffer = await this.loadDwarfClip(lang, dwarf, sitIdx);
+      if (gen !== this.playGen) return true;
+      if (!buffer) return false;
+
+      if (ctx.state === 'suspended') {
+        try {
+          await Promise.race([
+            ctx.resume(),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 180)),
+          ]);
+        } catch {
+          // Browser may wait for user gesture
+        }
+        if (gen !== this.playGen) return true;
+      }
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(1.0, ctx.currentTime + 0.015);
+      gain.connect(ctx.destination);
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(gain);
+
+      let finished = false;
+      const finishOnce = () => {
+        if (finished || gen !== this.playGen) return;
+        finished = true;
+        if (this.endTimer !== null) {
+          window.clearTimeout(this.endTimer);
+          this.endTimer = null;
+        }
+        this.activeSources.length = 0;
+        callbacks?.onEnd?.();
+      };
+
+      src.onended = finishOnce;
+      src.start(ctx.currentTime + 0.02);
+      this.activeSources.push(src);
+
+      const totalMs = Math.max(400, Math.ceil((buffer.duration + 0.08) * 1000));
+      callbacks?.onStart?.(totalMs);
+      this.endTimer = window.setTimeout(finishOnce, totalMs + 1500);
+      return true;
+    }
+
     const sequence = buildAoedeSequence(msg, lang);
     if (sequence.length === 0) return false;
 

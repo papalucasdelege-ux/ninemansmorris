@@ -625,9 +625,9 @@ function buildCuckooBodyGeometry(segs: number): THREE.BufferGeometry {
     new THREE.Vector2(0.004, 0.228),
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
-  // Orient rump -> -Z, proud breast -> +Z, slender streamlined European cuckoo profile
+  // Orient rump -> -Z, breast -> +Z, sleek narrow European cuckoo profile
   geo.rotateX(Math.PI * 0.5);
-  geo.scale(0.68, 0.77, 1.03);
+  geo.scale(0.48, 0.54, 1.14);
   geo.computeVertexNormals();
   return geo;
 }
@@ -645,7 +645,7 @@ function buildCuckooBellyGeometry(segs: number): THREE.BufferGeometry {
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
   geo.rotateX(Math.PI * 0.5);
-  geo.scale(0.68, 0.75, 1.02);
+  geo.scale(0.47, 0.51, 1.08);
   geo.computeVertexNormals();
   return geo;
 }
@@ -661,7 +661,7 @@ function buildCuckooNeckGeometry(segs: number): THREE.BufferGeometry {
     new THREE.Vector2(0.004, 0.084),
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
-  geo.scale(0.74, 1.02, 0.86);
+  geo.scale(0.50, 1.12, 0.58);
   geo.computeVertexNormals();
   return geo;
 }
@@ -680,7 +680,7 @@ function buildCuckooMantleGeometry(segs: number): THREE.BufferGeometry {
   const geo = new THREE.LatheGeometry(pts, segs, Math.PI * 0.12, Math.PI * 0.76);
   geo.rotateX(Math.PI * 0.5);
   geo.rotateZ(Math.PI * 0.5);
-  geo.scale(0.75, 0.72, 1.05);
+  geo.scale(0.51, 0.52, 1.13);
   geo.computeVertexNormals();
   return geo;
 }
@@ -698,7 +698,7 @@ function buildCuckooHeadGeometry(segs: number): THREE.BufferGeometry {
   ];
   const geo = new THREE.LatheGeometry(pts, segs);
   geo.rotateX(Math.PI * 0.5);
-  geo.scale(0.76, 0.8, 1.01);
+  geo.scale(0.58, 0.62, 0.98);
   geo.computeVertexNormals();
   return geo;
 }
@@ -1944,65 +1944,65 @@ export class CuckooDirector {
     // Streamlined Lathe-sculpted slate torso tilted in alert perched posture
     const torsoGeo = this.trackGeo(buildCuckooBodyGeometry(birdSegs));
     const torso = new THREE.Mesh(torsoGeo, slateMat);
-    torso.position.set(0, 0.132, 0.01);
+    torso.position.set(0, 0.122, 0.01);
     torso.rotation.x = -0.34;
     this.birdGroup.add(torso);
 
     // Sculpted dorsal mantle cape flowing over shoulders down onto the rump
     const mantleGeo = this.trackGeo(buildCuckooMantleGeometry(birdSegs));
     const mantle = new THREE.Mesh(mantleGeo, darkSlateMat);
-    mantle.position.set(0, 0.144, -0.012);
+    mantle.position.set(0, 0.129, -0.01);
     mantle.rotation.x = -0.34;
     this.birdGroup.add(mantle);
 
-    // Soft contoured cream-and-charcoal barred breast & belly
+    // Soft contoured cream-and-charcoal barred breast & belly tucked sleekly along torso
     const bellyGeo = this.trackGeo(buildCuckooBellyGeometry(birdSegs));
     this.bellyMesh = new THREE.Mesh(bellyGeo, bellyMat);
-    this.bellyMesh.position.set(0, 0.106, 0.036);
+    this.bellyMesh.position.set(0, 0.112, 0.018);
     this.bellyMesh.rotation.x = -0.34;
     this.birdGroup.add(this.bellyMesh);
 
     // White barred vent + 3 soft layered under-tail covert feathers
-    const ventGeo = this.trackGeo(new THREE.SphereGeometry(0.068, 10, 8));
+    const ventGeo = this.trackGeo(new THREE.SphereGeometry(0.048, 10, 8));
     const vent = new THREE.Mesh(ventGeo, bellyMat);
-    vent.position.set(0, 0.088, -0.145);
-    vent.scale.set(0.7, 0.5, 1.24);
+    vent.position.set(0, 0.092, -0.155);
+    vent.scale.set(0.56, 0.42, 1.24);
     this.birdGroup.add(vent);
 
-    const upperCovertGeo = this.trackGeo(buildCovertShellGeometry(0.16, 0.058, 0.016));
+    const upperCovertGeo = this.trackGeo(buildCovertShellGeometry(0.16, 0.042, 0.012));
     for (const [cx, cy, ry] of [
-      [0.0, 0.122, 0.0],
-      [-0.025, 0.114, 0.16],
-      [0.025, 0.114, -0.16],
+      [0.0, 0.116, 0.0],
+      [-0.016, 0.11, 0.14],
+      [0.016, 0.11, -0.14],
     ] as Array<[number, number, number]>) {
       const uc = new THREE.Mesh(upperCovertGeo, darkSlateMat);
-      uc.position.set(cx, cy, -0.13);
+      uc.position.set(cx, cy, -0.145);
       uc.rotation.set(0.24, ry, 0);
       this.birdGroup.add(uc);
       const lc = new THREE.Mesh(upperCovertGeo, bellyMat);
-      lc.position.set(cx * 0.85, cy - 0.05, -0.135);
+      lc.position.set(cx * 0.85, cy - 0.036, -0.15);
       lc.rotation.set(0.12, ry * 0.85, 0);
       lc.scale.set(0.84, 1.0, 0.78);
       this.birdGroup.add(lc);
     }
 
     // Tapered sculptural neck-mantle + authentic pale ash-grey throat bib (puffs on every call)
-    this.throatPivot.position.set(0, 0.214, 0.114);
+    this.throatPivot.position.set(0, 0.194, 0.128);
     const neckGeo = this.trackGeo(buildCuckooNeckGeometry(birdSegs));
     const neck = new THREE.Mesh(neckGeo, slateMat);
     neck.rotation.x = 0.22;
     this.throatPivot.add(neck);
 
-    const throatBibGeo = this.trackGeo(new THREE.SphereGeometry(0.072, 12, 10));
+    const throatBibGeo = this.trackGeo(new THREE.SphereGeometry(0.05, 12, 10));
     const throatBib = new THREE.Mesh(throatBibGeo, ashThroatMat);
-    throatBib.position.set(0, -0.008, 0.038);
-    throatBib.scale.set(0.7, 0.94, 0.58);
+    throatBib.position.set(0, -0.008, 0.022);
+    throatBib.scale.set(0.58, 0.86, 0.42);
     this.throatPivot.add(throatBib);
     this.birdGroup.add(this.throatPivot);
 
     // Feathered thigh cuffs + scaled tarsus legs + authentic zygodactyl toes (2 forward, 2 back!)
-    const thighGeo = this.trackGeo(new THREE.ConeGeometry(0.044, 0.082, 8));
-    const tarsusGeo = this.trackGeo(new THREE.CylinderGeometry(0.01, 0.012, 0.068, 6));
+    const thighGeo = this.trackGeo(new THREE.ConeGeometry(0.026, 0.068, 8));
+    const tarsusGeo = this.trackGeo(new THREE.CylinderGeometry(0.0085, 0.01, 0.068, 6));
     const toeFwdGeo = this.trackGeo(
       buildTaperedBranchGeometry(
         new THREE.CatmullRomCurve3([
@@ -2037,7 +2037,7 @@ export class CuckooDirector {
 
     for (const sx of [-1, 1]) {
       const legGroup = new THREE.Group();
-      legGroup.position.set(sx * 0.038, 0.06, 0.008);
+      legGroup.position.set(sx * 0.026, 0.06, 0.008);
 
       const thigh = new THREE.Mesh(thighGeo, bellyMat);
       thigh.position.set(0, -0.01, 0);
@@ -2075,36 +2075,36 @@ export class CuckooDirector {
     }
 
     // Sculpted head with smooth crown, lore bridge, auricular cheeks, eyelids & two-tone bill
-    this.headPivot.position.set(0, 0.264, 0.16);
+    this.headPivot.position.set(0, 0.246, 0.168);
     const headGeo = this.trackGeo(buildCuckooHeadGeometry(birdSegs));
     const head = new THREE.Mesh(headGeo, slateMat);
     head.rotation.x = -0.06;
     this.headPivot.add(head);
 
     // Soft raised forehead lore + subtle pale cheek auricular tufts
-    const loreGeo = this.trackGeo(new THREE.SphereGeometry(0.034, 10, 7));
+    const loreGeo = this.trackGeo(new THREE.SphereGeometry(0.026, 10, 7));
     const lore = new THREE.Mesh(loreGeo, slateMat);
-    lore.position.set(0, 0.011, 0.09);
-    lore.scale.set(0.88, 0.68, 1.24);
+    lore.position.set(0, 0.009, 0.084);
+    lore.scale.set(0.84, 0.62, 1.24);
     this.headPivot.add(lore);
 
-    const cheekGeo = this.trackGeo(new THREE.SphereGeometry(0.042, 8, 6));
+    const cheekGeo = this.trackGeo(new THREE.SphereGeometry(0.032, 8, 6));
     for (const sx of [-1, 1]) {
       const cheek = new THREE.Mesh(cheekGeo, ashThroatMat);
-      cheek.position.set(sx * 0.047, -0.016, 0.02);
-      cheek.scale.set(0.5, 0.66, 1.1);
+      cheek.position.set(sx * 0.035, -0.012, 0.018);
+      cheek.scale.set(0.44, 0.58, 1.05);
       this.headPivot.add(cheek);
     }
 
     // Layered expressive eyes: dark feathered eyelid rim -> golden eye-ring -> amber iris -> pupil -> glint
-    const eyelidGeo = this.trackGeo(new THREE.TorusGeometry(0.0265, 0.0042, 6, 16));
-    const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.022, 0.0052, 8, 16));
-    const irisGeo = this.trackGeo(new THREE.SphereGeometry(0.0175, 10, 8));
-    const pupilGeo = this.trackGeo(new THREE.SphereGeometry(0.0115, 8, 6));
-    const glintGeo = this.trackGeo(new THREE.SphereGeometry(0.004, 6, 5));
+    const eyelidGeo = this.trackGeo(new THREE.TorusGeometry(0.0225, 0.0036, 6, 16));
+    const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.0185, 0.0044, 8, 16));
+    const irisGeo = this.trackGeo(new THREE.SphereGeometry(0.0148, 10, 8));
+    const pupilGeo = this.trackGeo(new THREE.SphereGeometry(0.0098, 8, 6));
+    const glintGeo = this.trackGeo(new THREE.SphereGeometry(0.0034, 6, 5));
     for (const sx of [-1, 1]) {
       const eyeGroup = new THREE.Group();
-      eyeGroup.position.set(sx * 0.061, 0.02, 0.04);
+      eyeGroup.position.set(sx * 0.048, 0.016, 0.036);
       eyeGroup.rotation.y = sx * Math.PI * 0.34;
 
       const lid = new THREE.Mesh(eyelidGeo, eyelidMat);
@@ -2118,66 +2118,66 @@ export class CuckooDirector {
       eyeGroup.add(iris);
 
       const pupil = new THREE.Mesh(pupilGeo, eyePupilMat);
-      pupil.position.z = 0.0085;
+      pupil.position.z = 0.0072;
       pupil.scale.set(1, 1, 0.5);
       eyeGroup.add(pupil);
 
       const glint = new THREE.Mesh(glintGeo, glintMat);
-      glint.position.set(-sx * 0.0045, 0.0062, 0.014);
+      glint.position.set(-sx * 0.0038, 0.0052, 0.012);
       eyeGroup.add(glint);
 
       this.headPivot.add(eyeGroup);
     }
 
     // Yellow-ochre fleshy gape flanges framing the mouth corners
-    const gapeGeo = this.trackGeo(new THREE.SphereGeometry(0.024, 10, 7));
+    const gapeGeo = this.trackGeo(new THREE.SphereGeometry(0.019, 10, 7));
     const gape = new THREE.Mesh(gapeGeo, gapeMat);
-    gape.position.set(0, -0.002, 0.104);
-    gape.scale.set(1.12, 0.65, 1.0);
+    gape.position.set(0, -0.002, 0.096);
+    gape.scale.set(1.02, 0.58, 0.98);
     this.headPivot.add(gape);
 
     // Two-tone curved hinged upper & lower mandibles + nostrils + inner coral tongue
     const upperGeo = this.trackGeo(buildCurvedBeakGeometry(true));
-    const upperBaseGeo = this.trackGeo(new THREE.SphereGeometry(0.021, 8, 6));
-    const nareGeo = this.trackGeo(new THREE.SphereGeometry(0.0045, 6, 5));
-    this.beakUpper.position.set(0, 0.002, 0.102);
+    const upperBaseGeo = this.trackGeo(new THREE.SphereGeometry(0.017, 8, 6));
+    const nareGeo = this.trackGeo(new THREE.SphereGeometry(0.0038, 6, 5));
+    this.beakUpper.position.set(0, 0.002, 0.094);
     this.beakUpper.add(new THREE.Mesh(upperGeo, beakTipMat));
     const uBase = new THREE.Mesh(upperBaseGeo, beakBaseMat);
-    uBase.position.set(0, 0.004, 0.018);
-    uBase.scale.set(1.02, 0.62, 1.55);
+    uBase.position.set(0, 0.004, 0.016);
+    uBase.scale.set(0.96, 0.58, 1.52);
     this.beakUpper.add(uBase);
     for (const sx of [-1, 1]) {
       const nare = new THREE.Mesh(nareGeo, beakTipMat);
-      nare.position.set(sx * 0.011, 0.01, 0.026);
+      nare.position.set(sx * 0.009, 0.009, 0.024);
       this.beakUpper.add(nare);
     }
 
     const lowerGeo = this.trackGeo(buildCurvedBeakGeometry(false));
-    this.beakLower.position.set(0, -0.004, 0.102);
+    this.beakLower.position.set(0, -0.004, 0.094);
     this.beakLower.add(new THREE.Mesh(lowerGeo, beakTipMat));
     const lBase = new THREE.Mesh(upperBaseGeo, beakBaseMat);
-    lBase.position.set(0, -0.005, 0.015);
-    lBase.scale.set(0.92, 0.48, 1.38);
+    lBase.position.set(0, -0.004, 0.014);
+    lBase.scale.set(0.88, 0.45, 1.35);
     this.beakLower.add(lBase);
 
-    const tongueGeo = this.trackGeo(new THREE.ConeGeometry(0.011, 0.056, 6));
+    const tongueGeo = this.trackGeo(new THREE.ConeGeometry(0.009, 0.052, 6));
     tongueGeo.rotateX(Math.PI * 0.5);
     tongueGeo.scale(1.0, 0.45, 1.0);
     const tongue = new THREE.Mesh(tongueGeo, mouthMat);
-    tongue.position.set(0, 0.002, 0.036);
+    tongue.position.set(0, 0.002, 0.034);
     this.beakLower.add(tongue);
 
     this.headPivot.add(this.beakUpper, this.beakLower);
     this.birdGroup.add(this.headPivot);
 
-    // Graduated 5-feather spotted tail fan with raised 3D central rachis quill ridges
-    this.tailPivot.position.set(0, 0.088, -0.175);
+    // Graduated 5-feather long slender spotted tail fan with raised 3D central rachis quill ridges
+    this.tailPivot.position.set(0, 0.092, -0.195);
     const tailSpecs: Array<[number, number, number, number]> = [
-      [0.0, 0.44, 0.058, 0.007],   // Central long slender rectrix
-      [-0.02, 0.405, 0.054, 0.003],
-      [0.02, 0.405, 0.054, 0.003],
-      [-0.036, 0.355, 0.05, 0.0], // Outer shorter graduated feathers
-      [0.036, 0.355, 0.05, 0.0],
+      [0.0, 0.48, 0.044, 0.006],   // Central long slender rectrix
+      [-0.014, 0.44, 0.04, 0.002],
+      [0.014, 0.44, 0.04, 0.002],
+      [-0.026, 0.385, 0.036, 0.0], // Outer shorter graduated feathers
+      [0.026, 0.385, 0.036, 0.0],
     ];
     const rachisGeo = this.trackGeo(
       buildTaperedBranchGeometry(
@@ -2186,8 +2186,8 @@ export class CuckooDirector {
           new THREE.Vector3(0, -0.008, -0.2),
           new THREE.Vector3(0, -0.028, -0.39),
         ]),
-        0.0042,
-        0.0014,
+        0.0036,
+        0.0012,
         7,
         5,
         0.2,
@@ -2195,7 +2195,7 @@ export class CuckooDirector {
       )
     );
     for (const [tx, len, wid, ty] of tailSpecs) {
-      const fGeo = this.trackGeo(buildFeatherBladeGeometry(len, wid, 0.032));
+      const fGeo = this.trackGeo(buildFeatherBladeGeometry(len, wid, 0.028));
       const fMesh = new THREE.Mesh(fGeo, tailMat);
       fMesh.position.set(tx, ty, 0);
       fMesh.userData.baseYaw = -tx * 2.2;
@@ -2209,54 +2209,54 @@ export class CuckooDirector {
     }
     this.birdGroup.add(this.tailPivot);
 
-    // Multi-tiered anatomical wings (sleek shoulder dome + 3 staggered covert shells + alula + secondaries + 6 pointed primaries!)
-    const shoulderGeo = this.trackGeo(new THREE.SphereGeometry(0.082, 12, 10));
-    const lesserCovertGeo = this.trackGeo(buildCovertShellGeometry(0.145, 0.09, 0.02));
-    const medCovertGeo = this.trackGeo(buildCovertShellGeometry(0.195, 0.094, 0.028));
-    const secCovertGeo = this.trackGeo(buildCovertShellGeometry(0.245, 0.088, 0.036));
-    const alulaGeo = this.trackGeo(buildFeatherBladeGeometry(0.11, 0.028, 0.014));
-    const primaryGeo = this.trackGeo(buildFeatherBladeGeometry(0.33, 0.045, 0.032));
+    // Multi-tiered anatomical wings folded tightly along sleek flanks (shoulder + 3 coverts + alula + 6 pointed primaries)
+    const shoulderGeo = this.trackGeo(new THREE.SphereGeometry(0.058, 12, 10));
+    const lesserCovertGeo = this.trackGeo(buildCovertShellGeometry(0.15, 0.064, 0.014));
+    const medCovertGeo = this.trackGeo(buildCovertShellGeometry(0.2, 0.068, 0.018));
+    const secCovertGeo = this.trackGeo(buildCovertShellGeometry(0.26, 0.064, 0.024));
+    const alulaGeo = this.trackGeo(buildFeatherBladeGeometry(0.11, 0.021, 0.01));
+    const primaryGeo = this.trackGeo(buildFeatherBladeGeometry(0.36, 0.035, 0.024));
 
     const buildWing = (pivot: THREE.Group, sx: number) => {
-      pivot.position.set(sx * 0.072, 0.158, 0.032);
+      pivot.position.set(sx * 0.048, 0.14, 0.03);
 
-      // Rounded shoulder scapular cushion hugging sleek flank
+      // Sleek shoulder scapular cushion hugging narrow flank
       const shoulder = new THREE.Mesh(shoulderGeo, slateMat);
-      shoulder.scale.set(0.46, 0.68, 1.32);
-      shoulder.position.set(sx * 0.012, -0.01, -0.042);
+      shoulder.scale.set(0.36, 0.54, 1.38);
+      shoulder.position.set(sx * 0.008, -0.008, -0.042);
       shoulder.rotation.x = -0.22;
       pivot.add(shoulder);
 
       // Layered curved lesser & median wing coverts for real shingled silhouette
       const lesser = new THREE.Mesh(lesserCovertGeo, slateMat);
-      lesser.position.set(sx * 0.016, 0.02, -0.005);
-      lesser.rotation.set(-0.2, sx * 0.08, -sx * 0.22);
+      lesser.position.set(sx * 0.011, 0.016, -0.006);
+      lesser.rotation.set(-0.2, sx * 0.06, -sx * 0.2);
       pivot.add(lesser);
 
       const median = new THREE.Mesh(medCovertGeo, darkSlateMat);
-      median.position.set(sx * 0.023, 0.012, -0.018);
-      median.rotation.set(-0.24, sx * 0.11, -sx * 0.23);
+      median.position.set(sx * 0.016, 0.01, -0.02);
+      median.rotation.set(-0.24, sx * 0.09, -sx * 0.2);
       pivot.add(median);
 
       const covert = new THREE.Mesh(secCovertGeo, darkSlateMat);
-      covert.position.set(sx * 0.024, 0.0, -0.036);
-      covert.rotation.set(-0.26, sx * 0.14, -sx * 0.21);
+      covert.position.set(sx * 0.017, 0.0, -0.038);
+      covert.rotation.set(-0.26, sx * 0.11, -sx * 0.19);
       pivot.add(covert);
 
       // Crisp leading-edge alula feather tuft
       const alula = new THREE.Mesh(alulaGeo, primaryMat);
-      alula.position.set(sx * 0.032, 0.012, -0.012);
-      alula.rotation.set(-0.18, sx * 0.18, -sx * 0.34);
+      alula.position.set(sx * 0.022, 0.01, -0.014);
+      alula.rotation.set(-0.18, sx * 0.15, -sx * 0.3);
       pivot.add(alula);
 
       // 6 sleek falcon-like pointed primary flight feathers fanning cleanly toward the rump
       for (let i = 0; i < 6; i++) {
         const u = i / 5;
         const pBlade = new THREE.Mesh(primaryGeo, i < 2 ? darkSlateMat : primaryMat);
-        const pLenScale = 0.72 + (1 - u) * 0.36;
+        const pLenScale = 0.74 + (1 - u) * 0.34;
         pBlade.scale.set(1.0, 1.0, pLenScale);
-        pBlade.position.set(sx * (0.018 + u * 0.015), 0.008 - u * 0.032, -0.07 - u * 0.022);
-        pBlade.rotation.set(-0.25 - u * 0.085, sx * (0.05 + u * 0.21), -sx * (0.14 + u * 0.15));
+        pBlade.position.set(sx * (0.012 + u * 0.01), 0.006 - u * 0.024, -0.074 - u * 0.022);
+        pBlade.rotation.set(-0.25 - u * 0.08, sx * (0.04 + u * 0.17), -sx * (0.12 + u * 0.13));
         pivot.add(pBlade);
       }
 
@@ -2677,15 +2677,15 @@ export class CuckooDirector {
     this.beakUpper.rotation.x = -callPulse * 0.42;
     this.beakLower.rotation.x = callPulse * 0.38;
     this.tailPivot.rotation.x = 0.08 + callPulse * 0.48 + Math.sin(t * 1.9) * 0.04;
-    this.wingLPivot.rotation.z = -0.04 - callPulse * 0.32 - hopWingLift;
-    this.wingRPivot.rotation.z = 0.04 + callPulse * 0.32 + hopWingLift;
+    this.wingLPivot.rotation.z = -0.015 - callPulse * 0.3 - hopWingLift;
+    this.wingRPivot.rotation.z = 0.015 + callPulse * 0.3 + hopWingLift;
 
     // Gentle living breathing + throat puff + tail-feather fan spread on every call
-    const breath = 1 + Math.sin(t * 3.2) * 0.022;
+    const breath = 1 + Math.sin(t * 3.2) * 0.016;
     this.throatPivot.scale.set(
-      1 + callPulse * 0.12,
-      1 + callPulse * 0.08,
-      1 + callPulse * 0.14
+      1 + callPulse * 0.09,
+      1 + callPulse * 0.06,
+      1 + callPulse * 0.1
     );
     if (this.bellyMesh) {
       this.bellyMesh.scale.set(breath, breath, 1.0);

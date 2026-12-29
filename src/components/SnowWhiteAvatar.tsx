@@ -5,6 +5,7 @@ import {
   SNOW_WHITE_NAME,
   SNOW_WHITE_UI,
   formatSnowWhiteMessage,
+  getSpeakerName,
 } from '../game/story.ts';
 import type { Language, Player, SnowWhiteMessage, SnowWhiteMood } from '../game/types.ts';
 
@@ -1359,7 +1360,12 @@ export function SnowWhiteMessagesModal({
             <p className="truncate text-[11px] text-[#bfa988]">
               {snowWhiteSide === 'light' ? ui.whiteRole : ui.blackRole}
             </p>
-            <p className="mt-2 text-xs leading-relaxed text-[#f6ead3]">
+            {latest && latest.speaker && latest.speaker !== 'snow-white' && (
+              <p className="mt-1.5 font-display text-[12px] font-semibold text-[#cbe08f]">
+                {getSpeakerName(latest, language)}
+              </p>
+            )}
+            <p className={`${latest && latest.speaker && latest.speaker !== 'snow-white' ? 'mt-0.5' : 'mt-2'} text-xs leading-relaxed text-[#f6ead3]`}>
               {latest ? `“${formatSnowWhiteMessage(latest, language)}”` : ui.emptyLog}
             </p>
             {latest && (onSpeakLatest || onToggleVoice) && (
@@ -1432,31 +1438,44 @@ export function SnowWhiteMessagesModal({
             <p className="text-[10px] uppercase tracking-wider text-[#ab9576]">
               {ui.historyLabel}
             </p>
-            {recent.slice(1, 14).map((msg) => (
-              <div
-                key={msg.id}
-                className="border-l-2 border-[#d9b166]/35 pl-2.5 text-[11px] leading-snug text-[#d6c3a5]"
-              >
-                <div className="mb-0.5 flex items-center gap-1.5 text-[10px] text-[#ab9576]">
-                  {msg.moveNumber > 0 && (
-                    <span className="font-mono-tabular">{ui.movePrefix(msg.moveNumber)}</span>
-                  )}
-                  {msg.dwarfId && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{DWARF_NAMES[language][msg.dwarfId]}</span>
-                    </>
-                  )}
-                  {msg.notation && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular text-[#d9b166]">{msg.notation}</span>
-                    </>
-                  )}
+            {recent.slice(1, 14).map((msg) => {
+              const isDwarfSpeaker = Boolean(msg.speaker && msg.speaker !== 'snow-white');
+              return (
+                <div
+                  key={msg.id}
+                  className={`border-l-2 pl-2.5 text-[11px] leading-snug text-[#d6c3a5] ${
+                    isDwarfSpeaker ? 'border-[#b9cf7b]/55' : 'border-[#d9b166]/35'
+                  }`}
+                >
+                  <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#ab9576]">
+                    {isDwarfSpeaker && (
+                      <span className="font-semibold text-[#cbe08f]">
+                        {getSpeakerName(msg, language)}
+                      </span>
+                    )}
+                    {msg.moveNumber > 0 && (
+                      <>
+                        {isDwarfSpeaker && <span aria-hidden="true">·</span>}
+                        <span className="font-mono-tabular">{ui.movePrefix(msg.moveNumber)}</span>
+                      </>
+                    )}
+                    {!isDwarfSpeaker && msg.dwarfId && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{DWARF_NAMES[language][msg.dwarfId]}</span>
+                      </>
+                    )}
+                    {msg.notation && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tabular text-[#d9b166]">{msg.notation}</span>
+                      </>
+                    )}
+                  </div>
+                  <p>{formatSnowWhiteMessage(msg, language)}</p>
                 </div>
-                <p>{formatSnowWhiteMessage(msg, language)}</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

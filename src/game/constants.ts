@@ -41,6 +41,7 @@ export const NODE_LABELS: ReadonlyArray<string> = NODE_GRID_COORDS.map(
 
 // Board spacing in 3D world units
 export const BOARD_GRID_STEP = 1.15;
+export const PIECE_RADIUS = 0.388; // outer radius of carved wooden game pieces (diameter = 0.776)
 export const GROUND_Y = -0.068; // woodland clearing meadow ground plane height
 export const BOARD_SURFACE_Y = 0.36; // top face of inlaid wood playfield
 export const BOARD_HALF_SIZE = 4.18; // wider bright wood margin around outer line (±3.45 -> 0.73 margin)

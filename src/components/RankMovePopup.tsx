@@ -417,7 +417,7 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
         aria-label={c.rankTitle(move.rank, move.notation)}
         style={typeof window !== 'undefined' && window.innerWidth >= 640 ? popupStyle : undefined}
         onClick={(e) => e.stopPropagation()}
-        className="w-[calc(100vw-24px)] max-w-[490px] rounded-xl border border-[#dab986]/45 bg-[#17110c]/96 p-3 text-[#efe0c4] shadow-2xl sm:fixed"
+        className="w-[calc(100vw-24px)] max-w-[490px] rounded-xl border border-[#dab986]/45 bg-[#140e09]/80 p-3 text-[#f5ebda] shadow-2xl [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] sm:fixed"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-2 border-b border-[#dab986]/20 pb-2">
@@ -445,7 +445,7 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-[#cbb593]">{reasonLabel}</p>
+              <p className="text-[11px] text-[#dbc7a6]">{reasonLabel}</p>
             </div>
           </div>
           <button
@@ -462,7 +462,7 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
         <div className="mt-2.5 flex flex-col gap-3 sm:flex-row">
           {/* Mini SVG Board Schematic */}
           <div className="shrink-0 self-center sm:self-start">
-            <div className="rounded-lg border border-[#dab986]/25 bg-[#241a12] p-1.5 shadow-inner">
+            <div className="rounded-lg border border-[#dab986]/30 bg-[#1f160f]/75 p-1.5 shadow-inner">
               <svg
                 width={svgSize}
                 height={svgSize}
@@ -702,18 +702,18 @@ export const RankMovePopup: React.FC<RankMovePopupProps> = ({
         )}
 
         {/* Factor breakdown */}
-        <div className="mt-1.5 rounded bg-black/30 px-2 py-1.5">
-          <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-wide text-[#cbb593]">
+        <div className="mt-1.5 rounded bg-[#0d0906]/45 px-2 py-1.5">
+          <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-wide text-[#dac6a5]">
             {c.breakdownTitle}
           </div>
           <div className="grid grid-cols-3 gap-x-2.5 gap-y-0.5 font-mono-tabular text-[9.5px]">
           {FACTOR_KEYS.map((key) => {
             const val = move.breakdown[key];
             const cls =
-              val > 0 ? 'text-[#86e39d]' : val < 0 ? 'text-[#f2957e]' : 'text-[#7f705c]';
+              val > 0 ? 'text-[#8ce8a3]' : val < 0 ? 'text-[#f59d87]' : 'text-[#a3937d]';
             return (
               <div key={key} className="flex items-center justify-between gap-1">
-                <span className="truncate font-sans text-[#c7b18e]">{factorLabels[key]}</span>
+                <span className="truncate font-sans text-[#d6c2a0]">{factorLabels[key]}</span>
                 <span className={cls}>{fmtSigned(val)}</span>
               </div>
             );

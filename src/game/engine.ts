@@ -65,6 +65,7 @@ import {
   saveStats,
 } from './storage.ts';
 import { textureCache } from './textures.ts';
+import { DWARF_SITUATION_INDEX } from './story.ts';
 import type {
   AiCalcEvent,
   AiEventKind,
@@ -73,6 +74,7 @@ import type {
   CameraPresetId,
   Difficulty,
   DwarfId,
+  DwarfSituation,
   GameMode,
   GameMove,
   GameState,
@@ -389,6 +391,20 @@ export class MorrisEngine {
   private lastNearlyTrappedMoveNum = -99;
   private lastGiantSpeechMs = -99999;
   private pendingDesperationSpeech = false;
+  private readonly dwarfVoiceRotation: DwarfId[] = [
+    'doc',
+    'grumpy',
+    'happy',
+    'sleepy',
+    'bashful',
+    'sneezy',
+    'dopey',
+  ];
+  private dwarfVoiceCursor = 0;
+  private lastSpokenDwarf: DwarfId | null = null;
+  private lastDwarfRemarkMove = -10;
+  private lastClickedDwarf: DwarfId | null = null;
+  private lastClickedDwarfIdx = 0;
 
   // Bound event listeners
   private boundPointerDown: (e: PointerEvent) => void;
@@ -553,6 +569,9 @@ export class MorrisEngine {
         if (!this.pendingGrumpyAnger || this.disposed) return;
         this.pendingGrumpyAnger = false;
         this.pushSnowWhiteMessage('grumpyAnger', 'surprised', 'grumpy');
+        if (this.showCharacters) {
+          this.pushDwarfRemark('grumpy', 'pressure', 'surprised');
+        }
         this.emitSnapshot();
       };
       this.characterDirector.onPieceHopLand = (player, slotIndex) => {
@@ -628,6 +647,7 @@ export class MorrisEngine {
             if (this.showCharacters && nowMs - this.lastGiantSpeechMs >= 22000) {
               this.lastGiantSpeechMs = nowMs;
               this.pushSnowWhiteMessage('giantSteps', 'surprised');
+              this.pushDwarfRemark(this.pickRotatingDwarf('sneezy'), 'pressure', 'surprised');
               this.emitSnapshot();
             }
           },
@@ -2321,7 +2341,7 @@ export class MorrisEngine {
         map: shadowTex,
         color: 0xffffff,
         transparent: true,
-        opacity: 0.46,
+        opacity: 0.22,
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
@@ -2340,7 +2360,7 @@ export class MorrisEngine {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.36,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -2360,7 +2380,7 @@ export class MorrisEngine {
         map: this.getRankBadgeTexture(i + 1),
         color: 0xffffff,
         transparent: true,
-        opacity: 0.98,
+        opacity: 0.50,
         side: THREE.DoubleSide,
         depthTest: true,
         depthWrite: false,
@@ -2393,7 +2413,7 @@ export class MorrisEngine {
       const mat = new THREE.LineBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.34,
         depthWrite: false,
       });
       this.extraMaterials.push(mat);
@@ -2494,19 +2514,19 @@ export class MorrisEngine {
       shadow.visible = !hasPieceHere;
       shadow.position.y = surfY + 0.011;
       shadow.scale.set(scale * 1.06, 1, scale * 1.06);
-      shMat.opacity = isBest ? 0.56 : 0.34 + rm.norm * 0.18;
+      shMat.opacity = isBest ? 0.24 : 0.13 + rm.norm * 0.08;
 
       ring.visible = true;
       ring.position.y = surfY + hoverLift;
       ring.scale.set(scale, 1, scale);
       ring.renderOrder = isBest ? 13 : 10 + Math.round(rm.norm * 2);
       rMat.color.set(rm.colorHex);
-      rMat.opacity = isBest ? 0.96 : 0.56 + rm.norm * 0.34;
+      rMat.opacity = isBest ? 0.44 : 0.20 + rm.norm * 0.18;
 
       sprite.visible = true;
       sMat.map = this.getRankBadgeTexture(rm.rank);
       sMat.color.set(rm.colorHex);
-      sMat.opacity = isBest ? 1.0 : 0.86 + rm.norm * 0.14;
+      sMat.opacity = isBest ? 0.58 : 0.36 + rm.norm * 0.18;
       sMat.depthTest = !hasPieceHere;
       sMat.needsUpdate = true;
       const badgeSize = isBest ? 0.68 : 0.52 + rm.norm * 0.10;
@@ -2551,9 +2571,9 @@ export class MorrisEngine {
       const matchesSelected = this.selectedNode === null || this.selectedNode === fromIdx;
       mat.opacity = matchesSelected
         ? rm.rank === 1
-          ? 0.96
-          : 0.36 + rm.norm * 0.48
-        : 0.14;
+          ? 0.48
+          : 0.16 + rm.norm * 0.24
+        : 0.07;
       line.renderOrder = rm.rank === 1 ? 15 : 11 + Math.round(rm.norm * 3);
       line.visible = true;
     }
@@ -2746,11 +2766,26 @@ export class MorrisEngine {
         return;
       }
     }
-    if (!this.isHumanTurn() || this.aiThinking) return;
-    const node = this.raycastNode(e);
+    const canPlayHuman = this.isHumanTurn() && !this.aiThinking;
+    const node = canPlayHuman ? this.raycastNode(e) : null;
     if (node !== null) {
       this.handleNodeClick(node);
-    } else if (this.selectedNode !== null) {
+      return;
+    }
+    if (this.showCharacters && this.characterDirector && this.renderer && this.camera) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const clickedDwarf = this.characterDirector.pickDwarfAtRay(this.raycaster);
+        if (clickedDwarf !== null) {
+          this.triggerDwarfClickRemark(clickedDwarf);
+          return;
+        }
+      }
+    }
+    if (canPlayHuman && this.selectedNode !== null) {
       this.selectedNode = null;
       this.refreshVisualMarkers();
       this.emitSnapshot();
@@ -2930,6 +2965,21 @@ export class MorrisEngine {
           woodAudio.playPlace();
           this.showMoveDirectionCoords(notation, useDwarfs ? 1650 : 1500);
         }, piece && useDwarfs ? piece : undefined);
+        const moveNum = nextState.moveHistory.length;
+        if (
+          useDwarfs &&
+          !nextState.pendingCapture &&
+          nextState.winner === null &&
+          nextState.drawReason === null &&
+          moveNum - this.lastDwarfRemarkMove >= 3
+        ) {
+          this.pushDwarfRemark(
+            primaryDwarf ?? this.pickRotatingDwarf(),
+            'action',
+            'placing',
+            notation
+          );
+        }
       } else {
         if (piece) {
           piece.node = move.to;
@@ -2982,6 +3032,21 @@ export class MorrisEngine {
           woodAudio.playMove(isFly);
           this.showMoveDirectionCoords(notation, useDwarfs ? (isFly ? 1950 : 1650) : 1500);
         }, piece && useDwarfs ? piece : undefined);
+        const moveNum = nextState.moveHistory.length;
+        if (
+          useDwarfs &&
+          !nextState.pendingCapture &&
+          nextState.winner === null &&
+          nextState.drawReason === null &&
+          moveNum - this.lastDwarfRemarkMove >= 3
+        ) {
+          this.pushDwarfRemark(
+            primaryDwarf ?? this.pickRotatingDwarf(),
+            'action',
+            isFly ? 'throwing' : 'moving',
+            notation
+          );
+        }
       } else {
         if (piece) {
           piece.node = move.to;
@@ -3066,15 +3131,22 @@ export class MorrisEngine {
           this.pendingDesperationSpeech = true;
           this.pushSnowWhiteMessage('desperation', 'desperate', undefined, notation);
           this.characterDirector?.setMood('desperate', 4.6);
+          if (this.showCharacters && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(this.pickRotatingDwarf('doc'), 'pressure', 'desperate', notation);
+          }
         } else if (grumpyStrikes && this.showCharacters && !droppedToFlying) {
           this.pendingGrumpyAnger = true;
         } else {
-          this.pushSnowWhiteMessage(
-            'playerCapture',
-            'surprised',
-            this.characterDirector?.pickNextDwarfId(),
-            notation
-          );
+          const capDwarf = this.characterDirector?.pickNextDwarfId();
+          this.pushSnowWhiteMessage('playerCapture', 'surprised', capDwarf, notation);
+          if (this.showCharacters && !gameEndedNow && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(
+              this.pickRotatingDwarf(capDwarf),
+              'pressure',
+              'surprised',
+              notation
+            );
+          }
         }
       }
     }
@@ -3087,6 +3159,9 @@ export class MorrisEngine {
       nextState.rules.allowFlying
     ) {
       this.pushSnowWhiteMessage('flyingStart', 'throwing');
+      if (this.showCharacters) {
+        this.pushDwarfRemark(this.pickRotatingDwarf('dopey'), 'action', 'throwing');
+      }
     }
 
     if (move.type !== 'capture' && nextState.lastMillLines.length > 0 && nextState.pendingCapture) {
@@ -3108,6 +3183,14 @@ export class MorrisEngine {
           primaryDwarf,
           notation
         );
+        if (this.showCharacters) {
+          this.pushDwarfRemark(
+            this.pickRotatingDwarf(primaryDwarf ?? 'happy'),
+            'advantage',
+            'mill',
+            notation
+          );
+        }
       } else {
         this.characterDirector?.triggerOpponentReaction('mill');
         const nowDesperate = this.computeSnowWhiteDesperate(nextState);
@@ -3117,8 +3200,14 @@ export class MorrisEngine {
           this.pendingDesperationSpeech = true;
           this.pushSnowWhiteMessage('desperation', 'desperate', undefined, notation);
           this.characterDirector?.setMood('desperate', 4.6);
+          if (this.showCharacters && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(this.pickRotatingDwarf('grumpy'), 'pressure', 'desperate', notation);
+          }
         } else {
           this.pushSnowWhiteMessage('playerMill', 'surprised', undefined, notation);
+          if (this.showCharacters && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(this.pickRotatingDwarf(), 'pressure', 'surprised', notation);
+          }
         }
       }
     }
@@ -3171,6 +3260,9 @@ export class MorrisEngine {
         ) {
           this.lastTakingLeadMoveNum = moveNum;
           this.pushSnowWhiteMessage('takingLead', 'mill', undefined, notation);
+          if (this.showCharacters && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(this.pickRotatingDwarf('doc'), 'advantage', 'mill', notation);
+          }
         }
       } else if (
         isSnowWhiteMove &&
@@ -3207,6 +3299,9 @@ export class MorrisEngine {
         if (blockedMill) {
           this.lastMillBlockedMoveNum = moveNum;
           this.pushSnowWhiteMessage('millBlocked', 'surprised', undefined, notation);
+          if (this.showCharacters && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(this.pickRotatingDwarf('bashful'), 'action', 'surprised', notation);
+          }
         }
       } else if (
         !isSnowWhiteMove &&
@@ -3228,6 +3323,9 @@ export class MorrisEngine {
         if (legalSlides >= 1 && legalSlides <= 2) {
           this.lastNearlyTrappedMoveNum = moveNum;
           this.pushSnowWhiteMessage('nearlyTrapped', 'surprised', undefined, notation);
+          if (this.showCharacters && moveNum - this.lastDwarfRemarkMove >= 2) {
+            this.pushDwarfRemark(this.pickRotatingDwarf(), 'pressure', 'surprised', notation);
+          }
         }
       }
     }
@@ -3258,13 +3356,22 @@ export class MorrisEngine {
       if (nextState.winner === snowWhiteSide) {
         this.characterDirector?.setGameEnd('win');
         this.pushSnowWhiteMessage('win', 'win');
+        if (this.showCharacters) {
+          this.pushDwarfRemark(this.pickRotatingDwarf('happy'), 'advantage', 'win');
+        }
       } else if (nextState.winner !== null) {
         this.characterDirector?.setGameEnd('lose');
         this.pushSnowWhiteMessage('lose', 'lose');
+        if (this.showCharacters) {
+          this.pushDwarfRemark(this.pickRotatingDwarf('doc'), 'pressure', 'lose');
+        }
         window.setTimeout(() => woodAudio.playDwarfsApplauseAndWhistle(), 320);
       } else {
         this.characterDirector?.setGameEnd('draw');
         this.pushSnowWhiteMessage('draw', 'draw');
+        if (this.showCharacters) {
+          this.pushDwarfRemark(this.pickRotatingDwarf('sleepy'), 'action', 'draw');
+        }
       }
     }
 
@@ -3590,7 +3697,7 @@ export class MorrisEngine {
           const spread = 1.05 + bobWave * 0.055;
           shadow.position.y = surfY + 0.011;
           shadow.scale.set(baseScale * spread, 1, baseScale * spread);
-          shMat.opacity = (i === this.rankTopNode ? 0.56 : 0.42) - bobWave * 0.08;
+          shMat.opacity = (i === this.rankTopNode ? 0.24 : 0.16) - bobWave * 0.035;
         }
       }
       if (this.rankTopNode >= 0 && this.rankTopNode < this.rankRings.length) {
@@ -3886,6 +3993,10 @@ export class MorrisEngine {
     this.lastMillBlockedMoveNum = -99;
     this.lastNearlyTrappedMoveNum = -99;
     this.pendingDesperationSpeech = false;
+    this.lastDwarfRemarkMove = -10;
+    this.lastSpokenDwarf = null;
+    this.lastClickedDwarf = null;
+    this.lastClickedDwarfIdx = 0;
     this.pushSnowWhiteMessage('welcome', 'welcome');
     this.characterDirector?.cancelAllTasks();
     this.characterDirector?.setDesperate(false);
@@ -4069,6 +4180,83 @@ export class MorrisEngine {
       this.snowWhiteMessages.shift();
     }
     return msgId;
+  }
+
+  private pickRotatingDwarf(preferred?: DwarfId): DwarfId {
+    if (preferred && preferred !== this.lastSpokenDwarf) {
+      this.lastSpokenDwarf = preferred;
+      return preferred;
+    }
+    let candidate = this.dwarfVoiceRotation[this.dwarfVoiceCursor % this.dwarfVoiceRotation.length];
+    this.dwarfVoiceCursor = (this.dwarfVoiceCursor + 1) % this.dwarfVoiceRotation.length;
+    if (candidate === this.lastSpokenDwarf) {
+      candidate = this.dwarfVoiceRotation[this.dwarfVoiceCursor % this.dwarfVoiceRotation.length];
+      this.dwarfVoiceCursor = (this.dwarfVoiceCursor + 1) % this.dwarfVoiceRotation.length;
+    }
+    this.lastSpokenDwarf = candidate;
+    return candidate;
+  }
+
+  private computeCurrentDwarfSituation(): DwarfSituation {
+    const s = this.gameState;
+    const swSide = this.getSnowWhiteSide();
+    const oppSide: Player = OPPONENT[swSide];
+    if (s.winner === swSide) return 'advantage';
+    if (s.winner !== null) return 'pressure';
+    if (this.isSnowWhiteDesperate) return 'pressure';
+    const swTotal = s.unplaced[swSide] + s.onBoard[swSide];
+    const oppTotal = s.unplaced[oppSide] + s.onBoard[oppSide];
+    if (swTotal - oppTotal >= 1) return 'advantage';
+    if (oppTotal - swTotal >= 1) return 'pressure';
+    return 'action';
+  }
+
+  private pushDwarfRemark(
+    dwarfId: DwarfId,
+    situation: DwarfSituation,
+    mood: SnowWhiteMood,
+    notation?: string,
+    recordCooldown = true
+  ): number {
+    const msgId = this.nextStoryMsgId++;
+    if (recordCooldown) {
+      this.lastDwarfRemarkMove = this.gameState.moveHistory.length;
+    }
+    this.lastSpokenDwarf = dwarfId;
+    this.snowWhiteMessages.push({
+      id: msgId,
+      moveNumber: this.gameState.moveHistory.length,
+      mood,
+      key: 'dwarfRemark',
+      speaker: dwarfId,
+      dwarfId,
+      dwarfSituation: situation,
+      notation,
+      snowWhiteSide: this.getSnowWhiteSide(),
+      variantIndex: DWARF_SITUATION_INDEX[situation],
+    });
+    if (this.snowWhiteMessages.length > 36) {
+      this.snowWhiteMessages.shift();
+    }
+    return msgId;
+  }
+
+  private triggerDwarfClickRemark(dwarfId: DwarfId): void {
+    const situations: DwarfSituation[] = ['advantage', 'action', 'pressure'];
+    let sit: DwarfSituation;
+    if (this.lastClickedDwarf === dwarfId) {
+      this.lastClickedDwarfIdx = (this.lastClickedDwarfIdx + 1) % 3;
+      sit = situations[this.lastClickedDwarfIdx];
+    } else {
+      sit = this.computeCurrentDwarfSituation();
+      this.lastClickedDwarf = dwarfId;
+      this.lastClickedDwarfIdx = DWARF_SITUATION_INDEX[sit];
+    }
+    const mood: SnowWhiteMood =
+      sit === 'advantage' ? 'mill' : sit === 'pressure' ? 'surprised' : 'placing';
+    this.pushDwarfRemark(dwarfId, sit, mood, undefined, false);
+    woodAudio.playSelect();
+    this.emitSnapshot();
   }
 
   public setSnowWhiteVoiceActive(active: boolean): void {

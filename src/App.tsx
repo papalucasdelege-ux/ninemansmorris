@@ -42,6 +42,7 @@ import {
   DWARF_NAMES,
   DWARF_PROFILES,
   formatSnowWhiteMessage,
+  getSpeakerName,
   SNOW_WHITE_NAME,
   SNOW_WHITE_UI,
 } from './game/story.ts';
@@ -224,6 +225,12 @@ export default function App() {
   const latestSwMsg =
     swMessages && swMessages.length > 0 ? swMessages[swMessages.length - 1] : null;
   const currentDisplayedMsg = activeSpokenMsg ?? latestSwMsg;
+  const activeSpeakerIsDwarf = Boolean(
+    currentDisplayedMsg?.speaker && currentDisplayedMsg.speaker !== 'snow-white'
+  );
+  const activeSpeakerName = currentDisplayedMsg
+    ? getSpeakerName(currentDisplayedMsg, activeLang)
+    : SNOW_WHITE_NAME[activeLang];
   const latestSwText = currentDisplayedMsg ? formatSnowWhiteMessage(currentDisplayedMsg, activeLang) : '';
   const latestSwTextRef = useRef('');
   latestSwTextRef.current = latestSwText;
@@ -737,40 +744,57 @@ export default function App() {
               aria-label={SNOW_WHITE_UI[activeLang].openMessages}
               aria-expanded={storyModalOpen}
               className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-full bg-black transition-all duration-300 hover:scale-105 focus-visible:outline-2 focus-visible:outline-[#d9b166] sm:h-[82px] sm:w-[82px] ${
-                swTalking
+                swTalking && !activeSpeakerIsDwarf
                   ? 'ring-2 ring-[#ffd873]/85 shadow-[0_0_28px_rgba(255,212,102,0.52)]'
                   : storyModalOpen
                     ? 'ring-1 ring-[#ffd56a]/70 shadow-[0_4px_16px_rgba(0,0,0,0.5)]'
                     : 'ring-1 ring-[#d9b166]/40 shadow-[0_4px_14px_rgba(0,0,0,0.45)]'
               }`}
             >
-              <SnowWhitePortrait mood={snapshot.snowWhiteMood} talking={swTalking} />
+              <SnowWhitePortrait
+                mood={snapshot.snowWhiteMood}
+                talking={swTalking && !activeSpeakerIsDwarf}
+              />
             </button>
           </div>
         </header>
       )}
 
-      {/* Live Speech Bubble beneath Snow White's portrait while talking */}
+      {/* Live Speech Bubble beneath Snow White's portrait while Snow White or a Dwarf is speaking */}
       {snapshot &&
         swTalking &&
         !storyModalOpen &&
         !drawerOpen &&
-        latestSwMsg && (
+        currentDisplayedMsg && (
           <button
             type="button"
             onClick={() => {
-              if (latestSwText) speakSnowWhiteLine(latestSwText, activeLang, true);
+              if (latestSwText) {
+                speakSnowWhiteLine(latestSwText, activeLang, true, currentDisplayedMsg);
+              }
             }}
             title={activeLang === 'de' ? 'Anhören' : activeLang === 'fr' ? 'Écouter' : 'Listen'}
-            aria-label={`${SNOW_WHITE_NAME[activeLang]}: ${latestSwText}`}
-            className="hud-surface fixed right-3 top-[92px] z-30 max-w-[min(86vw,290px)] rounded-xl border border-[#ffd873]/55 px-3.5 py-2.5 text-left text-xs leading-relaxed text-[#f7ebd4] shadow-[0_10px_30px_rgba(0,0,0,0.55)] transition-transform hover:scale-[1.02] sm:right-6 sm:top-[108px]"
+            aria-label={`${activeSpeakerName}: ${latestSwText}`}
+            className={`hud-surface fixed right-3 top-[92px] z-30 max-w-[min(86vw,290px)] rounded-xl border px-3.5 py-2.5 text-left text-xs leading-relaxed text-[#f7ebd4] shadow-[0_10px_30px_rgba(0,0,0,0.55)] transition-transform hover:scale-[1.02] sm:right-6 sm:top-[108px] ${
+              activeSpeakerIsDwarf
+                ? 'border-[#b9cf7b]/60'
+                : 'border-[#ffd873]/55'
+            }`}
           >
             <span
               aria-hidden="true"
-              className="absolute -top-1.5 right-6 h-3 w-3 rotate-45 border-l border-t border-[#ffd873]/55 bg-[#120e0b]/95 sm:right-7"
+              className={`absolute -top-1.5 right-6 h-3 w-3 rotate-45 border-l border-t bg-[#120e0b]/95 sm:right-7 ${
+                activeSpeakerIsDwarf
+                  ? 'border-[#b9cf7b]/60'
+                  : 'border-[#ffd873]/55'
+              }`}
             />
-            <span className="block font-display text-[13px] font-semibold text-[#ffd873]">
-              {SNOW_WHITE_NAME[activeLang]}
+            <span
+              className={`block font-display text-[13px] font-semibold ${
+                activeSpeakerIsDwarf ? 'text-[#cbe08f]' : 'text-[#ffd873]'
+              }`}
+            >
+              {activeSpeakerName}
             </span>
             <span className="mt-0.5 block">“{latestSwText}”</span>
           </button>
@@ -782,7 +806,7 @@ export default function App() {
           open={storyModalOpen && !drawerOpen}
           language={activeLang}
           mood={snapshot.snowWhiteMood}
-          talking={swTalking}
+          talking={swTalking && !activeSpeakerIsDwarf}
           voiceEnabled={swVoiceEnabled && soundOn}
           snowWhiteSide={
             snapshot.mode === 'pvai' && snapshot.humanSide === 'dark' ? 'light' : 'dark'
@@ -803,7 +827,10 @@ export default function App() {
             });
           }}
           onSpeakLatest={() => {
-            if (latestSwText) speakSnowWhiteLine(latestSwText, activeLang, true);
+            const msg = latestSwMsgRef.current;
+            if (msg) {
+              speakSnowWhiteLine(formatSnowWhiteMessage(msg, activeLang), activeLang, true, msg);
+            }
           }}
           onClose={() => setStoryModalOpen(false)}
         />

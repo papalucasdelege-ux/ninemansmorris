@@ -250,6 +250,8 @@ export type SnowWhiteMood =
   | 'lose'
   | 'draw';
 
+export type DwarfSituation = 'advantage' | 'action' | 'pressure';
+
 export type SnowWhiteMessageKey =
   | 'welcome'
   | 'thinking'
@@ -268,6 +270,7 @@ export type SnowWhiteMessageKey =
   | 'millBlocked'
   | 'nearlyTrapped'
   | 'giantSteps'
+  | 'dwarfRemark'
   | 'win'
   | 'lose'
   | 'draw';
@@ -283,6 +286,10 @@ export interface SnowWhiteMessage {
   snowWhiteSide?: Player;
   /** Per-event round-robin index so consecutive occurrences of the same event always alternate. */
   variantIndex?: number;
+  /** Speaker identity ('snow-white' by default, or a DwarfId when a dwarf speaks). */
+  speaker?: 'snow-white' | DwarfId;
+  /** Match situation category for dwarf spoken lines. */
+  dwarfSituation?: DwarfSituation;
 }
 
 export interface HudSnapshot {

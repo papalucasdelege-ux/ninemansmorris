@@ -5,6 +5,7 @@ import {
   GROUND_Y,
   NODE_COUNT,
   NODE_WORLD_POS,
+  PIECE_RADIUS,
   STANDARD_EDGES,
   DIAGONAL_EDGES,
 } from './constants.ts';
@@ -1337,12 +1338,12 @@ function createTreeRingTopTexture(): THREE.CanvasTexture {
     ctx.fillStyle = '#3a291b';
     ctx.fillRect(0, 0, size, size);
 
-    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR * 0.92);
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR);
     grad.addColorStop(0.0, '#784e2a');
-    grad.addColorStop(0.28, '#9e6d3e');
-    grad.addColorStop(0.72, '#c89e68');
-    grad.addColorStop(0.89, '#d6b482');
-    grad.addColorStop(0.91, '#4f3825');
+    grad.addColorStop(0.3, '#9e6d3e');
+    grad.addColorStop(0.75, '#c89e68');
+    grad.addColorStop(0.92, '#d6b482');
+    grad.addColorStop(0.94, '#4f3825');
     grad.addColorStop(1.0, '#362518');
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -1350,7 +1351,7 @@ function createTreeRingTopTexture(): THREE.CanvasTexture {
     ctx.fill();
 
     // Wavy concentric annual growth rings
-    for (let r = 8; r < maxR * 0.89; r += 6 + rand() * 3.5) {
+    for (let r = 8; r < maxR * 0.91; r += 6 + rand() * 3.5) {
       ctx.strokeStyle =
         rand() < 0.5 ? 'rgba(92,58,28,0.52)' : 'rgba(62,36,16,0.38)';
       ctx.lineWidth = 1.2 + rand() * 1.4;
@@ -2057,14 +2058,14 @@ export class GardenLabyrinthBoard {
       this.trunkGroup.add(trunk);
     }
 
-    // 2. 24 larger, taller vertical flat-cut tree-stump fields rooted at ground level,
-    //    rising proudly ABOVE the horizontal trunk lines (NO elevated frame around the board!)
+    // 2. 24 vertical flat-cut tree-stump play fields rooted at ground level,
+    //    sized to the exact diameter of the game pieces (PIECE_RADIUS = 0.388)
     const stumpHeight = TRUNK_STUMP_HEIGHT;
     const stumpGeo = new THREE.CylinderGeometry(
-      0.365,
-      0.43,
+      PIECE_RADIUS,
+      PIECE_RADIUS + 0.008,
       stumpHeight,
-      this.isMobile ? 16 : 24
+      this.isMobile ? 20 : 32
     );
     this.bedDynamicGeos.push(stumpGeo);
     const stumpMats = [this.trunkBarkMat, this.trunkRingMat, this.trunkBarkMat];
@@ -2276,7 +2277,7 @@ export class GardenLabyrinthBoard {
       const count = this.isMobile ? 2 : 2 + Math.floor(rand() * 2);
       for (let k = 0; k < count; k++) {
         const ang = clusterAngle + (rand() - 0.5) * 0.75;
-        const r = 0.455 + rand() * 0.07;
+        const r = PIECE_RADIUS + 0.042 + rand() * 0.065;
         const px = wx + Math.cos(ang) * r;
         const pz = wz + Math.sin(ang) * r;
         if (this.minDistToGridLine(px, pz) < 0.15) continue;
