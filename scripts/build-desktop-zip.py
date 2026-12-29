@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -430,17 +431,58 @@ OFFLINE AUDIO & FEATURES:
 """
 
 
+def _zip_now_tuple() -> tuple[int, int, int, int, int, int]:
+    lt = time.localtime()
+    return (max(lt.tm_year, 1980), lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec)
+
+
+def add_dir_entry(zf: zipfile.ZipFile, dir_arcname: str, seen_dirs: set[str]):
+    norm = dir_arcname.rstrip("/") + "/"
+    if norm in seen_dirs:
+        return
+    # Ensure parent directories are emitted first
+    parts = norm.rstrip("/").split("/")
+    for i in range(1, len(parts)):
+        parent = "/".join(parts[:i]) + "/"
+        if parent not in seen_dirs:
+            seen_dirs.add(parent)
+            pzi = zipfile.ZipInfo(parent, date_time=_zip_now_tuple())
+            pzi.create_system = 3
+            pzi.compress_type = zipfile.ZIP_STORED
+            pzi.external_attr = (0o40755 << 16) | 0x10
+            zf.writestr(pzi, b"")
+    seen_dirs.add(norm)
+    zi = zipfile.ZipInfo(norm, date_time=_zip_now_tuple())
+    zi.create_system = 3
+    zi.compress_type = zipfile.ZIP_STORED
+    zi.external_attr = (0o40755 << 16) | 0x10
+    zf.writestr(zi, b"")
+
+
 def add_text_file(zf: zipfile.ZipFile, arcname: str, content: str, executable: bool = False, crlf: bool = False):
     text = content.replace("\r\n", "\n")
     if crlf:
         text = text.replace("\n", "\r\n")
     data = text.encode("utf-8")
-    zi = zipfile.ZipInfo(arcname)
+    zi = zipfile.ZipInfo(arcname, date_time=_zip_now_tuple())
+    zi.create_system = 3
     zi.compress_type = zipfile.ZIP_DEFLATED
-    # Preserve proper POSIX execute bits on Linux scripts
+    # Preserve POSIX permissions in high 16 bits + standard DOS archive attribute in low 16 bits
     mode = 0o100755 if executable else 0o100644
-    zi.external_attr = mode << 16
+    zi.external_attr = (mode << 16) | 0x20
     zf.writestr(zi, data)
+
+
+def add_disk_file(zf: zipfile.ZipFile, full: Path, arcname: str, compress_type: int):
+    st = full.stat()
+    lt = time.localtime(st.st_mtime)
+    dt = (max(lt.tm_year, 1980), lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec)
+    zi = zipfile.ZipInfo(arcname, date_time=dt)
+    zi.create_system = 3
+    zi.compress_type = compress_type
+    zi.external_attr = (0o100644 << 16) | 0x20
+    with open(full, "rb") as fh:
+        zf.writestr(zi, fh.read())
 
 
 def main() -> int:
@@ -465,7 +507,18 @@ def main() -> int:
         tmp_zip = OUT_ZIP.with_suffix(".zip.tmp")
 
         file_count = 0
-        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        seen_dirs: set[str] = set()
+        # Use standard ZIP 2.0 (allowZip64=False) for universal Windows/Linux/macOS extractor compatibility
+        with zipfile.ZipFile(
+            tmp_zip,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=6,
+            allowZip64=False,
+        ) as zf:
+            add_dir_entry(zf, ARCHIVE_ROOT, seen_dirs)
+            add_dir_entry(zf, f"{ARCHIVE_ROOT}/app", seen_dirs)
+
             # 1. Cross-platform launchers & README
             add_text_file(zf, f"{ARCHIVE_ROOT}/Play-Windows.bat", PLAY_WINDOWS_BAT, executable=False, crlf=True)
             add_text_file(zf, f"{ARCHIVE_ROOT}/start-windows.ps1", START_WINDOWS_PS1, executable=False, crlf=True)
@@ -482,6 +535,8 @@ def main() -> int:
                     dirs[:] = []
                     continue
                 dirs[:] = sorted(d for d in dirs if d not in ("downloads", "server-assets"))
+                if rel_dir.parts:
+                    add_dir_entry(zf, f"{ARCHIVE_ROOT}/app/{rel_dir.as_posix()}", seen_dirs)
 
                 for fname in sorted(files):
                     lower_name = fname.lower()
@@ -492,14 +547,22 @@ def main() -> int:
                     if any(rel.startswith(pref) for pref in SKIP_PREFIXES):
                         continue
                     arcname = f"{ARCHIVE_ROOT}/app/{rel}"
-                    # Store already-compressed audio formats without wasting CPU
+                    # Store already-compressed audio/image formats without wasting CPU
                     compress = (
                         zipfile.ZIP_STORED
                         if fname.lower().endswith((".mp3", ".png", ".jpg", ".jpeg", ".webp", ".zip"))
                         else zipfile.ZIP_DEFLATED
                     )
-                    zf.write(full, arcname, compress_type=compress)
+                    add_disk_file(zf, full, arcname, compress)
                     file_count += 1
+
+        # Verify archive CRC & central directory before publishing
+        with zipfile.ZipFile(tmp_zip, "r") as check_zf:
+            bad = check_zf.testzip()
+            if bad is not None:
+                print(f"Error: ZIP integrity check failed on {bad}", file=sys.stderr)
+                tmp_zip.unlink(missing_ok=True)
+                return 1
 
         os.replace(tmp_zip, OUT_ZIP)
         size_mb = OUT_ZIP.stat().st_size / (1024 * 1024)

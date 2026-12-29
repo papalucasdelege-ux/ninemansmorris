@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
   Crown,
   Disc3,
   Download,
+  FolderOpen,
   HelpCircle,
   Leaf,
   Lightbulb,
@@ -17,6 +19,7 @@ import {
   Rainbow,
   Redo2,
   RotateCcw,
+  Save,
   Sparkles,
   Trees,
   Undo2,
@@ -25,6 +28,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { BoardFallback2D } from './components/BoardFallback2D.tsx';
+import { DwarfPortrait } from './components/DwarfPortrait.tsx';
 import { RankMovePopup } from './components/RankMovePopup.tsx';
 import { SideDrawer, type DrawerTab } from './components/SideDrawer.tsx';
 import {
@@ -145,6 +149,12 @@ export default function App() {
   const speechGapTimerRef = useRef<number | null>(null);
   const [activeSpokenMsg, setActiveSpokenMsg] = useState<SnowWhiteMessage | null>(null);
   const prevStoryModalOpenRef = useRef(false);
+  const [saveFeedback, setSaveFeedback] = useState<'saved' | 'loaded' | null>(null);
+  const saveFeedbackTimerRef = useRef<number | null>(null);
+  const suppressSpeechSyncRef = useRef(false);
+
+  const [bundleDownloadPct, setBundleDownloadPct] = useState<number | null>(null);
+  const bundleDownloadBusyRef = useRef(false);
 
   // Only probe for the Linux & Windows download bundle in non-desktop (AI Studio) builds
   useEffect(() => {
@@ -164,13 +174,119 @@ export default function App() {
   }, []);
 
   const triggerDesktopBundleDownload = useCallback(() => {
-    if (__OFFLINE_DESKTOP__ || !canDownloadBundle) return;
-    const a = document.createElement('a');
-    a.href = './api/download-bundle';
-    a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    if (__OFFLINE_DESKTOP__ || !canDownloadBundle || bundleDownloadBusyRef.current) return;
+    bundleDownloadBusyRef.current = true;
+    setBundleDownloadPct(0);
+
+    void (async () => {
+      try {
+        const headRes = await fetch('./api/download-bundle', {
+          method: 'HEAD',
+          cache: 'no-store',
+        });
+        if (!headRes.ok) {
+          throw new Error('Bundle unavailable');
+        }
+        const rawSize =
+          headRes.headers.get('x-bundle-size') || headRes.headers.get('content-length') || '0';
+        const totalSize = Number.parseInt(rawSize, 10);
+        if (!Number.isFinite(totalSize) || totalSize <= 22) {
+          throw new Error('Invalid bundle size');
+        }
+
+        // Download in 2 MiB slices so reverse proxies never truncate the 25+ MB ZIP
+        const CHUNK_BYTES = 2 * 1024 * 1024;
+        const chunks: Uint8Array<ArrayBuffer>[] = [];
+        let received = 0;
+
+        for (let start = 0; start < totalSize; start += CHUNK_BYTES) {
+          const end = Math.min(totalSize - 1, start + CHUNK_BYTES - 1);
+          const expectedLen = end - start + 1;
+          let chunkData: Uint8Array<ArrayBuffer> | null = null;
+
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const res = await fetch(`./api/download-bundle?start=${start}&end=${end}`, {
+                cache: 'no-store',
+              });
+              if (!res.ok) continue;
+              const buf = await res.arrayBuffer();
+              if (buf.byteLength === expectedLen) {
+                chunkData = new Uint8Array(buf);
+                break;
+              }
+            } catch {
+              // Retry transient chunk failure
+            }
+          }
+
+          if (!chunkData) {
+            throw new Error(`Chunk ${start}-${end} failed`);
+          }
+          chunks.push(chunkData);
+          received += chunkData.byteLength;
+          setBundleDownloadPct(Math.min(99, Math.round((received / totalSize) * 100)));
+        }
+
+        if (received !== totalSize || chunks.length === 0) {
+          throw new Error('Incomplete ZIP download');
+        }
+
+        // Verify ZIP local file header signature (PK\x03\x04) at byte 0
+        const first = chunks[0];
+        if (
+          first.length < 4 ||
+          first[0] !== 0x50 ||
+          first[1] !== 0x4b ||
+          first[2] !== 0x03 ||
+          first[3] !== 0x04
+        ) {
+          throw new Error('Invalid ZIP header');
+        }
+
+        // Verify ZIP End of Central Directory signature (PK\x05\x06) across the tail bytes
+        const tailLen = Math.min(totalSize, 65557);
+        const tailProbe = new Uint8Array(tailLen);
+        let tailRemaining = tailLen;
+        for (let ci = chunks.length - 1; ci >= 0 && tailRemaining > 0; ci--) {
+          const ch = chunks[ci];
+          const take = Math.min(ch.length, tailRemaining);
+          tailProbe.set(ch.subarray(ch.length - take), tailRemaining - take);
+          tailRemaining -= take;
+        }
+        let hasEocd = false;
+        for (let i = tailProbe.length - 22; i >= 0; i--) {
+          if (
+            tailProbe[i] === 0x50 &&
+            tailProbe[i + 1] === 0x4b &&
+            tailProbe[i + 2] === 0x05 &&
+            tailProbe[i + 3] === 0x06
+          ) {
+            hasEocd = true;
+            break;
+          }
+        }
+        if (!hasEocd) {
+          throw new Error('Missing ZIP End of Central Directory');
+        }
+
+        setBundleDownloadPct(100);
+        const blob = new Blob(chunks, { type: 'application/zip' });
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = 'Nine-Mens-Morris-Linux-Windows.zip';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      } catch (err) {
+        console.warn('[bundle-download] Verified chunk download failed:', err);
+      } finally {
+        bundleDownloadBusyRef.current = false;
+        window.setTimeout(() => setBundleDownloadPct(null), 900);
+      }
+    })();
   }, [canDownloadBundle]);
 
   // Mount imperative Three.js engine exactly once
@@ -225,9 +341,12 @@ export default function App() {
   const latestSwMsg =
     swMessages && swMessages.length > 0 ? swMessages[swMessages.length - 1] : null;
   const currentDisplayedMsg = activeSpokenMsg ?? latestSwMsg;
-  const activeSpeakerIsDwarf = Boolean(
+  const activeSpeakerDwarfId: DwarfId | null =
     currentDisplayedMsg?.speaker && currentDisplayedMsg.speaker !== 'snow-white'
-  );
+      ? currentDisplayedMsg.speaker
+      : null;
+  const activeSpeakerIsDwarf = activeSpeakerDwarfId !== null;
+  const dwarfIsTalking = swTalking && activeSpeakerIsDwarf;
   const activeSpeakerName = currentDisplayedMsg
     ? getSpeakerName(currentDisplayedMsg, activeLang)
     : SNOW_WHITE_NAME[activeLang];
@@ -341,16 +460,30 @@ export default function App() {
     setActiveSpokenMsg(nextMsg);
     const lang = activeLangRef.current;
     const text = formatSnowWhiteMessage(nextMsg, lang);
+    const upcomingNow = speechQueueRef.current[0];
+    if (upcomingNow?.directionReply && swVoiceEnabledRef.current && soundOnRef.current) {
+      aoedePlayer.preloadDwarfMessage(upcomingNow, lang);
+    }
     speakSnowWhiteLine(text, lang, false, nextMsg, () => {
       engineRef.current?.notifySnowWhiteSpeechCompleted(nextMsg.id);
       if (speechGapTimerRef.current !== null) {
         window.clearTimeout(speechGapTimerRef.current);
       }
+      const upcoming = speechQueueRef.current[0];
+      // Tight cue when a dwarf answers Snow White's piece-setting direction;
+      // more relaxed, casual pause for all other dwarf remarks and general chatter.
+      const gapMs = upcoming?.directionReply
+        ? 90
+        : upcoming?.key === 'dwarfRemark'
+          ? 520
+          : nextMsg.key === 'dwarfRemark' && !nextMsg.directionReply
+            ? 380
+            : 220;
       speechGapTimerRef.current = window.setTimeout(() => {
         speechGapTimerRef.current = null;
         speechBusyRef.current = false;
         drainSpeechQueueRef.current();
-      }, 180);
+      }, gapMs);
     });
   };
 
@@ -358,6 +491,12 @@ export default function App() {
   useEffect(() => {
     if (!swMessages || swMessages.length === 0) return;
     const highestId = swMessages[swMessages.length - 1].id;
+    // After loading a saved game, sync cursor without replaying historical lines
+    if (suppressSpeechSyncRef.current) {
+      suppressSpeechSyncRef.current = false;
+      lastEnqueuedMsgIdRef.current = highestId;
+      return;
+    }
     // Detect match reset (e.g. New Game cleared message history)
     if (highestId < lastEnqueuedMsgIdRef.current) {
       activeSpeechTokenRef.current++;
@@ -466,8 +605,57 @@ export default function App() {
       if (speechGapTimerRef.current !== null) {
         window.clearTimeout(speechGapTimerRef.current);
       }
+      if (saveFeedbackTimerRef.current !== null) {
+        window.clearTimeout(saveFeedbackTimerRef.current);
+      }
     };
   }, []);
+
+  const flashSaveFeedback = useCallback((kind: 'saved' | 'loaded') => {
+    setSaveFeedback(kind);
+    if (saveFeedbackTimerRef.current !== null) {
+      window.clearTimeout(saveFeedbackTimerRef.current);
+    }
+    saveFeedbackTimerRef.current = window.setTimeout(() => {
+      setSaveFeedback(null);
+      saveFeedbackTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  const handleSaveGame = useCallback(() => {
+    const ok = engineRef.current?.saveGame() ?? false;
+    if (ok) {
+      flashSaveFeedback('saved');
+    }
+  }, [flashSaveFeedback]);
+
+  const handleLoadGame = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    activeSpeechTokenRef.current++;
+    if (speechGapTimerRef.current !== null) {
+      window.clearTimeout(speechGapTimerRef.current);
+      speechGapTimerRef.current = null;
+    }
+    if (swTalkTimerRef.current !== null) {
+      window.clearTimeout(swTalkTimerRef.current);
+      swTalkTimerRef.current = null;
+    }
+    aoedePlayer.stop();
+    princessVoice.stop();
+    speechQueueRef.current = [];
+    speechBusyRef.current = false;
+    setSwTalking(false);
+    setActiveSpokenMsg(null);
+    setRankPopup(null);
+    suppressSpeechSyncRef.current = true;
+    const ok = engine.loadGame();
+    if (ok) {
+      flashSaveFeedback('loaded');
+    } else {
+      suppressSpeechSyncRef.current = false;
+    }
+  }, [flashSaveFeedback]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -634,13 +822,18 @@ export default function App() {
                   {!__OFFLINE_DESKTOP__ && canDownloadBundle && (
                     <button
                       type="button"
+                      disabled={bundleDownloadPct !== null}
                       onClick={triggerDesktopBundleDownload}
                       title={t.navDownload}
                       aria-label={t.navDownload}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#e3c284]/35 bg-[#1b140d]/65 px-2 py-0.5 font-sans text-[10px] font-medium tracking-wide text-[#f0dca8] transition hover:border-[#f3d48c]/70 hover:bg-[#2a1e12]/85 hover:text-[#fff3d2] sm:text-[11px]"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#e3c284]/35 bg-[#1b140d]/65 px-2 py-0.5 font-sans text-[10px] font-medium tracking-wide text-[#f0dca8] transition hover:border-[#f3d48c]/70 hover:bg-[#2a1e12]/85 hover:text-[#fff3d2] disabled:cursor-wait disabled:opacity-80 sm:text-[11px]"
                     >
                       <Download className="h-3 w-3 shrink-0" />
-                      <span className="whitespace-nowrap">Linux &amp; Windows</span>
+                      <span className="whitespace-nowrap">
+                        {bundleDownloadPct !== null
+                          ? `Linux & Windows · ${bundleDownloadPct}%`
+                          : 'Linux & Windows'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -736,25 +929,39 @@ export default function App() {
               ))}
             </div>
 
-            {/* Snow White Portrait Avatar (Upper-Right Frame) */}
+            {/* Snow White / Speaking Dwarf Portrait Avatar (Upper-Right Frame) */}
             <button
               type="button"
               onClick={() => setStoryModalOpen((prev) => !prev)}
-              title={SNOW_WHITE_UI[activeLang].openMessages}
-              aria-label={SNOW_WHITE_UI[activeLang].openMessages}
+              title={
+                dwarfIsTalking
+                  ? activeSpeakerName
+                  : SNOW_WHITE_UI[activeLang].openMessages
+              }
+              aria-label={
+                dwarfIsTalking
+                  ? activeSpeakerName
+                  : SNOW_WHITE_UI[activeLang].openMessages
+              }
               aria-expanded={storyModalOpen}
               className={`relative h-[68px] w-[68px] shrink-0 overflow-hidden rounded-full bg-black transition-all duration-300 hover:scale-105 focus-visible:outline-2 focus-visible:outline-[#d9b166] sm:h-[82px] sm:w-[82px] ${
-                swTalking && !activeSpeakerIsDwarf
-                  ? 'ring-2 ring-[#ffd873]/85 shadow-[0_0_28px_rgba(255,212,102,0.52)]'
-                  : storyModalOpen
-                    ? 'ring-1 ring-[#ffd56a]/70 shadow-[0_4px_16px_rgba(0,0,0,0.5)]'
-                    : 'ring-1 ring-[#d9b166]/40 shadow-[0_4px_14px_rgba(0,0,0,0.45)]'
+                dwarfIsTalking
+                  ? 'ring-2 ring-[#cbe08f]/85 shadow-[0_0_28px_rgba(185,207,123,0.52)]'
+                  : swTalking && !activeSpeakerIsDwarf
+                    ? 'ring-2 ring-[#ffd873]/85 shadow-[0_0_28px_rgba(255,212,102,0.52)]'
+                    : storyModalOpen
+                      ? 'ring-1 ring-[#ffd56a]/70 shadow-[0_4px_16px_rgba(0,0,0,0.5)]'
+                      : 'ring-1 ring-[#d9b166]/40 shadow-[0_4px_14px_rgba(0,0,0,0.45)]'
               }`}
             >
-              <SnowWhitePortrait
-                mood={snapshot.snowWhiteMood}
-                talking={swTalking && !activeSpeakerIsDwarf}
-              />
+              {dwarfIsTalking && activeSpeakerDwarfId ? (
+                <DwarfPortrait dwarfId={activeSpeakerDwarfId} talking />
+              ) : (
+                <SnowWhitePortrait
+                  mood={snapshot.snowWhiteMood}
+                  talking={swTalking && !activeSpeakerIsDwarf}
+                />
+              )}
             </button>
           </div>
         </header>
@@ -807,6 +1014,8 @@ export default function App() {
           language={activeLang}
           mood={snapshot.snowWhiteMood}
           talking={swTalking && !activeSpeakerIsDwarf}
+          speakingDwarfId={dwarfIsTalking ? activeSpeakerDwarfId : null}
+          dwarfTalking={dwarfIsTalking}
           voiceEnabled={swVoiceEnabled && soundOn}
           snowWhiteSide={
             snapshot.mode === 'pvai' && snapshot.humanSide === 'dark' ? 'light' : 'dark'
@@ -1318,6 +1527,50 @@ export default function App() {
                     <VolumeX className="h-3.5 w-3.5" />
                   )}
                 </IconBtn>
+                <button
+                  type="button"
+                  title={t.saveGameTitle}
+                  aria-label={t.saveGameTitle}
+                  onClick={handleSaveGame}
+                  className={`flex h-7 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[10.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#fff2d6] ${
+                    saveFeedback === 'saved'
+                      ? 'border-[#86e39d]/70 bg-[#1c3322]/85 text-[#c8f7d4]'
+                      : 'border-[#d9b166]/45 bg-[#20160f]/75 text-[#f2dfb7] hover:bg-[#d9b166]/20'
+                  }`}
+                >
+                  {saveFeedback === 'saved' ? (
+                    <Check className="h-3 w-3 text-[#86e39d]" />
+                  ) : (
+                    <Save className="h-3 w-3 text-[#e8c67f]" />
+                  )}
+                  <span>{saveFeedback === 'saved' ? t.gameSaved : t.saveGame}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!snapshot.hasSavedGame}
+                  title={
+                    snapshot.hasSavedGame && snapshot.savedGameAt
+                      ? `${t.loadGameTitle} (${new Date(snapshot.savedGameAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })})`
+                      : t.noSavedGameTitle
+                  }
+                  aria-label={snapshot.hasSavedGame ? t.loadGameTitle : t.noSavedGameTitle}
+                  onClick={handleLoadGame}
+                  className={`flex h-7 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[10.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-[#20160f]/75 focus-visible:outline-2 focus-visible:outline-[#fff2d6] ${
+                    saveFeedback === 'loaded'
+                      ? 'border-[#89dce9]/70 bg-[#162c33]/85 text-[#ccf2f8]'
+                      : 'border-[#d9b166]/45 bg-[#20160f]/75 text-[#f2dfb7] hover:bg-[#d9b166]/20'
+                  }`}
+                >
+                  {saveFeedback === 'loaded' ? (
+                    <Check className="h-3 w-3 text-[#89dce9]" />
+                  ) : (
+                    <FolderOpen className="h-3 w-3 text-[#e8c67f]" />
+                  )}
+                  <span>{saveFeedback === 'loaded' ? t.gameLoaded : t.loadGame}</span>
+                </button>
                 <button
                   type="button"
                   title={t.letSnowWhiteStartTitle}

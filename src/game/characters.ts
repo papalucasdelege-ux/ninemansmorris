@@ -4166,8 +4166,8 @@ export class CharacterDirector {
         d.roamSector = -1;
       }
     } else {
-      // Starting a match smoothly fades out any full-song idle waltz dance
-      if (this.boardDanceActive && this.boardDanceFullSong) {
+      // Starting a match smoothly stops any active board dance
+      if (this.boardDanceActive) {
         this.stopBoardDance(this.lastAnimTime, 0.75);
       }
       // Cancel any in-progress resting-piece hopping cleanly
@@ -4809,8 +4809,9 @@ export class CharacterDirector {
     pickPos: THREE.Vector3,
     dropPos: THREE.Vector3,
     pieceBaseY: number,
-    primaryId?: DwarfId
-  ): { dwarfId: DwarfId; catcherId?: DwarfId; usedPieceSync: boolean } {
+    primaryId?: DwarfId,
+    durationOverrideSec?: number
+  ): { dwarfId: DwarfId; catcherId?: DwarfId; usedPieceSync: boolean; durationSec: number } {
     const now = performance.now() / 1000;
     this.stopBoardDance(this.lastAnimTime);
     this.cancelSocialScene();
@@ -4853,26 +4854,28 @@ export class CharacterDirector {
     this.lookAtBoardPos(dropPos);
 
     if (!this.visible) {
-      return { dwarfId: primary.id, usedPieceSync: false };
+      return { dwarfId: primary.id, usedPieceSync: false, durationSec: 0 };
     }
 
     if (kind === 'place') {
-      this.setMood('placing', 1.8);
+      const durationSec = durationOverrideSec ?? 1.55;
+      this.setMood('placing', durationSec + 0.25);
       primary.task = {
         kind: 'place',
         startTime: now,
-        duration: 1.55,
+        duration: durationSec,
         startPos: primary.root.position.clone(),
         pickPos: pickPos.clone(),
         dropPos: dropPos.clone(),
         pieceObj,
         pieceBaseY,
       };
-      return { dwarfId: primary.id, usedPieceSync: pieceObj !== null };
+      return { dwarfId: primary.id, usedPieceSync: pieceObj !== null, durationSec };
     }
 
     if (kind === 'move') {
-      this.setMood('moving', 1.6);
+      const moveMoodSec = (durationOverrideSec ?? 1.65) + 0.2;
+      this.setMood('moving', moveMoodSec);
       const styles: Array<'push' | 'carry' | 'escort'> = ['push', 'carry', 'escort'];
       const style = styles[this.slideStyleCursor % styles.length];
       this.slideStyleCursor++;
@@ -4911,11 +4914,12 @@ export class CharacterDirector {
           this.dwarfs.find((d) => d.id !== primary.id && !d.task && d.idleAct !== 'pee') ??
           this.dwarfs.find((d) => d.id !== primary.id && !d.task);
         if (helper) {
+          const coopDur = durationOverrideSec ?? 1.65;
           prepHelper(helper);
           primary.task = {
             kind: 'push',
             startTime: now,
-            duration: 1.65,
+            duration: coopDur,
             startPos: primary.root.position.clone(),
             pickPos: pickPos.clone(),
             dropPos: dropPos.clone(),
@@ -4926,7 +4930,7 @@ export class CharacterDirector {
           helper.task = {
             kind: 'push',
             startTime: now,
-            duration: 1.65,
+            duration: coopDur,
             startPos: helper.root.position.clone(),
             pickPos: pickPos.clone(),
             dropPos: dropPos.clone(),
@@ -4934,25 +4938,27 @@ export class CharacterDirector {
             pieceBaseY,
             coopSide: 1,
           };
-          return { dwarfId: primary.id, catcherId: helper.id, usedPieceSync: pieceObj !== null };
+          return { dwarfId: primary.id, catcherId: helper.id, usedPieceSync: pieceObj !== null, durationSec: coopDur };
         }
       }
 
+      const soloDur = durationOverrideSec ?? (style === 'push' ? 1.55 : 1.4);
       primary.task = {
         kind: style,
         startTime: now,
-        duration: style === 'push' ? 1.55 : 1.4,
+        duration: soloDur,
         startPos: primary.root.position.clone(),
         pickPos: pickPos.clone(),
         dropPos: dropPos.clone(),
         pieceObj,
         pieceBaseY,
       };
-      return { dwarfId: primary.id, usedPieceSync: pieceObj !== null };
+      return { dwarfId: primary.id, usedPieceSync: pieceObj !== null, durationSec: soloDur };
     }
 
     if (kind === 'fly') {
-      this.setMood('throwing', 2.2);
+      const flyDur = durationOverrideSec ?? 1.9;
+      this.setMood('throwing', flyDur + 0.3);
       const usedIds = new Set<DwarfId>([primary.id]);
       const takeFreeDwarf = (): DwarfEntity | null => {
         const found =
@@ -4996,7 +5002,7 @@ export class CharacterDirector {
       primary.task = {
         kind: 'throw',
         startTime: now,
-        duration: 1.9,
+        duration: flyDur,
         startPos: primary.root.position.clone(),
         pickPos: pickPos.clone(),
         dropPos: dropPos.clone(),
@@ -5010,7 +5016,7 @@ export class CharacterDirector {
         throwHelper.task = {
           kind: 'throw',
           startTime: now,
-          duration: 1.9,
+          duration: flyDur,
           startPos: throwHelper.root.position.clone(),
           pickPos: pickPos.clone(),
           dropPos: dropPos.clone(),
@@ -5024,7 +5030,7 @@ export class CharacterDirector {
       catcherA.task = {
         kind: 'catch',
         startTime: now,
-        duration: 1.9,
+        duration: flyDur,
         startPos: catcherA.root.position.clone(),
         pickPos: pickPos.clone(),
         dropPos: dropPos.clone(),
@@ -5036,7 +5042,7 @@ export class CharacterDirector {
         catcherB.task = {
           kind: 'catch',
           startTime: now,
-          duration: 1.9,
+          duration: flyDur,
           startPos: catcherB.root.position.clone(),
           pickPos: pickPos.clone(),
           dropPos: dropPos.clone(),
@@ -5045,23 +5051,24 @@ export class CharacterDirector {
           coopSide: 1,
         };
       }
-      return { dwarfId: primary.id, catcherId: catcherA.id, usedPieceSync: pieceObj !== null };
+      return { dwarfId: primary.id, catcherId: catcherA.id, usedPieceSync: pieceObj !== null, durationSec: flyDur };
     }
 
-    this.setMood('capture', 1.7);
+    const capDur = durationOverrideSec ?? 1.6;
+    this.setMood('capture', capDur + 0.15);
     const capturer =
       this.dwarfs.find((d) => (d.id === 'grumpy' || d.id === 'dopey') && !d.task) ?? primary;
     capturer.task = {
       kind: 'capture',
       startTime: now,
-      duration: 1.6,
+      duration: capDur,
       startPos: capturer.root.position.clone(),
       pickPos: pickPos.clone(),
       dropPos: dropPos.clone(),
       pieceObj,
       pieceBaseY,
     };
-    return { dwarfId: capturer.id, usedPieceSync: pieceObj !== null };
+    return { dwarfId: capturer.id, usedPieceSync: pieceObj !== null, durationSec: capDur };
   }
 
   private readonly _pickCenter = new THREE.Vector3();
@@ -6072,6 +6079,9 @@ export class CharacterDirector {
     let bodyX = 0;
 
     this.boardDanceHeadYTarget = null;
+    if (this.boardDanceActive && !isOffMatch) {
+      this.stopBoardDance(t, 0.6);
+    }
     if (this.boardDanceActive) {
       const e = t - this.boardDanceStart;
       const liveSongT = themeSongs.getDanceWaltzTime();
@@ -10114,9 +10124,10 @@ export class CharacterDirector {
       (this.waitingForFirstMove && this.gameEndState === 'none') ||
       (this.gameEndState !== 'none' && this.postMatchDispersed);
     if (
+      !isIdleNoMatch ||
       this.desperate ||
       this.boardDanceActive ||
-      (!isIdleNoMatch && this.gameEndState !== 'none') ||
+      themeSongs.hasWaltzPlayed() ||
       this.bootDangerTimer > 0 ||
       this.socialScene ||
       !this.snowWhite ||
@@ -10188,7 +10199,9 @@ export class CharacterDirector {
     this.boardDancePartners = [];
     this.boardDanceEnv = 0;
     this.boardDanceHopArc = 0;
-    this.nextBoardDanceAt = t + (wasFullSong ? 68 + Math.random() * 28 : 55 + Math.random() * 30);
+    this.nextBoardDanceAt = themeSongs.hasWaltzPlayed()
+      ? Number.POSITIVE_INFINITY
+      : t + (wasFullSong ? 68 + Math.random() * 28 : 55 + Math.random() * 30);
     themeSongs.stopDanceWaltz(fadeOutSec);
     if (this.gameEndState === 'none' || this.postMatchDispersed) {
       for (const d of this.dwarfs) {

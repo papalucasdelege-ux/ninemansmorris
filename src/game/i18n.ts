@@ -20,6 +20,13 @@ export interface Translations {
   unmute: string;
   newGame: string;
   playAgain: string;
+  saveGame: string;
+  loadGame: string;
+  saveGameTitle: string;
+  loadGameTitle: string;
+  noSavedGameTitle: string;
+  gameSaved: string;
+  gameLoaded: string;
   letSnowWhiteStart: string;
   letSnowWhiteStartTitle: string;
   youStartWhiteHint: string;
@@ -237,6 +244,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     unmute: 'Unmute sound',
     newGame: 'New Game',
     playAgain: 'Play Again',
+    saveGame: 'Save',
+    loadGame: 'Load',
+    saveGameTitle: 'Save current game',
+    loadGameTitle: 'Load saved game',
+    noSavedGameTitle: 'No saved game yet',
+    gameSaved: 'Saved!',
+    gameLoaded: 'Loaded!',
     letSnowWhiteStart: 'Snow White 1st',
     letSnowWhiteStartTitle: 'Start a new match with Snow White playing White (1st)',
     youStartWhiteHint: 'You start with White · Snow White plays Black',
@@ -478,6 +492,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     unmute: 'Ton an',
     newGame: 'Neues Spiel',
     playAgain: 'Nochmal spielen',
+    saveGame: 'Speichern',
+    loadGame: 'Laden',
+    saveGameTitle: 'Aktuelles Spiel speichern',
+    loadGameTitle: 'Gespeichertes Spiel laden',
+    noSavedGameTitle: 'Noch kein Spielstand gespeichert',
+    gameSaved: 'Gespeichert!',
+    gameLoaded: 'Geladen!',
     letSnowWhiteStart: 'Schneewittchen 1.',
     letSnowWhiteStartTitle: 'Neues Spiel starten: Schneewittchen spielt Weiß (1.)',
     youStartWhiteHint: 'Du beginnst mit Weiß · Schneewittchen spielt Schwarz',
@@ -719,6 +740,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     unmute: 'Activer le son',
     newGame: 'Nouvelle partie',
     playAgain: 'Rejouer',
+    saveGame: 'Sauver',
+    loadGame: 'Charger',
+    saveGameTitle: 'Sauvegarder la partie en cours',
+    loadGameTitle: 'Charger la partie sauvegardée',
+    noSavedGameTitle: 'Aucune partie sauvegardée',
+    gameSaved: 'Sauvé !',
+    gameLoaded: 'Chargée !',
     letSnowWhiteStart: 'Blanche-Neige 1re',
     letSnowWhiteStartTitle: 'Nouvelle partie avec Blanche-Neige en Blanc (1er)',
     youStartWhiteHint: 'Vous commencez en Blanc · Blanche-Neige joue Noir',

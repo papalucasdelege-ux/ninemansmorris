@@ -697,6 +697,18 @@ class AoedeLocalPlayer {
     return promise;
   }
 
+  /** Preload and decode a dwarf voice clip ahead of time so direction replies start on cue. */
+  public preloadDwarfMessage(msg: SnowWhiteMessage, lang: Language): void {
+    if (msg.key !== 'dwarfRemark') return;
+    const dwarf: DwarfId =
+      msg.speaker && msg.speaker !== 'snow-white' ? msg.speaker : msg.dwarfId ?? 'doc';
+    const sitIdx =
+      msg.dwarfSituation !== undefined
+        ? DWARF_SITUATION_INDEX[msg.dwarfSituation]
+        : (msg.variantIndex ?? msg.id);
+    void this.loadDwarfClip(lang, dwarf, sitIdx);
+  }
+
   public stop(): void {
     this.playGen++;
     if (this.endTimer !== null && typeof window !== 'undefined') {

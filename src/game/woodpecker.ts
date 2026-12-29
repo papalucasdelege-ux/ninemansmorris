@@ -43,7 +43,7 @@ export class WoodpeckerDirector {
   private readonly getCamera: (() => THREE.PerspectiveCamera | null) | null;
 
   // Exact matching CatmullRomCurve3 of the large left-side oak trunks in forest.ts:
-  //   LeftFront (-8.75, 2.35) -> (-7.9, 4.9, 1.65), rBase 0.56 (closest foreground trunk when zoomed out!)
+  //   LeftFront (-8.75, 2.35) -> (-7.9, 5.75, 1.65), rBase 0.56 (closest foreground trunk when zoomed out!)
   //   LeftMid   (-9.2, -1.65) -> (-8.1, 5.8, -1.9), rBase 0.62 (closest visible trunk in default 16:9 view!)
   //   LeftBack  (-8.65, -5.65) -> (-7.55, 5.45, -5.25), rBase 0.58 (fallback on narrow 4:3 screens)
   private readonly leftFrontCurve: THREE.CatmullRomCurve3;
@@ -130,7 +130,7 @@ export class WoodpeckerDirector {
         new THREE.Vector3(lx, ly, lz),
       ]);
     };
-    this.leftFrontCurve = makeOakCurve(-8.75, 2.35, -7.9, 4.9, 1.65);
+    this.leftFrontCurve = makeOakCurve(-8.75, 2.35, -7.9, 5.75, 1.65);
     this.leftMidCurve = makeOakCurve(-9.2, -1.65, -8.1, 5.8, -1.9);
     this.leftBackCurve = makeOakCurve(-8.65, -5.65, -7.55, 5.45, -5.25);
     this.trunkCurve = this.leftMidCurve;
@@ -492,9 +492,9 @@ export class WoodpeckerDirector {
         // Choose the CLOSEST left-side framing oak trunk that sits comfortably inside the active viewport
         const cam = this.getCamera?.() ?? null;
         const candidates: Array<{ curve: THREE.CatmullRomCurve3; rBase: number; testU: number }> = [
-          { curve: this.leftFrontCurve, rBase: 0.56, testU: 0.34 },
-          { curve: this.leftMidCurve, rBase: 0.62, testU: 0.30 },
-          { curve: this.leftBackCurve, rBase: 0.58, testU: 0.24 },
+          { curve: this.leftFrontCurve, rBase: 0.56, testU: 0.44 },
+          { curve: this.leftMidCurve, rBase: 0.62, testU: 0.42 },
+          { curve: this.leftBackCurve, rBase: 0.58, testU: 0.38 },
         ];
         let chosen = candidates[1];
         if (cam) {
@@ -626,9 +626,9 @@ export class WoodpeckerDirector {
 
       if (this.pecksRemaining <= 0 && t >= this.nextPeckAt + 0.28) {
         this.boutsRemaining--;
-        if (this.boutsRemaining > 0 && this.trunkU < 0.49) {
+        if (this.boutsRemaining > 0 && this.trunkU < 0.58) {
           this.hitchStartU = this.trunkU;
-          this.hitchEndU = Math.min(0.53, this.trunkU + 0.065 + Math.random() * 0.035);
+          this.hitchEndU = Math.min(0.62, this.trunkU + 0.065 + Math.random() * 0.035);
           this.phase = 'hitch';
           this.phaseStart = t;
           this.phaseDur = 0.28;

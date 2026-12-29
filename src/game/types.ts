@@ -113,6 +113,21 @@ export interface SavedPreferences {
   rules: RuleConfig;
 }
 
+export interface SavedGameData {
+  version: 1;
+  savedAt: number;
+  gameState: GameState;
+  undoStack: GameState[];
+  redoStack: GameState[];
+  mode: GameMode;
+  humanSide: Player;
+  difficulty: Difficulty;
+  elapsedLightMs: number;
+  elapsedDarkMs: number;
+  snowWhiteMood: SnowWhiteMood;
+  snowWhiteMessages: SnowWhiteMessage[];
+}
+
 export type AiEventKind = 'root' | 'mill' | 'capture' | 'cutoff' | 'best' | 'explore';
 export type CalcViewMode = 'step' | 'all';
 
@@ -296,6 +311,8 @@ export interface SnowWhiteMessage {
   speaker?: 'snow-white' | DwarfId;
   /** Match situation category for dwarf spoken lines. */
   dwarfSituation?: DwarfSituation;
+  /** True when a dwarf is directly answering Snow White's piece-setting direction. */
+  directionReply?: boolean;
 }
 
 export interface HudSnapshot {
@@ -370,4 +387,6 @@ export interface HudSnapshot {
   elapsedLightMs: number;
   /** Elapsed playing time (ms) for Dark/Black — display chronometer only, never triggers a timeout. */
   elapsedDarkMs: number;
+  hasSavedGame: boolean;
+  savedGameAt: number | null;
 }

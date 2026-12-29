@@ -1042,23 +1042,70 @@ transformed += vec3(
     map: THREE.CanvasTexture;
     bumpMap: THREE.CanvasTexture;
   } {
-    const size = 256;
+    const size = this.isMobile ? 256 : 512;
     const cCol = document.createElement('canvas');
     const cBmp = document.createElement('canvas');
     cCol.width = cBmp.width = size;
     cCol.height = cBmp.height = size;
     const ctx = cCol.getContext('2d');
     const bCtx = cBmp.getContext('2d');
+    const unit = size / 256;
 
     if (ctx && bCtx) {
       const seedMap = { pine: 7103, oak: 7211, birch: 7331, bush: 7457 };
       const rand = mulberry32(seedMap[kind]);
 
-      // Deep shaded interior under-layer so crevices read rich and dimensional
-      ctx.fillStyle = kind === 'pine' ? '#4a4e46' : kind === 'oak' ? '#56594d' : kind === 'birch' ? '#626656' : '#4e5248';
+      // Deep shaded interior under-layer + soft mottled depth pockets so masses never look flat
+      ctx.fillStyle = kind === 'pine' ? '#363d34' : kind === 'oak' ? '#3b3e33' : kind === 'birch' ? '#464b3c' : '#353a30';
       ctx.fillRect(0, 0, size, size);
-      bCtx.fillStyle = '#363636';
+      bCtx.fillStyle = '#222222';
       bCtx.fillRect(0, 0, size, size);
+
+      for (let p = 0; p < 26; p++) {
+        const px = rand() * size;
+        const py = rand() * size;
+        const pr = (18 + rand() * 32) * unit;
+        const g = ctx.createRadialGradient(px, py, 0, px, py, pr);
+        g.addColorStop(0, 'rgba(18, 22, 14, 0.58)');
+        g.addColorStop(1, 'rgba(18, 22, 14, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Subtle slender dark-bark inner twigs glimpsed between leaf clusters
+      const twigCount = kind === 'pine' ? 14 : 18;
+      ctx.lineCap = 'round';
+      for (let tw = 0; tw < twigCount; tw++) {
+        const x0 = rand() * size;
+        const y0 = rand() * size;
+        const a = rand() * Math.PI * 2;
+        const tl = (28 + rand() * 44) * unit;
+        const x1 = x0 + Math.cos(a) * tl;
+        const y1 = y0 + Math.sin(a) * tl;
+        ctx.strokeStyle = rand() > 0.45 ? 'rgba(62, 46, 30, 0.72)' : 'rgba(84, 62, 40, 0.62)';
+        ctx.lineWidth = (1.6 + rand() * 1.9) * unit;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(
+          (x0 + x1) * 0.5 + (rand() - 0.5) * 14 * unit,
+          (y0 + y1) * 0.5 + (rand() - 0.5) * 14 * unit,
+          x1,
+          y1
+        );
+        ctx.stroke();
+        // Tiny forked twiglet
+        const fa = a + (rand() > 0.5 ? 1 : -1) * (0.45 + rand() * 0.45);
+        const fl = tl * (0.35 + rand() * 0.25);
+        const mx = (x0 + x1) * 0.5;
+        const my = (y0 + y1) * 0.5;
+        ctx.lineWidth = (0.9 + rand() * 0.9) * unit;
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(mx + Math.cos(fa) * fl, my + Math.sin(fa) * fl);
+        ctx.stroke();
+      }
 
       const drawWrapped = (fn: (ox: number, oy: number) => void, x: number, y: number, pad: number) => {
         const xs = [x];
@@ -1073,36 +1120,35 @@ transformed += vec3(
       };
 
       if (kind === 'pine') {
-        // Layered radiating spruce/pine needle fans
-        const fanCount = this.isMobile ? 210 : 320;
+        // Layered radiating spruce/pine needle fans with warm twig cores & cool/olive hue variation
+        const fanCount = this.isMobile ? 250 : 420;
         for (let i = 0; i < fanCount; i++) {
           const cx = rand() * size;
           const cy = rand() * size;
           const baseAng = rand() * Math.PI * 2;
-          const len = 10 + rand() * 14;
+          const len = (9 + rand() * 14) * unit;
           const layer = i / fanCount;
-          const shade = Math.round(92 + layer * 145 + (rand() - 0.5) * 26);
-          const warm = rand() > 0.6 ? 10 : -4;
-          const col = `rgb(${Math.min(255, Math.max(40, shade - 8 + warm))},${Math.min(255, Math.max(45, shade + 4))},${Math.min(255, Math.max(35, shade - 18))})`;
-          const bv = Math.round(58 + layer * 190);
+          const shade = Math.round(78 + layer * 160 + (rand() - 0.5) * 34);
+          const warm = rand() > 0.58 ? 14 : -10;
+          const blueShift = rand() > 0.65 ? 10 : -4;
+          const col = `rgb(${Math.min(255, Math.max(34, shade - 10 + warm))},${Math.min(255, Math.max(40, shade + 6))},${Math.min(255, Math.max(32, shade - 16 + blueShift))})`;
+          const bv = Math.round(46 + layer * 204);
           drawWrapped(
             (ox, oy) => {
-              // Dark twig spine
-              ctx.strokeStyle = 'rgba(60, 48, 36, 0.55)';
-              ctx.lineWidth = 1.6;
+              ctx.strokeStyle = 'rgba(66, 50, 34, 0.72)';
+              ctx.lineWidth = 1.65 * unit;
               ctx.beginPath();
               ctx.moveTo(ox, oy);
               ctx.lineTo(ox + Math.cos(baseAng) * len * 0.72, oy + Math.sin(baseAng) * len * 0.72);
               ctx.stroke();
 
-              // 7 fine radiating needle blades
               ctx.strokeStyle = col;
               bCtx.strokeStyle = `rgb(${bv},${bv},${bv})`;
-              ctx.lineWidth = 1.55;
-              bCtx.lineWidth = 1.85;
-              for (let n = -3; n <= 3; n++) {
-                const na = baseAng + n * 0.24 + (rand() - 0.5) * 0.08;
-                const nl = len * (0.68 + (1 - Math.abs(n) / 4) * 0.42);
+              ctx.lineWidth = 1.45 * unit;
+              bCtx.lineWidth = 1.7 * unit;
+              for (let n = -4; n <= 4; n++) {
+                const na = baseAng + n * 0.21 + (rand() - 0.5) * 0.08;
+                const nl = len * (0.64 + (1 - Math.abs(n) / 5) * 0.45);
                 ctx.beginPath();
                 ctx.moveTo(ox, oy);
                 ctx.lineTo(ox + Math.cos(na) * nl, oy + Math.sin(na) * nl);
@@ -1116,43 +1162,61 @@ transformed += vec3(
             },
             cx,
             cy,
-            len + 4
+            len + 4 * unit
           );
         }
       } else if (kind === 'oak') {
-        // Distinct scalloped lobed oak leaves with central midribs
-        const count = this.isMobile ? 220 : 340;
+        // Distinct scalloped lobed oak leaves with real lobed bump maps, lateral veins & varied hues
+        const count = this.isMobile ? 250 : 440;
         for (let i = 0; i < count; i++) {
           const cx = rand() * size;
           const cy = rand() * size;
           const ang = rand() * Math.PI * 2;
-          const sc = 7.5 + rand() * 8.5;
+          const sc = (6.8 + rand() * 8.4) * unit;
           const layer = i / count;
-          const shade = Math.round(98 + layer * 146 + (rand() - 0.5) * 28);
-          const col = `rgb(${Math.min(255, shade + 4)},${Math.min(255, shade + 6)},${Math.max(40, shade - 18)})`;
-          const veinCol = `rgba(${Math.max(25, shade - 55)},${Math.max(25, shade - 48)},${Math.max(20, shade - 62)},0.62)`;
-          const bv = Math.round(62 + layer * 188);
+          const shade = Math.round(78 + layer * 168 + (rand() - 0.5) * 34);
+          const huePick = rand();
+          const rOff = huePick < 0.16 ? 26 : huePick < 0.45 ? 12 : -6;
+          const gOff = huePick < 0.16 ? 8 : huePick < 0.45 ? 10 : 6;
+          const bOff = huePick < 0.16 ? -28 : huePick > 0.78 ? 8 : -20;
+          const col = `rgb(${Math.min(255, Math.max(36, shade + rOff))},${Math.min(255, Math.max(40, shade + gOff))},${Math.min(255, Math.max(28, shade + bOff))})`;
+          const veinCol = `rgba(${Math.max(20, shade - 62)},${Math.max(22, shade - 54)},${Math.max(16, shade - 68)},0.68)`;
+          const edgeCol = `rgba(${Math.max(18, shade - 78)},${Math.max(20, shade - 68)},${Math.max(14, shade - 82)},0.42)`;
+          const bv = Math.round(48 + layer * 204);
+          const traceOakLobe = (target: CanvasRenderingContext2D) => {
+            target.beginPath();
+            target.moveTo(-sc, 0);
+            target.bezierCurveTo(-sc * 0.65, -sc * 0.52, -sc * 0.3, -sc * 0.16, -sc * 0.1, -sc * 0.6);
+            target.bezierCurveTo(sc * 0.18, -sc * 0.85, sc * 0.36, -sc * 0.25, sc * 0.58, -sc * 0.56);
+            target.bezierCurveTo(sc * 0.85, -sc * 0.45, sc * 1.15, -sc * 0.18, sc * 1.18, 0);
+            target.bezierCurveTo(sc * 1.15, sc * 0.18, sc * 0.85, sc * 0.45, sc * 0.58, sc * 0.56);
+            target.bezierCurveTo(sc * 0.36, sc * 0.25, sc * 0.18, sc * 0.85, -sc * 0.1, sc * 0.6);
+            target.bezierCurveTo(-sc * 0.3, sc * 0.16, -sc * 0.65, sc * 0.52, -sc, 0);
+            target.closePath();
+          };
           drawWrapped(
             (ox, oy) => {
               ctx.save();
               ctx.translate(ox, oy);
               ctx.rotate(ang);
               ctx.fillStyle = col;
-              ctx.beginPath();
-              ctx.moveTo(-sc, 0);
-              ctx.bezierCurveTo(-sc * 0.65, -sc * 0.52, -sc * 0.3, -sc * 0.16, -sc * 0.1, -sc * 0.6);
-              ctx.bezierCurveTo(sc * 0.18, -sc * 0.85, sc * 0.36, -sc * 0.25, sc * 0.58, -sc * 0.56);
-              ctx.bezierCurveTo(sc * 0.85, -sc * 0.45, sc * 1.15, -sc * 0.18, sc * 1.18, 0);
-              ctx.bezierCurveTo(sc * 1.15, sc * 0.18, sc * 0.85, sc * 0.45, sc * 0.58, sc * 0.56);
-              ctx.bezierCurveTo(sc * 0.36, sc * 0.25, sc * 0.18, sc * 0.85, -sc * 0.1, sc * 0.6);
-              ctx.bezierCurveTo(-sc * 0.3, sc * 0.16, -sc * 0.65, sc * 0.52, -sc, 0);
-              ctx.closePath();
+              traceOakLobe(ctx);
               ctx.fill();
+              ctx.strokeStyle = edgeCol;
+              ctx.lineWidth = 0.7 * unit;
+              ctx.stroke();
+              // Central midrib + 3 lateral vein pairs
               ctx.strokeStyle = veinCol;
-              ctx.lineWidth = 0.9;
+              ctx.lineWidth = 0.85 * unit;
               ctx.beginPath();
-              ctx.moveTo(-sc * 0.9, 0);
-              ctx.lineTo(sc * 0.95, 0);
+              ctx.moveTo(-sc * 0.96, 0);
+              ctx.lineTo(sc * 0.96, 0);
+              for (const vx of [-0.36, 0.08, 0.5]) {
+                ctx.moveTo(sc * vx, 0);
+                ctx.lineTo(sc * (vx + 0.26), -sc * 0.36);
+                ctx.moveTo(sc * vx, 0);
+                ctx.lineTo(sc * (vx + 0.26), sc * 0.36);
+              }
               ctx.stroke();
               ctx.restore();
 
@@ -1160,8 +1224,7 @@ transformed += vec3(
               bCtx.translate(ox, oy);
               bCtx.rotate(ang);
               bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
-              bCtx.beginPath();
-              bCtx.ellipse(sc * 0.08, 0, sc * 1.05, sc * 0.58, 0, 0, Math.PI * 2);
+              traceOakLobe(bCtx);
               bCtx.fill();
               bCtx.restore();
             },
@@ -1171,18 +1234,19 @@ transformed += vec3(
           );
         }
       } else if (kind === 'birch') {
-        // Pointed ovate birch/beech leaves with crisp vein accents & bright sunlit tips
-        const count = this.isMobile ? 280 : 420;
+        // Pointed ovate birch/beech leaves with crisp lateral veins, serrated feel & bright sunlit tips
+        const count = this.isMobile ? 310 : 540;
         for (let i = 0; i < count; i++) {
           const cx = rand() * size;
           const cy = rand() * size;
           const ang = rand() * Math.PI * 2;
-          const len = 7.5 + rand() * 8.5;
-          const wid = len * (0.48 + rand() * 0.18);
+          const len = (6.8 + rand() * 8.2) * unit;
+          const wid = len * (0.46 + rand() * 0.2);
           const layer = i / count;
-          const shade = Math.round(108 + layer * 142 + (rand() - 0.5) * 24);
-          const col = `rgb(${Math.min(255, shade + 8)},${Math.min(255, shade + 10)},${Math.max(48, shade - 12)})`;
-          const bv = Math.round(68 + layer * 182);
+          const shade = Math.round(92 + layer * 158 + (rand() - 0.5) * 32);
+          const gold = rand() < 0.24 ? 24 : rand() > 0.72 ? -8 : 8;
+          const col = `rgb(${Math.min(255, Math.max(46, shade + gold))},${Math.min(255, Math.max(48, shade + 12))},${Math.max(36, shade - 16)})`;
+          const bv = Math.round(52 + layer * 198);
           drawWrapped(
             (ox, oy) => {
               ctx.save();
@@ -1195,11 +1259,17 @@ transformed += vec3(
               ctx.quadraticCurveTo(-len * 0.1, wid * 1.15, -len * 0.85, 0);
               ctx.closePath();
               ctx.fill();
-              ctx.strokeStyle = `rgba(${Math.max(40, shade - 48)},${Math.max(42, shade - 42)},${Math.max(30, shade - 58)},0.52)`;
-              ctx.lineWidth = 0.8;
+              ctx.strokeStyle = `rgba(${Math.max(30, shade - 58)},${Math.max(32, shade - 50)},${Math.max(22, shade - 66)},0.6)`;
+              ctx.lineWidth = 0.75 * unit;
               ctx.beginPath();
-              ctx.moveTo(-len * 0.72, 0);
-              ctx.lineTo(len * 0.72, 0);
+              ctx.moveTo(-len * 0.78, 0);
+              ctx.lineTo(len * 0.74, 0);
+              for (const vx of [-0.28, 0.14]) {
+                ctx.moveTo(len * vx, 0);
+                ctx.lineTo(len * (vx + 0.25), -wid * 0.52);
+                ctx.moveTo(len * vx, 0);
+                ctx.lineTo(len * (vx + 0.25), wid * 0.52);
+              }
               ctx.stroke();
               ctx.restore();
 
@@ -1217,22 +1287,23 @@ transformed += vec3(
             },
             cx,
             cy,
-            len + 3
+            len + 3 * unit
           );
         }
       } else {
-        // Tight clusters of tiny rounded hazel/bramble leaves with deep shadow cavities
-        const count = this.isMobile ? 420 : 660;
+        // Tight clusters of tiny rounded hazel/bramble leaves with deep shadow cavities & warm/cool variation
+        const count = this.isMobile ? 460 : 780;
         for (let i = 0; i < count; i++) {
           const cx = rand() * size;
           const cy = rand() * size;
           const ang = rand() * Math.PI * 2;
-          const rx = 3.2 + rand() * 5.2;
-          const ry = 2.6 + rand() * 3.8;
+          const rx = (3.0 + rand() * 5.0) * unit;
+          const ry = (2.4 + rand() * 3.6) * unit;
           const layer = i / count;
-          const shade = Math.round(86 + layer * 162 + (rand() - 0.5) * 32);
-          const col = `rgb(${Math.min(255, shade - 2)},${Math.min(255, shade + 6)},${Math.max(36, shade - 18)})`;
-          const bv = Math.round(52 + layer * 198);
+          const shade = Math.round(74 + layer * 174 + (rand() - 0.5) * 38);
+          const warm = rand() < 0.2 ? 16 : rand() > 0.75 ? -10 : 0;
+          const col = `rgb(${Math.min(255, Math.max(32, shade + warm))},${Math.min(255, Math.max(38, shade + 8))},${Math.max(26, shade - 20)})`;
+          const bv = Math.round(44 + layer * 206);
           drawWrapped(
             (ox, oy) => {
               ctx.save();
@@ -1242,8 +1313,8 @@ transformed += vec3(
               ctx.beginPath();
               ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = `rgba(${Math.max(24, shade - 60)},${Math.max(28, shade - 50)},${Math.max(20, shade - 66)},0.55)`;
-              ctx.lineWidth = 0.7;
+              ctx.strokeStyle = `rgba(${Math.max(18, shade - 66)},${Math.max(22, shade - 56)},${Math.max(16, shade - 72)},0.58)`;
+              ctx.lineWidth = 0.7 * unit;
               ctx.stroke();
               ctx.restore();
 
@@ -1258,14 +1329,15 @@ transformed += vec3(
             },
             cx,
             cy,
-            rx + 3
+            rx + 3 * unit
           );
         }
       }
     }
+    const rep = kind === 'bush' ? 2.4 : 2.8;
     return {
-      map: this.configureTex(cCol, true, 2, 2),
-      bumpMap: this.configureTex(cBmp, false, 2, 2),
+      map: this.configureTex(cCol, true, rep, rep),
+      bumpMap: this.configureTex(cBmp, false, rep, rep),
     };
   }
 
@@ -1282,31 +1354,44 @@ transformed += vec3(
       ctx.clearRect(0, 0, size, size);
       const rand = mulberry32(kind === 'pine' ? 8803 : kind === 'oak' ? 8819 : kind === 'birch' ? 8837 : 8861);
 
-      // Visible slender woody stem rising from bottom center and forking into 2 side twiglets
+      // Visible slender woody stem rising from bottom center and forking into primary & fine tertiary twiglets
       ctx.lineCap = 'round';
-      ctx.strokeStyle = '#5c4128';
-      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#533822';
+      ctx.lineWidth = 8.5;
       ctx.beginPath();
-      ctx.moveTo(size * 0.5, size * 0.98);
-      ctx.quadraticCurveTo(size * 0.48, size * 0.62, size * 0.52, size * 0.22);
+      ctx.moveTo(size * 0.5, size * 0.99);
+      ctx.quadraticCurveTo(size * 0.47, size * 0.62, size * 0.52, size * 0.18);
+      ctx.stroke();
+      // Subtle bark highlight down the sunlit side of the stem
+      ctx.strokeStyle = 'rgba(138, 102, 68, 0.55)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(size * 0.51, size * 0.96);
+      ctx.quadraticCurveTo(size * 0.485, size * 0.62, size * 0.53, size * 0.22);
       ctx.stroke();
 
       const sideTwigs: Array<[number, number, number, number]> = [
-        [size * 0.49, size * 0.72, size * 0.22, size * 0.48],
-        [size * 0.51, size * 0.66, size * 0.8, size * 0.44],
-        [size * 0.5, size * 0.46, size * 0.28, size * 0.24],
-        [size * 0.52, size * 0.42, size * 0.75, size * 0.22],
+        [size * 0.49, size * 0.74, size * 0.2, size * 0.48],
+        [size * 0.51, size * 0.68, size * 0.82, size * 0.44],
+        [size * 0.5, size * 0.48, size * 0.25, size * 0.22],
+        [size * 0.52, size * 0.44, size * 0.78, size * 0.2],
+        // Fine tertiary branchlets visible through airy leaf gaps
+        [size * 0.34, size * 0.6, size * 0.14, size * 0.64],
+        [size * 0.66, size * 0.56, size * 0.88, size * 0.62],
+        [size * 0.38, size * 0.34, size * 0.16, size * 0.36],
+        [size * 0.65, size * 0.32, size * 0.87, size * 0.34],
       ];
-      ctx.lineWidth = 4.5;
-      for (const [x0, y0, x1, y1] of sideTwigs) {
+      sideTwigs.forEach(([x0, y0, x1, y1], ti) => {
+        ctx.strokeStyle = ti < 4 ? '#5a3f26' : '#4a331e';
+        ctx.lineWidth = ti < 4 ? 4.4 : 2.5;
         ctx.beginPath();
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
         ctx.stroke();
-      }
+      });
 
       if (kind === 'pine') {
-        // Feathery conifer needles radiating along main stem and all 4 side twiglets
+        // Feathery conifer needles radiating along main stem and all side twiglets
         const drawNeedleFan = (bx: number, by: number, tx: number, ty: number, count: number, len: number) => {
           const ang = Math.atan2(ty - by, tx - bx);
           for (let i = 0; i < count; i++) {
@@ -1315,10 +1400,11 @@ transformed += vec3(
             const py = THREE.MathUtils.lerp(by, ty, u);
             for (const s of [-1, 1]) {
               const na = ang + s * (0.48 + rand() * 0.42);
-              const nl = len * (0.7 + rand() * 0.45) * (1 - u * 0.35);
-              const shade = Math.round(170 + u * 72 + (rand() - 0.5) * 28);
-              ctx.strokeStyle = `rgb(${Math.min(255, shade - 10)},${Math.min(255, shade + 6)},${Math.max(80, shade - 24)})`;
-              ctx.lineWidth = 4.5;
+              const nl = len * (0.68 + rand() * 0.46) * (1 - u * 0.32);
+              const shade = Math.round(154 + u * 86 + (rand() - 0.5) * 34);
+              const warm = rand() > 0.6 ? 12 : -8;
+              ctx.strokeStyle = `rgb(${Math.min(255, Math.max(70, shade - 10 + warm))},${Math.min(255, shade + 6)},${Math.max(66, shade - 22)})`;
+              ctx.lineWidth = 4.2;
               ctx.beginPath();
               ctx.moveTo(px, py);
               ctx.lineTo(px + Math.cos(na) * nl, py + Math.sin(na) * nl);
@@ -1327,34 +1413,38 @@ transformed += vec3(
           }
         };
         drawNeedleFan(size * 0.5, size * 0.88, size * 0.52, size * 0.08, 22, 46);
-        for (const [x0, y0, x1, y1] of sideTwigs) {
-          drawNeedleFan(x0, y0, x1, y1, 13, 34);
-        }
+        sideTwigs.forEach(([x0, y0, x1, y1], ti) => {
+          drawNeedleFan(x0, y0, x1, y1, ti < 4 ? 12 : 7, ti < 4 ? 32 : 22);
+        });
       } else {
-        // Distinct leaves clustered around the tips of the woody twiglets
+        // Airy leaf clusters leaving woody twiglets & sky gaps clearly visible
         const anchors: Array<[number, number, number]> = [
-          [size * 0.52, size * 0.22, 34],
-          [size * 0.22, size * 0.48, 30],
-          [size * 0.8, size * 0.44, 30],
-          [size * 0.28, size * 0.24, 28],
-          [size * 0.75, size * 0.22, 28],
-          [size * 0.48, size * 0.54, 28],
+          [size * 0.52, size * 0.19, 32],
+          [size * 0.2, size * 0.48, 28],
+          [size * 0.82, size * 0.44, 28],
+          [size * 0.25, size * 0.22, 26],
+          [size * 0.78, size * 0.2, 26],
+          [size * 0.15, size * 0.64, 18],
+          [size * 0.88, size * 0.62, 18],
+          [size * 0.16, size * 0.36, 18],
+          [size * 0.87, size * 0.34, 18],
         ];
-        const leavesPerAnchor = kind === 'oak' ? 5 : kind === 'birch' ? 7 : 9;
+        const leavesPerAnchor = kind === 'oak' ? 4 : kind === 'birch' ? 5 : 7;
         for (const [ax, ay, spread] of anchors) {
           for (let i = 0; i < leavesPerAnchor; i++) {
-            const ang = (i / leavesPerAnchor) * Math.PI * 2 + (rand() - 0.5) * 0.65;
-            const d = rand() * spread * 0.65;
+            const ang = (i / leavesPerAnchor) * Math.PI * 2 + (rand() - 0.5) * 0.72;
+            const d = (0.25 + rand() * 0.68) * spread;
             const lx = ax + Math.cos(ang) * d;
             const ly = ay + Math.sin(ang) * d;
-            const shade = Math.round(168 + (1 - ly / size) * 76 + (rand() - 0.5) * 28);
-            const col = `rgb(${Math.min(255, shade + 4)},${Math.min(255, shade + 8)},${Math.max(88, shade - 18)})`;
+            const shade = Math.round(148 + (1 - ly / size) * 90 + (rand() - 0.5) * 38);
+            const warm = rand() < 0.22 ? 20 : rand() > 0.75 ? -10 : 4;
+            const col = `rgb(${Math.min(255, Math.max(76, shade + warm))},${Math.min(255, shade + 8)},${Math.max(66, shade - 22)})`;
             ctx.save();
             ctx.translate(lx, ly);
             ctx.rotate(ang);
             ctx.fillStyle = col;
             if (kind === 'oak') {
-              const sc = 19 + rand() * 11;
+              const sc = 18 + rand() * 11;
               ctx.beginPath();
               ctx.moveTo(-sc * 0.6, 0);
               ctx.bezierCurveTo(-sc * 0.3, -sc * 0.5, -sc * 0.1, -sc * 0.18, sc * 0.05, -sc * 0.58);
@@ -1365,18 +1455,30 @@ transformed += vec3(
               ctx.bezierCurveTo(-sc * 0.1, sc * 0.18, -sc * 0.3, sc * 0.5, -sc * 0.6, 0);
               ctx.closePath();
               ctx.fill();
+              ctx.strokeStyle = `rgba(${Math.max(24, shade - 82)},${Math.max(28, shade - 72)},${Math.max(18, shade - 88)},0.65)`;
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.moveTo(-sc * 0.55, 0);
+              ctx.lineTo(sc * 0.9, 0);
+              ctx.stroke();
             } else if (kind === 'birch') {
-              const len = 20 + rand() * 12;
-              const wid = len * 0.55;
+              const len = 18 + rand() * 11;
+              const wid = len * 0.54;
               ctx.beginPath();
               ctx.moveTo(-len * 0.6, 0);
               ctx.quadraticCurveTo(0, -wid, len, 0);
               ctx.quadraticCurveTo(0, wid, -len * 0.6, 0);
               ctx.closePath();
               ctx.fill();
+              ctx.strokeStyle = `rgba(${Math.max(26, shade - 78)},${Math.max(30, shade - 68)},${Math.max(20, shade - 82)},0.58)`;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(-len * 0.5, 0);
+              ctx.lineTo(len * 0.78, 0);
+              ctx.stroke();
             } else {
-              const rx = 13 + rand() * 8;
-              const ry = 10 + rand() * 6;
+              const rx = 12 + rand() * 8;
+              const ry = 9 + rand() * 6;
               ctx.beginPath();
               ctx.ellipse(rx * 0.35, 0, rx, ry, 0, 0, Math.PI * 2);
               ctx.fill();
@@ -1504,20 +1606,21 @@ transformed += vec3(
       const ny = v.y;
       const nz = v.z;
 
-      // Billowing multi-frequency leaf-puff ridges (sharp valleys, plump convex crests)
-      const n1 = Math.abs(Math.sin(nx * 2.8 + seed) * Math.cos(nz * 2.7 - seed * 0.8));
-      const n2 = Math.sin(nx * 5.2 - ny * 4.4 + seed * 1.3) * Math.cos(nz * 4.9 + ny * 3.8);
-      const n3 = Math.cos((nx + nz) * 7.6 - seed * 2.1) * 0.06;
-      const puff = 0.84 + n1 * 0.28 + n2 * 0.1 + n3;
+      // Sharper asymmetric leaf-tuft ridges & deeper shaded hollows so masses read organic, not blobby
+      const n1 = Math.abs(Math.sin(nx * 2.9 + seed) * Math.cos(nz * 2.8 - seed * 0.85));
+      const n2 = Math.sin(nx * 5.6 - ny * 4.7 + seed * 1.35) * Math.cos(nz * 5.3 + ny * 4.1);
+      const n3 = Math.cos((nx - nz * 0.8) * 8.4 - seed * 2.1) * 0.085;
+      const n4 = Math.sin(ny * 6.8 + nx * 3.1 + seed * 0.4) * 0.055;
+      const puff = 0.72 + Math.pow(n1, 0.85) * 0.36 + n2 * 0.14 + n3 + n4;
 
       v.multiplyScalar(puff);
       if (flattenBottom && v.y < -0.25) {
-        v.y = -0.25 + (v.y + 0.25) * 0.45;
+        v.y = -0.25 + (v.y + 0.25) * 0.42;
       }
 
       const upShade = THREE.MathUtils.clamp((ny + 0.85) / 1.85, 0, 1);
-      const crevice = THREE.MathUtils.clamp(0.56 + (puff - 0.72) * 0.95, 0.56, 1.0);
-      const ao = THREE.MathUtils.clamp(0.56 + upShade * 0.28 + (crevice - 0.56) * 0.45, 0.54, 1.0);
+      const crevice = THREE.MathUtils.clamp(0.36 + (puff - 0.62) * 1.18, 0.36, 1.0);
+      const ao = THREE.MathUtils.clamp(0.38 + upShade * 0.32 + (crevice - 0.36) * 0.56, 0.36, 1.0);
 
       pos.setXYZ(i, v.x, v.y, v.z);
       colors[i * 3] = ao;
@@ -2917,8 +3020,13 @@ transformed += vec3(
         // Mid peeking woody arms between tiers 1 & 2
         { pts: [[0, 1.72, 0], [0.18, 1.65, 0.62], [0.28, 1.54, 1.12]], r0: 0.07, r1: 0.022 },
         { pts: [[0, 2.05, 0], [-0.28, 1.98, 0.5], [-0.62, 1.88, 0.86]], r0: 0.065, r1: 0.02 },
-        // Upper exposed side twig between tiers 2 & 3
+        // Upper exposed side twigs between tiers 2 & 3
         { pts: [[0, 2.65, 0], [0.46, 2.62, -0.35], [0.84, 2.52, -0.58]], r0: 0.055, r1: 0.018 },
+        { pts: [[0, 2.95, 0], [-0.42, 2.9, 0.22], [-0.78, 2.8, 0.38]], r0: 0.048, r1: 0.015 },
+        // Fine forked secondary twigs peeking out beneath lower boughs
+        { pts: [[0.55, 0.82, 0.14], [0.82, 0.66, 0.42], [1.06, 0.56, 0.6]], r0: 0.04, r1: 0.012 },
+        { pts: [[-0.48, 1.0, -0.22], [-0.76, 0.84, -0.52], [-0.98, 0.74, -0.7]], r0: 0.038, r1: 0.012 },
+        { pts: [[0.18, 1.65, 0.62], [0.48, 1.54, 0.88], [0.74, 1.46, 1.05]], r0: 0.035, r1: 0.011 },
       ]);
       const pBranches = new THREE.InstancedMesh(pBranchGeo, trunkMat, pineCount);
 
@@ -3081,9 +3189,15 @@ transformed += vec3(
         { pts: [[0, 1.48, 0], [0.48, 2.02, -0.14], [0.98, 2.48, -0.22]], r0: 0.15, r1: 0.05 },
         { pts: [[0, 1.56, 0], [0.1, 2.15, 0.45], [0.18, 2.66, 0.85]], r0: 0.13, r1: 0.045 },
         { pts: [[0, 1.52, 0], [-0.14, 2.12, -0.42], [-0.28, 2.62, -0.82]], r0: 0.13, r1: 0.045 },
-        // Secondary side twigs poking near the crown rim
-        { pts: [[-0.55, 2.02, 0.2], [-0.88, 2.18, 0.62], [-1.22, 2.28, 0.92]], r0: 0.07, r1: 0.022 },
-        { pts: [[0.55, 2.08, -0.16], [0.95, 2.22, 0.25], [1.3, 2.32, 0.48]], r0: 0.068, r1: 0.02 },
+        // Secondary & fine tertiary twigs peeking out between & beyond the crown lobes
+        { pts: [[-0.55, 2.02, 0.2], [-0.88, 2.18, 0.62], [-1.28, 2.34, 0.96]], r0: 0.07, r1: 0.018 },
+        { pts: [[0.55, 2.08, -0.16], [0.95, 2.22, 0.25], [1.38, 2.38, 0.52]], r0: 0.068, r1: 0.018 },
+        { pts: [[-0.46, 1.95, 0.16], [-0.78, 2.48, -0.38], [-1.05, 2.88, -0.68]], r0: 0.055, r1: 0.016 },
+        { pts: [[0.48, 2.02, -0.14], [0.82, 2.58, -0.45], [1.14, 2.96, -0.66]], r0: 0.055, r1: 0.015 },
+        { pts: [[0.1, 2.15, 0.45], [0.54, 2.52, 0.92], [0.84, 2.74, 1.24]], r0: 0.048, r1: 0.014 },
+        { pts: [[-0.14, 2.12, -0.42], [-0.52, 2.48, -0.88], [-0.78, 2.72, -1.18]], r0: 0.048, r1: 0.014 },
+        { pts: [[-0.88, 2.18, 0.62], [-1.12, 2.46, 0.46], [-1.34, 2.66, 0.34]], r0: 0.032, r1: 0.01 },
+        { pts: [[0.95, 2.22, 0.25], [1.22, 2.48, 0.08], [1.44, 2.64, -0.06]], r0: 0.03, r1: 0.01 },
       ]);
       const oBranches = new THREE.InstancedMesh(oBranchGeo, trunkMat, oakCount);
 
@@ -4396,28 +4510,30 @@ transformed += vec3(
       sheen: 0.14,
       sheenColor: 0x8ca860,
     });
-    const leafColors = [0x3d6630, 0x4f7836, 0x678f3e, 0x35592b, 0x7b9844];
+    const leafColors = [0x3d6630, 0x4f7836, 0x678f3e, 0x35592b, 0x7b9844, 0x567035];
     const leafMats = leafColors.map((hex, i) => {
       const texPair = i % 2 === 0 ? this.oakLeafTexPair : this.birchLeafTexPair;
-      return this.trackDewMat(this.mat(hex, 0.9, {
+      return this.trackDewMat(this.mat(hex, 0.92, {
         map: texPair.map,
         bumpMap: texPair.bumpMap,
-        bumpScale: 0.3,
+        bumpScale: 0.44,
         vertexColors: true,
-        sheen: 0.18,
+        sheen: 0.16,
         sheenColor: i % 2 === 0 ? 0x99b368 : 0xb0c86d,
       }));
     });
     const sprayMats = leafColors.map((hex, i) =>
       this.trackDewMat(this.mat(hex, 0.88, {
         map: i % 2 === 0 ? this.oakSprayTex : this.birchSprayTex,
-        alphaTest: 0.46,
+        alphaTest: 0.44,
         side: THREE.DoubleSide,
       }))
     );
     const clusterGeoA = this.createOrganicCrownGeometry(31.7, this.isMobile ? 2 : 3, true);
-    const clusterGeoB = this.createOrganicCrownGeometry(58.9, 2, true);
-    const framingSprayGeo = this.createLeafSprayCardGeometry(1.05, 1.02);
+    const clusterGeoB = this.createOrganicCrownGeometry(58.9, this.isMobile ? 2 : 3, true);
+    const clusterGeoC = this.createOrganicCrownGeometry(91.3, 2, true);
+    const clusterGeos = [clusterGeoA, clusterGeoB, clusterGeoC];
+    const framingSprayGeo = this.createLeafSprayCardGeometry(1.08, 1.04);
     const { petalGeo: fBlossomPetalGeo, centerGeo: fBlossomCenterGeo } = this.createBlossomClusterGeometries();
     const fBlossomCenterMat = this.mat(0xf2ba38, 0.65);
     const fBlossomMats = [0xf7b6c8, 0xfff5e6, 0xfad4df, 0xfbcc9c].map((hex) =>
@@ -4437,46 +4553,49 @@ transformed += vec3(
         puffs: Array<[number, number, number, number]>;
         vines?: number;
         nestAt?: [number, number, number];
+        skipSubTwigs?: boolean;
       }>;
     }
 
     // Carefully placed outside board/reserves/characters and clear of side camera (9.6, 7.6, 6.8)
     const specs: FramingSpec[] = [
-      // Left-front sweeping oak framing the mid-left and upper-left edges
+      // Left-front sweeping oak framing the mid-left and upper-left edges (lifted to keep woodpecker trunk clearly visible)
       {
         base: [-8.75, 2.35],
-        leanTo: [-7.9, 4.9, 1.65],
+        leanTo: [-7.9, 5.75, 1.65],
         rBase: 0.56,
         boughs: [
           {
+            // Lowest close-up branch: swept far outward-left so its leaves sit cleanly off to the left of the woodpecker
             pts: [
-              [-8.1, 3.6, 1.9],
-              [-7.5, 3.9, 1.75],
-              [-6.95, 3.3, 1.5],
+              [-8.1, 4.18, 1.9],
+              [-10.85, 4.18, 2.15],
+              [-12.15, 3.82, 2.3],
             ],
             r0: 0.2,
             r1: 0.06,
             puffs: [
-              [-7.35, 3.55, 1.6, 1.05],
-              [-6.75, 3.15, 1.4, 0.86],
-              [-7.75, 2.85, 2.0, 0.78],
+              [-11.35, 4.15, 2.2, 0.8],
+              [-12.25, 3.82, 2.35, 0.76],
             ],
-            vines: 3,
+            vines: 0,
+            skipSubTwigs: true,
           },
           {
             pts: [
-              [-7.9, 4.7, 1.65],
-              [-7.05, 5.2, 0.8],
-              [-6.15, 4.95, 0.35],
+              [-7.94, 5.5, 1.7],
+              [-7.3, 6.65, 1.4],
+              [-6.65, 6.65, 1.15],
             ],
             r0: 0.22,
             r1: 0.07,
             puffs: [
-              [-6.7, 5.2, 0.65, 1.18],
-              [-5.95, 4.9, 0.25, 0.94],
-              [-6.4, 4.55, 1.05, 0.82],
+              [-7.3, 6.75, 1.4, 1.08],
+              [-6.65, 6.65, 1.15, 0.84],
+              [-8.15, 6.55, 1.9, 0.72],
             ],
-            vines: 4,
+            vines: 0,
+            skipSubTwigs: true,
           },
         ],
       },
@@ -4487,33 +4606,36 @@ transformed += vec3(
         rBase: 0.62,
         boughs: [
           {
+            // Lowest branch on LeftMid: swept outward-left so its lowest leaf sits left of the trunk
             pts: [
-              [-8.25, 4.5, -1.85],
-              [-7.1, 4.85, -2.05],
-              [-6.35, 4.4, -2.1],
+              [-8.22, 5.15, -1.84],
+              [-9.75, 5.55, -2.0],
+              [-10.95, 5.25, -2.1],
             ],
             r0: 0.23,
             r1: 0.07,
             puffs: [
-              [-7.35, 4.9, -1.9, 1.25],
-              [-6.4, 4.45, -2.05, 1.02],
-              [-7.05, 4.05, -2.4, 0.86],
+              [-9.75, 5.65, -2.0, 1.12],
+              [-10.85, 5.3, -2.1, 0.9],
+              [-9.35, 5.35, -2.4, 0.78],
             ],
-            vines: 4,
+            vines: 0,
+            skipSubTwigs: true,
           },
           {
             pts: [
-              [-8.1, 5.5, -1.9],
-              [-7.4, 6.1, -1.0],
-              [-6.75, 5.95, -0.4],
+              [-8.14, 5.65, -1.88],
+              [-7.5, 6.55, -1.1],
+              [-6.75, 6.45, -0.35],
             ],
             r0: 0.2,
             r1: 0.07,
             puffs: [
-              [-7.5, 6.15, -1.1, 1.22],
-              [-6.7, 5.85, -0.35, 0.96],
+              [-7.5, 6.65, -1.1, 1.14],
+              [-6.75, 6.45, -0.35, 0.88],
             ],
-            vines: 2,
+            vines: 0,
+            skipSubTwigs: true,
           },
         ],
       },
@@ -4585,19 +4707,21 @@ transformed += vec3(
         rBase: 0.58,
         boughs: [
           {
+            // Lowest branch on LeftBack: swept outward-left so its lowest leaf never blocks the woodpecker
             pts: [
-              [-7.75, 4.25, -5.35],
-              [-6.9, 4.35, -5.05],
-              [-6.2, 3.8, -4.75],
+              [-7.69, 4.66, -5.28],
+              [-9.15, 4.88, -5.1],
+              [-10.25, 4.5, -4.9],
             ],
             r0: 0.2,
             r1: 0.06,
             puffs: [
-              [-7.0, 4.4, -5.05, 1.14],
-              [-6.25, 3.85, -4.7, 0.88],
-              [-7.45, 5.15, -5.45, 1.2],
+              [-9.15, 4.95, -5.1, 1.08],
+              [-10.15, 4.55, -4.9, 0.84],
+              [-8.65, 5.55, -5.45, 1.12],
             ],
-            vines: 3,
+            vines: 0,
+            skipSubTwigs: true,
           },
         ],
       },
@@ -4695,11 +4819,11 @@ transformed += vec3(
         treeGrp.add(root);
       }
 
-      // Upper crown cap puffs resting on top of trunk with varied leaf textures & edge sprays
+      // Upper crown cap puffs resting on top of trunk with varied leaf textures, organic silhouettes & exposed fine twigs
       for (let c = 0; c < 3; c++) {
-        const matIdx = (idx + c) % leafMats.length;
+        const matIdx = (idx * 2 + c) % leafMats.length;
         const puff = this.shadowObj(
-          new THREE.Mesh(c % 2 === 0 ? clusterGeoA : clusterGeoB, leafMats[matIdx]),
+          new THREE.Mesh(clusterGeos[(idx + c) % clusterGeos.length], leafMats[matIdx]),
           true,
           true
         );
@@ -4708,23 +4832,38 @@ transformed += vec3(
         const pzC = lz + (rand() - 0.5) * 0.68;
         puff.position.set(pxC, pyC, pzC);
         puff.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
-        const s = 1.08 + rand() * 0.42;
-        puff.scale.set(s * 1.18, s * 0.72, s * 1.06);
+        const s = 1.04 + rand() * 0.44;
+        puff.scale.set(s * 1.16, s * 0.72, s * 1.04);
         treeGrp.add(puff);
 
-        // Exposed small fork twig peeking out from beneath crown cap
+        // Exposed small fork twig + finer sub-twig peeking out from beneath & between crown puffs
+        const tipX = pxC + (c - 1) * 0.52;
+        const tipY = pyC + 0.14;
+        const tipZ = pzC + (c === 1 ? 0.36 : -0.32);
         const forkTwig = this.createTaperedBranchGeometry(
           [
             new THREE.Vector3(lx, ly - 0.12, lz),
-            new THREE.Vector3(pxC * 0.5 + lx * 0.5, pyC - 0.18, pzC * 0.5 + lz * 0.5),
-            new THREE.Vector3(pxC + (c - 1) * 0.35, pyC + 0.08, pzC + (c === 1 ? 0.3 : -0.25)),
+            new THREE.Vector3(pxC * 0.5 + lx * 0.5, pyC - 0.14, pzC * 0.5 + lz * 0.5),
+            new THREE.Vector3(tipX, tipY, tipZ),
           ],
           0.12,
-          0.032,
+          0.028,
           6,
           5
         );
         treeGrp.add(this.shadowObj(new THREE.Mesh(forkTwig, trunkMat), true, true));
+
+        const fineTwig = this.createTaperedBranchGeometry(
+          [
+            new THREE.Vector3(pxC * 0.65 + lx * 0.35, pyC - 0.04, pzC * 0.65 + lz * 0.35),
+            new THREE.Vector3(tipX + (rand() - 0.5) * 0.38, tipY + 0.26, tipZ + (rand() - 0.5) * 0.36),
+          ],
+          0.042,
+          0.014,
+          5,
+          4
+        );
+        treeGrp.add(this.shadowObj(new THREE.Mesh(fineTwig, trunkMat), true, true));
       }
 
       // Sweeping inward boughs + forked sub-twigs + sculpted leafy clusters + alpha-cutout edge sprays + vines
@@ -4737,23 +4876,25 @@ transformed += vec3(
         const bGeo = this.createTaperedBranchGeometry(localPts, b.r0, b.r1, 12, 7);
         pivot.add(this.shadowObj(new THREE.Mesh(bGeo, trunkMat), true, true));
 
-        // Add visible forked secondary twig off each major bough
-        const midPt = localPts[Math.min(1, localPts.length - 1)];
-        const tipPt = localPts[localPts.length - 1];
-        for (const side of [-1, 1]) {
-          const twigPts = [
-            midPt.clone(),
-            midPt.clone().lerp(tipPt, 0.55).add(new THREE.Vector3(side * 0.28, 0.14 + (side > 0 ? 0.12 : 0), side * -0.26)),
-            tipPt.clone().add(new THREE.Vector3(side * 0.58, -0.05 + (side > 0 ? 0.18 : 0.04), side * -0.52)),
-          ];
-          const subTwigGeo = this.createTaperedBranchGeometry(twigPts, b.r0 * 0.44, 0.02, 7, 5);
-          pivot.add(this.shadowObj(new THREE.Mesh(subTwigGeo, trunkMat), true, true));
+        // Add visible forked secondary twig off each major bough (unless suppressed to keep woodpecker view clear)
+        if (!b.skipSubTwigs) {
+          const midPt = localPts[Math.min(1, localPts.length - 1)];
+          const tipPt = localPts[localPts.length - 1];
+          for (const side of [-1, 1]) {
+            const twigPts = [
+              midPt.clone(),
+              midPt.clone().lerp(tipPt, 0.55).add(new THREE.Vector3(side * 0.28, 0.14 + (side > 0 ? 0.12 : 0), side * -0.26)),
+              tipPt.clone().add(new THREE.Vector3(side * 0.58, -0.05 + (side > 0 ? 0.18 : 0.04), side * -0.52)),
+            ];
+            const subTwigGeo = this.createTaperedBranchGeometry(twigPts, b.r0 * 0.44, 0.02, 7, 5);
+            pivot.add(this.shadowObj(new THREE.Mesh(subTwigGeo, trunkMat), true, true));
+          }
         }
 
         b.puffs.forEach(([fx, fy, fz, fs], pIdx) => {
-          const matIdx = (idx + bIdx + pIdx) % leafMats.length;
+          const matIdx = (idx * 2 + bIdx + pIdx) % leafMats.length;
           const leafMesh = this.shadowObj(
-            new THREE.Mesh(pIdx % 2 === 0 ? clusterGeoA : clusterGeoB, leafMats[matIdx]),
+            new THREE.Mesh(clusterGeos[(idx + bIdx + pIdx) % clusterGeos.length], leafMats[matIdx]),
             true,
             true
           );
@@ -4762,23 +4903,40 @@ transformed += vec3(
           const oz = fz - pz;
           leafMesh.position.set(ox, oy, oz);
           leafMesh.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
-          leafMesh.scale.set(fs * 1.2, fs * 0.68, fs * 1.06);
+          leafMesh.scale.set(fs * 1.18, fs * 0.68, fs * 1.04);
           pivot.add(leafMesh);
           this.pushDewAnchor(fx + (rand() - 0.5) * 0.85 * fs, fy + 0.32 * fs, fz + (rand() - 0.5) * 0.85 * fs);
 
+          // Delicate dark-bark twiglet peeking out from the canopy puff (skipped where woodpecker sightline stays open)
+          if (!b.skipSubTwigs && !this.isMobile) {
+            const ta = rand() * Math.PI * 2;
+            const twigOut = this.createTaperedBranchGeometry(
+              [
+                new THREE.Vector3(ox, oy - fs * 0.16, oz),
+                new THREE.Vector3(ox + Math.cos(ta) * fs * 0.92, oy + fs * 0.05, oz + Math.sin(ta) * fs * 0.86),
+                new THREE.Vector3(ox + Math.cos(ta + 0.18) * fs * 1.38, oy + fs * 0.18, oz + Math.sin(ta + 0.18) * fs * 1.28),
+              ],
+              0.044,
+              0.014,
+              5,
+              4
+            );
+            pivot.add(this.shadowObj(new THREE.Mesh(twigOut, trunkMat), true, true));
+          }
+
           // Add feathery leaf-spray fringe cards around every canopy puff silhouette
           const sprayMat = sprayMats[matIdx];
-          const cards = this.isMobile ? 2 : 3;
+          const cards = this.isMobile ? 2 : 4;
           for (let sc = 0; sc < cards; sc++) {
             const ang = (sc / cards) * Math.PI * 2 + rand() * 0.6;
             const spray = new THREE.Mesh(framingSprayGeo, sprayMat);
             spray.position.set(
               ox + Math.cos(ang) * fs * 0.88,
-              oy - fs * 0.12 + rand() * 0.25,
+              oy - fs * 0.1 + rand() * 0.28,
               oz + Math.sin(ang) * fs * 0.82
             );
             spray.rotation.set(0.28 + rand() * 0.25, -ang + Math.PI * 0.5, (rand() - 0.5) * 0.45);
-            spray.scale.setScalar(fs * (0.82 + rand() * 0.24));
+            spray.scale.setScalar(fs * (0.8 + rand() * 0.26));
             spray.renderOrder = 0;
             pivot.add(spray);
           }

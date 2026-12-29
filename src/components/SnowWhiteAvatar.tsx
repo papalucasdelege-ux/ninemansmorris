@@ -7,7 +7,8 @@ import {
   formatSnowWhiteMessage,
   getSpeakerName,
 } from '../game/story.ts';
-import type { Language, Player, SnowWhiteMessage, SnowWhiteMood } from '../game/types.ts';
+import { DwarfPortrait } from './DwarfPortrait.tsx';
+import type { DwarfId, Language, Player, SnowWhiteMessage, SnowWhiteMood } from '../game/types.ts';
 
 interface SnowWhiteAvatarProps {
   mood: SnowWhiteMood;
@@ -1282,6 +1283,8 @@ interface SnowWhiteModalProps {
   language: Language;
   mood: SnowWhiteMood;
   talking?: boolean;
+  speakingDwarfId?: DwarfId | null;
+  dwarfTalking?: boolean;
   voiceEnabled?: boolean;
   snowWhiteSide?: Player;
   messages: SnowWhiteMessage[];
@@ -1315,6 +1318,8 @@ export function SnowWhiteMessagesModal({
   language,
   mood,
   talking = false,
+  speakingDwarfId = null,
+  dwarfTalking = false,
   voiceEnabled = true,
   snowWhiteSide = 'dark',
   messages,
@@ -1329,43 +1334,61 @@ export function SnowWhiteMessagesModal({
   const ui = SNOW_WHITE_UI[language];
   const latest = messages.length > 0 ? messages[messages.length - 1] : null;
   const recent = [...messages].reverse();
+  const latestDwarfId: DwarfId | null =
+    latest?.speaker && latest.speaker !== 'snow-white' ? latest.speaker : null;
+  const activeDwarfId: DwarfId | null =
+    dwarfTalking && speakingDwarfId ? speakingDwarfId : latestDwarfId;
+  const isDwarfTalkingInModal = Boolean(dwarfTalking && activeDwarfId);
+  const isAnyTalking = talking || isDwarfTalkingInModal;
 
   return (
     <div
       className="fixed right-3 top-24 z-30 w-[min(92vw,346px)] sm:right-6 sm:top-[118px]"
       role="dialog"
-      aria-label={SNOW_WHITE_NAME[language]}
+      aria-label={activeDwarfId ? DWARF_NAMES[language][activeDwarfId] : SNOW_WHITE_NAME[language]}
     >
       <div className="hud-surface overflow-hidden rounded-xl text-[#f4ede2]">
         {/* Header with larger animated talking portrait & mood */}
         <div className="flex items-center gap-3.5 border-b border-[#dab986]/20 px-4 py-3.5">
           <div
             className={`relative h-24 w-24 shrink-0 overflow-hidden rounded-full bg-black transition-shadow duration-300 sm:h-28 sm:w-28 ${
-              talking
-                ? 'ring-2 ring-[#ffd873]/80 shadow-[0_0_26px_rgba(255,212,102,0.48)]'
-                : 'ring-1 ring-[#d9b166]/45 shadow-[0_4px_16px_rgba(0,0,0,0.55)]'
+              isDwarfTalkingInModal
+                ? 'ring-2 ring-[#cbe08f]/85 shadow-[0_0_26px_rgba(185,207,123,0.48)]'
+                : talking
+                  ? 'ring-2 ring-[#ffd873]/80 shadow-[0_0_26px_rgba(255,212,102,0.48)]'
+                  : 'ring-1 ring-[#d9b166]/45 shadow-[0_4px_16px_rgba(0,0,0,0.55)]'
             }`}
           >
-            <SnowWhitePortrait mood={mood} talking={talking} />
+            {activeDwarfId ? (
+              <DwarfPortrait dwarfId={activeDwarfId} talking={isDwarfTalkingInModal} />
+            ) : (
+              <SnowWhitePortrait mood={mood} talking={talking} />
+            )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="font-display truncate text-xl font-semibold leading-tight text-[#f7ebd4]">
-                {SNOW_WHITE_NAME[language]}
+                {activeDwarfId ? DWARF_NAMES[language][activeDwarfId] : SNOW_WHITE_NAME[language]}
               </h3>
-              <span className="font-mono-tabular whitespace-nowrap text-[10px] text-[#d9b166]">
-                {ui.moodLabel[mood]}
-              </span>
+              {!activeDwarfId && (
+                <span className="font-mono-tabular whitespace-nowrap text-[10px] text-[#d9b166]">
+                  {ui.moodLabel[mood]}
+                </span>
+              )}
             </div>
             <p className="truncate text-[11px] text-[#bfa988]">
-              {snowWhiteSide === 'light' ? ui.whiteRole : ui.blackRole}
+              {activeDwarfId
+                ? SNOW_WHITE_NAME[language]
+                : snowWhiteSide === 'light'
+                  ? ui.whiteRole
+                  : ui.blackRole}
             </p>
-            {latest && latest.speaker && latest.speaker !== 'snow-white' && (
+            {latest && latest.speaker && latest.speaker !== 'snow-white' && activeDwarfId !== latest.speaker && (
               <p className="mt-1.5 font-display text-[12px] font-semibold text-[#cbe08f]">
                 {getSpeakerName(latest, language)}
               </p>
             )}
-            <p className={`${latest && latest.speaker && latest.speaker !== 'snow-white' ? 'mt-0.5' : 'mt-2'} text-xs leading-relaxed text-[#f6ead3]`}>
+            <p className={`${latest && latest.speaker && latest.speaker !== 'snow-white' && activeDwarfId !== latest.speaker ? 'mt-0.5' : 'mt-2'} text-xs leading-relaxed text-[#f6ead3]`}>
               {latest ? `“${formatSnowWhiteMessage(latest, language)}”` : ui.emptyLog}
             </p>
             {latest && (onSpeakLatest || onToggleVoice) && (
@@ -1375,9 +1398,11 @@ export function SnowWhiteMessagesModal({
                     type="button"
                     onClick={onSpeakLatest}
                     className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                      talking
-                        ? 'border-[#ffd873]/60 bg-[#d9b166]/20 text-[#ffd873]'
-                        : 'border-[#dab986]/25 bg-black/30 text-[#e8d5b6] hover:bg-white/10'
+                      isDwarfTalkingInModal
+                        ? 'border-[#cbe08f]/60 bg-[#b9cf7b]/20 text-[#cbe08f]'
+                        : isAnyTalking
+                          ? 'border-[#ffd873]/60 bg-[#d9b166]/20 text-[#ffd873]'
+                          : 'border-[#dab986]/25 bg-black/30 text-[#e8d5b6] hover:bg-white/10'
                     }`}
                   >
                     <Volume2 className="h-3 w-3" />

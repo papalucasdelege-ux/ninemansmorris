@@ -56,14 +56,14 @@ function writeStoredBool(key: string, value: boolean): void {
  * Lightweight baked music controller for the introductory sparse forest track,
  * the English, German, and French Snow White theme songs, and the Snow White
  * Forest Waltz used during Snow White's middle-of-the-board dance:
- * - On a new match, plays the 10-second forest intro at gentle volume (22%,
- *   ducked to 8% under Snow White's voice) with a 2-second fade-out.
- * - Each language song (EN / DE / FR) plays at most once per session when
- *   Songs is enabled (ducked smoothly while Snow White speaks) and never loops
- *   or replays once it has finished.
- * - During the middle-of-the-board dance, pauses the background track cleanly
- *   and plays the Forest Waltz with fade-in and fade-out (short lyric chorus
- *   during active matches, full song when no match is underway).
+ * - No track or waltz ever loops, auto-chains, or repeats automatically.
+ * - On initial load, the 10-second forest intro plays at most once (gentle 22%
+ *   volume, ducked to 8% under voices) and stops cleanly without starting a song.
+ * - Starting a new match or changing language never replays music automatically.
+ * - The Play / Music and Songs buttons explicitly play the requested track once
+ *   from the beginning and stop cleanly when finished.
+ * - The Forest Waltz plays at most once per session during an idle board dance
+ *   and never repeats automatically.
  */
 class ThemeSongsController {
   private readonly tracks: Record<TrackId, TrackState> = {
@@ -98,6 +98,8 @@ class ThemeSongsController {
   };
 
   private activeTrack: TrackId | null = null;
+  private manualTrack: TrackId | null = null;
+  private introAutoPlayed = false;
   private wantPlay = false;
   private ducked = false;
   private gestureAttached = false;
@@ -117,6 +119,7 @@ class ThemeSongsController {
   private waltzEl: HTMLAudioElement | null = null;
   private waltzActive = false;
   private waltzStopping = false;
+  private waltzPlayedOnce = false;
   private waltzFullSong = false;
   private waltzStartSec = 0;
   private waltzMaxDurationSec = SNOW_WHITE_WALTZ_DURATION_SEC;
@@ -162,15 +165,15 @@ class ThemeSongsController {
     return Number.isFinite(el.currentTime) ? el.currentTime : null;
   }
 
-  private resolveTargetTrack(language: Language): TrackId | null {
+  private resolveTargetTrack(_language: Language): TrackId | null {
     if (!this.bgMusicEnabled) {
       return null;
     }
-    if (!this.tracks.intro.finished) {
-      return 'intro';
+    if (this.manualTrack !== null && !this.tracks[this.manualTrack].finished) {
+      return this.manualTrack;
     }
-    if (this.songsEnabled && !this.tracks[language].finished) {
-      return language;
+    if (!this.introAutoPlayed && !this.tracks.intro.finished) {
+      return 'intro';
     }
     return null;
   }
@@ -222,6 +225,8 @@ class ThemeSongsController {
   private finishIntroPlayback(): void {
     const intro = this.tracks.intro;
     intro.finished = true;
+    this.introAutoPlayed = true;
+    if (this.manualTrack === 'intro') this.manualTrack = null;
     this.introFadingOut = false;
     this.fullIntroPlayback = false;
     this.playGen++;
@@ -232,9 +237,6 @@ class ThemeSongsController {
       this.wantPlay = false;
       this.activeTrack = null;
       this.detachGestureListeners();
-      if (this.bgMusicEnabled && this.songsEnabled && this.lastSoundEnabled) {
-        this.sync(this.lastLanguage, this.lastSoundEnabled);
-      }
     }
   }
 
@@ -267,6 +269,8 @@ class ThemeSongsController {
       el.addEventListener('playing', enforceSingleTrack);
       el.addEventListener('ended', () => {
         track.finished = true;
+        if (id === 'intro') this.introAutoPlayed = true;
+        if (this.manualTrack === id) this.manualTrack = null;
         if (this.activeTrack === id) {
           this.playGen++;
           this.wantPlay = false;
@@ -276,9 +280,6 @@ class ThemeSongsController {
           this.stopIntroMonitor();
           this.detachGestureListeners();
           this.clearFade();
-          if (id === 'intro' && this.bgMusicEnabled && this.songsEnabled && this.lastSoundEnabled) {
-            this.sync(this.lastLanguage, this.lastSoundEnabled);
-          }
         }
       });
       el.addEventListener('error', () => {
@@ -403,6 +404,7 @@ class ThemeSongsController {
     }
 
     if (id === 'intro') {
+      this.introAutoPlayed = true;
       this.startIntroMonitor();
     }
 
@@ -507,35 +509,9 @@ class ThemeSongsController {
   }
 
   private resumeBgTrackAfterWaltz(): void {
-    const resumeId = this.pausedTrackForWaltz;
-    const resumeTime = this.pausedTrackTimeForWaltz;
+    // Do not auto-resume or repeat any music track after the waltz ends unless the user presses a music button.
     this.pausedTrackForWaltz = null;
     this.pausedTrackTimeForWaltz = 0;
-
-    if (!resumeId || !this.bgMusicEnabled || !this.lastSoundEnabled) return;
-    if (this.tracks[resumeId].finished) return;
-    const el = this.tracks[resumeId].audio;
-    if (!el) return;
-    this.activeTrack = resumeId;
-    this.wantPlay = true;
-    try {
-      if (Number.isFinite(resumeTime) && resumeTime > 0 && resumeTime < (el.duration || Infinity)) {
-        el.currentTime = resumeTime;
-      }
-      el.volume = this.getDesiredVolume(resumeId);
-      const gen = ++this.playGen;
-      const p = el.play();
-      if (resumeId === 'intro') this.startIntroMonitor();
-      if (p && typeof p.then === 'function') {
-        p.catch(() => {
-          if (gen === this.playGen && this.wantPlay && this.activeTrack === resumeId) {
-            this.attachGestureListeners();
-          }
-        });
-      }
-    } catch {
-      // ignore resume errors
-    }
   }
 
   private tryPlayWaltz(): void {
@@ -681,6 +657,10 @@ class ThemeSongsController {
    *   capped at durationSec (default 10s) with gentle fade-in and fade-out.
    * Returns the starting song timestamp (in seconds) for choreography sync.
    */
+  public hasWaltzPlayed(): boolean {
+    return this.waltzPlayedOnce;
+  }
+
   public startDanceWaltz(opts: {
     fullSong: boolean;
     durationSec?: number;
@@ -688,6 +668,10 @@ class ThemeSongsController {
     fadeInSec?: number;
     fadeOutSec?: number;
   }): number {
+    if (this.waltzPlayedOnce) {
+      return opts.startTimeSec ?? 0;
+    }
+    this.waltzPlayedOnce = true;
     this.clearWaltzTimers();
     this.detachWaltzGestureListeners();
 
@@ -752,36 +736,17 @@ class ThemeSongsController {
     }
     this.lastNewMatchMs = now;
 
-    // Starting a new match interrupts any full-song idle waltz cleanly
+    // Starting a new match interrupts any active waltz cleanly without replaying intro or songs.
     if (this.waltzActive) {
       this.finishDanceWaltz(false);
-    }
-
-    // Replay the 10-second faded intro on every new match; each language song plays strictly once.
-    const intro = this.tracks.intro;
-    intro.finished = false;
-    this.introFadingOut = false;
-    this.fullIntroPlayback = false;
-    this.playGen++;
-    this.detachGestureListeners();
-    this.stopIntroMonitor();
-    this.clearFade();
-    this.pauseOtherTracks('intro');
-    if (intro.audio) {
-      try {
-        intro.audio.currentTime = 0;
-        intro.audio.volume = this.getDesiredVolume('intro');
-      } catch {
-        // Ignore seek errors before metadata has loaded
-      }
     }
 
     this.sync(language, soundEnabled);
   }
 
   /**
-   * Immediately start the current language's Snow White theme song when the
-   * player explicitly presses the Songs button ON — strictly once per song.
+   * Immediately start the current language's Snow White theme song once from 0:00
+   * when the player explicitly presses the Songs button. Never loops or chains.
    */
   public triggerSongNow(language: Language, soundEnabled: boolean): void {
     if (this.waltzActive) {
@@ -794,25 +759,33 @@ class ThemeSongsController {
 
     const intro = this.tracks.intro;
     intro.finished = true;
+    this.introAutoPlayed = true;
     this.introFadingOut = false;
     this.fullIntroPlayback = false;
     this.playGen++;
     this.detachGestureListeners();
     this.stopIntroMonitor();
-    this.pauseTrack('intro', true);
+    this.clearFade();
+    this.pauseOtherTracks(language);
 
-    // Never replay a language song that has already played through once
-    if (this.tracks[language].finished) {
-      this.sync(language, soundEnabled);
-      return;
+    const song = this.tracks[language];
+    song.finished = false;
+    this.manualTrack = language;
+    if (song.audio) {
+      try {
+        song.audio.currentTime = 0;
+        song.audio.volume = this.getDesiredVolume(language);
+      } catch {
+        // Ignore seek errors before metadata has loaded
+      }
     }
 
     this.sync(language, soundEnabled);
   }
 
   /**
-   * Immediately start (or restart) the background forest intro music when the
-   * player clicks the dedicated Play Music button in the lower dock.
+   * Immediately start (or restart) the background forest intro music once from 0:00
+   * when the player explicitly clicks the Play Music or Music button. Never loops or chains.
    */
   public playMusicNow(language: Language, soundEnabled: boolean): void {
     if (this.waltzActive) {
@@ -824,6 +797,8 @@ class ThemeSongsController {
 
     const intro = this.tracks.intro;
     intro.finished = false;
+    this.introAutoPlayed = true;
+    this.manualTrack = 'intro';
     this.introFadingOut = false;
     this.playGen++;
     this.detachGestureListeners();

@@ -194,12 +194,14 @@ async function startServer(): Promise<void> {
     const stat = fs.statSync(bundlePath);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('X-Bundle-Size', String(stat.size));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(200).end();
   });
 
-  app.get('/api/download-bundle', (_req, res) => {
+  app.get('/api/download-bundle', (req, res) => {
     const bundlePath = path.resolve(SERVER_ASSETS_DIR, BUNDLE_FILENAME);
     if (!bundlePath.startsWith(SERVER_ASSETS_DIR + path.sep)) {
       res.status(403).json({ error: 'Invalid bundle path.' });
@@ -209,15 +211,101 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Desktop bundle is not currently available.' });
       return;
     }
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${BUNDLE_FILENAME}"`);
+    const stat = fs.statSync(bundlePath);
+    const totalSize = stat.size;
+    if (totalSize <= 0) {
+      res.status(500).json({ error: 'Desktop bundle archive is empty.' });
+      return;
+    }
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('X-Bundle-Size', String(totalSize));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.sendFile(bundlePath, (err) => {
-      if (err && !res.headersSent) {
+
+    // Explicit chunked slice support (?start=0&end=2097151) so reverse proxies never truncate large downloads
+    const rawStart = typeof req.query.start === 'string' ? req.query.start : undefined;
+    const rawEnd = typeof req.query.end === 'string' ? req.query.end : undefined;
+    if (rawStart !== undefined && rawEnd !== undefined) {
+      const start = Number.parseInt(rawStart, 10);
+      const end = Number.parseInt(rawEnd, 10);
+      const MAX_CHUNK_BYTES = 4 * 1024 * 1024;
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 0 ||
+        end < start ||
+        end >= totalSize ||
+        end - start + 1 > MAX_CHUNK_BYTES
+      ) {
+        res.status(416).json({ error: 'Invalid byte slice requested.' });
+        return;
+      }
+      const chunkLen = end - start + 1;
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(chunkLen));
+      res.setHeader('X-Chunk-Start', String(start));
+      res.setHeader('X-Chunk-End', String(end));
+      res.status(200);
+      const stream = fs.createReadStream(bundlePath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Unable to read download chunk.' });
+        } else {
+          res.destroy();
+        }
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    // Standard HTTP Range support (RFC 7233)
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+    if (rangeHeader) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+      if (!match) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        res.status(416).end();
+        return;
+      }
+      const start = Number.parseInt(match[1], 10);
+      const end = match[2] ? Math.min(totalSize - 1, Number.parseInt(match[2], 10)) : totalSize - 1;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || start >= totalSize) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        res.status(416).end();
+        return;
+      }
+      const chunkLen = end - start + 1;
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader('Content-Length', String(chunkLen));
+      res.status(206);
+      const stream = fs.createReadStream(bundlePath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Unable to read download range.' });
+        } else {
+          res.destroy();
+        }
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    // Full-file download
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${BUNDLE_FILENAME}"`);
+    res.setHeader('Content-Length', String(totalSize));
+    res.status(200);
+    const stream = fs.createReadStream(bundlePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
         res.status(500).json({ error: 'Unable to send download archive.' });
+      } else {
+        res.destroy();
       }
     });
+    stream.pipe(res);
   });
 
   app.post('/api/princess-voice', async (req, res) => {
