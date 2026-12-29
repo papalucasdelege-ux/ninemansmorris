@@ -19,7 +19,7 @@ import {
   WOOD_THEMES,
 } from './constants.ts';
 import { TRANSLATIONS, getPlayerName } from './i18n.ts';
-import { chooseBestMoveWithTrace, computeHint } from './ai.ts';
+import { chooseBestMoveWithTrace, computeHint, evaluateRootMoveRankings } from './ai.ts';
 import {
   AI_EVENT_INT,
   AI_EVENT_OPACITY,
@@ -81,6 +81,7 @@ import type {
   HintSuggestion,
   HudSnapshot,
   Language,
+  MoveRankSummary,
   Player,
   RuleConfig,
   SnowWhiteMessage,
@@ -344,6 +345,32 @@ export class MorrisEngine {
   private calcCurrentBestScore: number | null = null;
   private calcLastEmitTime = 0;
 
+  // Switchable normalized Rainbow Move Ranking overlay (Red=best -> Violet=worst) for both sides
+  private showMoveRank = false;
+  private moveRankSummary: MoveRankSummary | null = null;
+  private moveRankCacheKey = '';
+  private rankGroup: THREE.Group | null = null;
+  private rankRings: THREE.Mesh[] = [];
+  private rankRingMats: THREE.MeshBasicMaterial[] = [];
+  private rankShadows: THREE.Mesh[] = [];
+  private rankShadowMats: THREE.MeshBasicMaterial[] = [];
+  private rankShadowTex: THREE.CanvasTexture | null = null;
+  private rankBaseScales: number[] = [];
+  private rankHasPiece: boolean[] = [];
+  private rankSprites: THREE.Mesh[] = [];
+  private rankSpriteMats: THREE.MeshBasicMaterial[] = [];
+  private rankArcLines: THREE.Line[] = [];
+  private rankArcMats: THREE.LineBasicMaterial[] = [];
+  private rankArcGeos: THREE.BufferGeometry[] = [];
+  private rankBadgeTexCache = new Map<number, THREE.CanvasTexture>();
+  private rankTopNode = -1;
+
+  // Display-only playing time chronometers (count-up only, never trigger a timeout)
+  private elapsedLightMs = 0;
+  private elapsedDarkMs = 0;
+  private lastClockEmitSecLight = -1;
+  private lastClockEmitSecDark = -1;
+
   // Snow White narrative state (she plays Black alongside the Seven Dwarfs)
   private showCharacters = true;
   private showForest = true;
@@ -512,6 +539,7 @@ export class MorrisEngine {
       this.buildCoordinateLabels(scene);
       this.buildPieces(scene);
       this.buildCalcOverlay(scene);
+      this.buildRankOverlay(scene);
       this.characterDirector = new CharacterDirector(
         scene,
         this.isMobile,
@@ -2203,7 +2231,319 @@ export class MorrisEngine {
     }
 
     this.refreshMillBeams();
+    this.refreshRankOverlay();
     this.requestRender();
+  }
+
+  private getRankBadgeTexture(rank: number): THREE.CanvasTexture {
+    const cached = this.rankBadgeTexCache.get(rank);
+    if (cached) return cached;
+
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, size, size);
+      // Pure bold white numeral (tinted directly to its exact rainbow code via SpriteMaterial.color)
+      ctx.fillStyle = '#ffffff';
+      ctx.font = rank >= 10 ? '900 76px system-ui, sans-serif' : '900 92px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(rank), size / 2, size / 2 + 3);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.rankBadgeTexCache.set(rank, tex);
+    return tex;
+  }
+
+  private getRankShadowTexture(): THREE.CanvasTexture {
+    if (this.rankShadowTex) return this.rankShadowTex;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const grad = ctx.createRadialGradient(cx, cy, size * 0.16, cx, cy, size * 0.49);
+    grad.addColorStop(0.0, 'rgba(18, 10, 4, 0.04)');
+    grad.addColorStop(0.46, 'rgba(18, 10, 4, 0.12)');
+    grad.addColorStop(0.66, 'rgba(14, 8, 3, 0.44)');
+    grad.addColorStop(0.84, 'rgba(14, 8, 3, 0.18)');
+    grad.addColorStop(1.0, 'rgba(14, 8, 3, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.rankShadowTex = tex;
+    return tex;
+  }
+
+  private buildRankOverlay(scene: THREE.Scene): void {
+    const group = new THREE.Group();
+    group.name = 'RainbowMoveRankOverlay';
+    group.visible = this.showMoveRank;
+    this.rankGroup = group;
+
+    const ringGeo = new THREE.RingGeometry(0.28, 0.43, 32);
+    ringGeo.rotateX(-Math.PI * 0.5);
+    this.geometries.push(ringGeo);
+
+    const shadowGeo = new THREE.PlaneGeometry(1.16, 1.16);
+    shadowGeo.rotateX(-Math.PI * 0.5);
+    this.geometries.push(shadowGeo);
+    const shadowTex = this.getRankShadowTexture();
+
+    const badgeGeo = new THREE.PlaneGeometry(1, 1);
+    badgeGeo.rotateX(-Math.PI * 0.5);
+    this.geometries.push(badgeGeo);
+
+    for (let i = 0; i < NODE_COUNT; i++) {
+      const [wx, wz] = NODE_WORLD_POS[i];
+
+      // Subtle soft shadow disc right on the board surface beneath each hovering rank ring
+      const shMat = new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.46,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      this.extraMaterials.push(shMat);
+      const shadow = new THREE.Mesh(shadowGeo, shMat);
+      shadow.position.set(wx + 0.03, BOARD_SURFACE_Y + 0.011, wz + 0.045);
+      shadow.visible = false;
+      shadow.renderOrder = 8;
+      group.add(shadow);
+      this.rankShadows.push(shadow);
+      this.rankShadowMats.push(shMat);
+
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.extraMaterials.push(mat);
+      const ring = new THREE.Mesh(ringGeo, mat);
+      ring.position.set(wx, BOARD_SURFACE_Y + 0.14, wz);
+      ring.visible = false;
+      ring.renderOrder = 10;
+      group.add(ring);
+      this.rankRings.push(ring);
+      this.rankRingMats.push(mat);
+      this.rankBaseScales.push(1.0);
+      this.rankHasPiece.push(false);
+
+      const sMat = new THREE.MeshBasicMaterial({
+        map: this.getRankBadgeTexture(i + 1),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.98,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      this.extraMaterials.push(sMat);
+      const badge = new THREE.Mesh(badgeGeo, sMat);
+      badge.position.set(wx, BOARD_SURFACE_Y + 0.144, wz);
+      badge.scale.set(0.56, 1, 0.56);
+      badge.visible = false;
+      badge.renderOrder = 14;
+      group.add(badge);
+      this.rankSprites.push(badge);
+      this.rankSpriteMats.push(sMat);
+    }
+
+    const ARC_POOL = 48;
+    const ARC_SEGS = 16;
+    for (let i = 0; i < ARC_POOL; i++) {
+      const positions = new Float32Array((ARC_SEGS + 1) * 3);
+      const geo = new THREE.BufferGeometry();
+      const attr = new THREE.BufferAttribute(positions, 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('position', attr);
+      this.geometries.push(geo);
+
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      });
+      this.extraMaterials.push(mat);
+
+      const line = new THREE.Line(geo, mat);
+      line.visible = false;
+      line.frustumCulled = false;
+      line.renderOrder = 11;
+      group.add(line);
+      this.rankArcLines.push(line);
+      this.rankArcMats.push(mat);
+      this.rankArcGeos.push(geo);
+    }
+
+    scene.add(group);
+  }
+
+  private getRankCacheKey(): string {
+    const s = this.gameState;
+    return [
+      s.turn,
+      s.pendingCapture ? 1 : 0,
+      s.unplaced.light,
+      s.unplaced.dark,
+      s.board.map((c) => (c === 'light' ? 'L' : c === 'dark' ? 'D' : '.')).join(''),
+      this.difficulty,
+      s.rules.variant,
+      s.rules.allowFlying ? 1 : 0,
+      s.rules.allowCaptureFromMillWhenAllInMill ? 1 : 0,
+      this.getSnowWhiteSide(),
+    ].join('|');
+  }
+
+  private refreshRankOverlay(): void {
+    if (!this.rankGroup) return;
+    if (!this.showMoveRank || this.gameState.winner !== null || this.gameState.drawReason !== null) {
+      this.rankGroup.visible = false;
+      this.rankTopNode = -1;
+      if (this.gameState.winner !== null || this.gameState.drawReason !== null) {
+        this.moveRankSummary = null;
+        this.moveRankCacheKey = '';
+      }
+      return;
+    }
+
+    const key = this.getRankCacheKey();
+    if (key !== this.moveRankCacheKey || !this.moveRankSummary) {
+      const isSwTeam = this.gameState.turn === this.getSnowWhiteSide();
+      this.moveRankSummary = evaluateRootMoveRankings(this.gameState, this.difficulty, isSwTeam);
+      this.moveRankCacheKey = key;
+    }
+
+    const summary = this.moveRankSummary;
+    if (!summary || summary.moves.length === 0) {
+      this.rankGroup.visible = false;
+      this.rankTopNode = -1;
+      return;
+    }
+
+    // Track best move per destination node so badges never overlap illegibly
+    const bestAtNode = new Map<number, (typeof summary.moves)[number]>();
+    for (const rm of summary.moves) {
+      const dest = rm.move.to;
+      if (!bestAtNode.has(dest)) {
+        bestAtNode.set(dest, rm);
+      }
+    }
+
+    this.rankTopNode = summary.moves[0].move.to;
+
+    const surfY = this.activeSurfaceY;
+    for (let i = 0; i < NODE_COUNT; i++) {
+      const rm = bestAtNode.get(i);
+      const ring = this.rankRings[i];
+      const rMat = this.rankRingMats[i];
+      const shadow = this.rankShadows[i];
+      const shMat = this.rankShadowMats[i];
+      const sprite = this.rankSprites[i];
+      const sMat = this.rankSpriteMats[i];
+      if (!rm) {
+        ring.visible = false;
+        shadow.visible = false;
+        sprite.visible = false;
+        continue;
+      }
+
+      const isBest = rm.rank === 1;
+      const hasPieceHere = this.gameState.board[i] !== null;
+      const scale = isBest ? 1.18 : 0.88 + rm.norm * 0.2;
+      const hoverLift = hasPieceHere ? 0.42 : 0.14;
+      this.rankBaseScales[i] = scale;
+      this.rankHasPiece[i] = hasPieceHere;
+
+      shadow.visible = !hasPieceHere;
+      shadow.position.y = surfY + 0.011;
+      shadow.scale.set(scale * 1.06, 1, scale * 1.06);
+      shMat.opacity = isBest ? 0.56 : 0.34 + rm.norm * 0.18;
+
+      ring.visible = true;
+      ring.position.y = surfY + hoverLift;
+      ring.scale.set(scale, 1, scale);
+      ring.renderOrder = isBest ? 13 : 10 + Math.round(rm.norm * 2);
+      rMat.color.set(rm.colorHex);
+      rMat.opacity = isBest ? 0.96 : 0.56 + rm.norm * 0.34;
+
+      sprite.visible = true;
+      sMat.map = this.getRankBadgeTexture(rm.rank);
+      sMat.color.set(rm.colorHex);
+      sMat.opacity = isBest ? 1.0 : 0.86 + rm.norm * 0.14;
+      sMat.depthTest = !hasPieceHere;
+      sMat.needsUpdate = true;
+      const badgeSize = isBest ? 0.68 : 0.52 + rm.norm * 0.10;
+      sprite.scale.set(badgeSize, 1, badgeSize);
+      sprite.position.y = surfY + hoverLift + 0.004;
+      sprite.renderOrder = isBest ? 18 : 14 + Math.round(rm.norm * 3);
+    }
+
+    // Draw curved rainbow arcs for slide / fly moves (best moves first & arched highest)
+    const arcMoves = summary.moves.filter((rm) => rm.move.from !== null);
+    const maxArcs = Math.min(arcMoves.length, this.rankArcLines.length);
+    const ARC_SEGS = 16;
+
+    for (let i = 0; i < this.rankArcLines.length; i++) {
+      const line = this.rankArcLines[i];
+      if (i >= maxArcs) {
+        line.visible = false;
+        continue;
+      }
+      const rm = arcMoves[i];
+      const fromIdx = rm.move.from!;
+      const [fx, fz] = NODE_WORLD_POS[fromIdx];
+      const [tx, tz] = NODE_WORLD_POS[rm.move.to];
+      const dist = Math.hypot(tx - fx, tz - fz);
+      const peakH = surfY + 0.22 + rm.norm * 0.26 + Math.min(0.28, dist * 0.06);
+
+      const posAttr = this.rankArcGeos[i].getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      for (let s = 0; s <= ARC_SEGS; s++) {
+        const u = s / ARC_SEGS;
+        const x = fx + (tx - fx) * u;
+        const z = fz + (tz - fz) * u;
+        const y = surfY + 0.15 + Math.sin(u * Math.PI) * (peakH - surfY);
+        arr[s * 3] = x;
+        arr[s * 3 + 1] = y;
+        arr[s * 3 + 2] = z;
+      }
+      posAttr.needsUpdate = true;
+
+      const mat = this.rankArcMats[i];
+      mat.color.set(rm.colorHex);
+      const matchesSelected = this.selectedNode === null || this.selectedNode === fromIdx;
+      mat.opacity = matchesSelected
+        ? rm.rank === 1
+          ? 0.96
+          : 0.36 + rm.norm * 0.48
+        : 0.14;
+      line.renderOrder = rm.rank === 1 ? 15 : 11 + Math.round(rm.norm * 3);
+      line.visible = true;
+    }
+
+    this.rankGroup.visible = true;
   }
 
   private getVisibleValidTargets(): number[] {
@@ -2912,6 +3252,29 @@ export class MorrisEngine {
         this.millPulseTimer = Math.max(0, this.millPulseTimer - 0.1);
       }
 
+      // Display-only playing time chronometers (count-up only, never timeout)
+      if (
+        this.gameState.winner === null &&
+        this.gameState.drawReason === null &&
+        (this.gameState.moveHistory.length > 0 || this.aiThinking)
+      ) {
+        if (this.gameState.turn === 'light') {
+          this.elapsedLightMs += 100;
+          const sec = Math.floor(this.elapsedLightMs / 1000);
+          if (sec !== this.lastClockEmitSecLight) {
+            this.lastClockEmitSecLight = sec;
+            this.emitSnapshot();
+          }
+        } else {
+          this.elapsedDarkMs += 100;
+          const sec = Math.floor(this.elapsedDarkMs / 1000);
+          if (sec !== this.lastClockEmitSecDark) {
+            this.lastClockEmitSecDark = sec;
+            this.emitSnapshot();
+          }
+        }
+      }
+
       // Strictly wait until Snow White finishes her greeting AND any spoken direction finishes before ticking AI moves
       const holdingForVoice =
         this.swVoiceActive &&
@@ -3124,6 +3487,42 @@ export class MorrisEngine {
       }
     }
 
+    if (this.showMoveRank && this.rankGroup?.visible) {
+      const surfY = this.activeSurfaceY;
+      for (let i = 0; i < this.rankRings.length; i++) {
+        const ring = this.rankRings[i];
+        if (!ring.visible) continue;
+        const sprite = this.rankSprites[i];
+        const shadow = this.rankShadows[i];
+        const shMat = this.rankShadowMats[i];
+        const hasPieceHere = this.rankHasPiece[i];
+        const baseLift = hasPieceHere ? 0.42 : 0.14;
+        const bobWave = Math.sin(t * 2.25 + i * 0.42);
+        const bob = bobWave * 0.022;
+        ring.position.y = surfY + baseLift + bob;
+        if (sprite?.visible) {
+          sprite.position.y = surfY + baseLift + bob + 0.004;
+        }
+        if (shadow?.visible && !hasPieceHere) {
+          const baseScale = this.rankBaseScales[i] ?? 1.0;
+          const spread = 1.05 + bobWave * 0.055;
+          shadow.position.y = surfY + 0.011;
+          shadow.scale.set(baseScale * spread, 1, baseScale * spread);
+          shMat.opacity = (i === this.rankTopNode ? 0.56 : 0.42) - bobWave * 0.08;
+        }
+      }
+      if (this.rankTopNode >= 0 && this.rankTopNode < this.rankRings.length) {
+        const pulse = 1 + Math.sin(t * 4.2) * 0.08;
+        const topRing = this.rankRings[this.rankTopNode];
+        const topSprite = this.rankSprites[this.rankTopNode];
+        if (topRing?.visible) topRing.scale.set(1.18 * pulse, 1, 1.18 * pulse);
+        if (topSprite?.visible) {
+          const s = 0.68 * (1 + Math.sin(t * 4.2) * 0.05);
+          topSprite.scale.set(s, 1, s);
+        }
+      }
+    }
+
     // Drive articulated 3D Snow White & Seven Dwarfs idles, carrying, pushing, throws & dances
     this.characterDirector?.update(t, dt);
     if (this.showNatureAnimations) {
@@ -3285,6 +3684,9 @@ export class MorrisEngine {
         if (this.millBeamsGroup) {
           this.millBeamsGroup.position.y = surfaceY - BOARD_SURFACE_Y;
         }
+        if (this.rankGroup) {
+          this.rankGroup.position.y = surfaceY - BOARD_SURFACE_Y;
+        }
         if (this.coordsGroup) {
           this.coordsGroup.position.y = isTrunks
             ? THREE.MathUtils.lerp(0, GROUND_Y + 0.032 - (BOARD_SURFACE_Y + 0.059), b)
@@ -3380,6 +3782,10 @@ export class MorrisEngine {
     this.selectedNode = null;
     this.hint = null;
     this.gameEndRecorded = false;
+    this.elapsedLightMs = 0;
+    this.elapsedDarkMs = 0;
+    this.lastClockEmitSecLight = -1;
+    this.lastClockEmitSecDark = -1;
     this.aiThinking = false;
     this.aiThinkTicksRemaining = 0;
     this.calcTraces = [];
@@ -3908,6 +4314,14 @@ export class MorrisEngine {
     this.emitSnapshot();
   }
 
+  public setShowMoveRank(show: boolean): void {
+    this.showMoveRank = show;
+    this.moveRankCacheKey = '';
+    this.refreshRankOverlay();
+    this.requestRender();
+    this.emitSnapshot();
+  }
+
   public setCalcCursorMs(ms: number): void {
     const trace = this.getActiveCalcTrace();
     if (!trace) return;
@@ -4120,21 +4534,27 @@ export class MorrisEngine {
 
   public setMode(mode: GameMode): void {
     this.mode = mode;
+    this.moveRankCacheKey = '';
     this.persistPrefs();
+    this.refreshRankOverlay();
     this.scheduleAiIfNeeded();
     this.emitSnapshot();
   }
 
   public setHumanSide(side: Player): void {
     this.humanSide = side;
+    this.moveRankCacheKey = '';
     this.persistPrefs();
+    this.refreshRankOverlay();
     this.scheduleAiIfNeeded();
     this.emitSnapshot();
   }
 
   public setDifficulty(difficulty: Difficulty): void {
     this.difficulty = difficulty;
+    this.moveRankCacheKey = '';
     this.persistPrefs();
+    this.refreshRankOverlay();
     this.emitSnapshot();
   }
 
@@ -4272,6 +4692,8 @@ export class MorrisEngine {
       showCoordinates: this.showCoordinates,
       showValidTargets: this.showValidTargets,
       showCalcLines: this.showCalcLines,
+      showMoveRank: this.showMoveRank,
+      moveRankSummary: this.showMoveRank ? this.moveRankSummary : null,
       showCharacters: this.showCharacters,
       showForest: this.showForest,
       showBoardAnimations: this.showBoardAnimations,
@@ -4326,6 +4748,8 @@ export class MorrisEngine {
       statusLine: this.buildStatusLine(),
       halfMoveClock: s.halfMoveClock,
       positionRepeatMax: getMaxRepetitionCount(s),
+      elapsedLightMs: this.elapsedLightMs,
+      elapsedDarkMs: this.elapsedDarkMs,
     };
     this.onSnapshot(snap);
   }
@@ -4363,6 +4787,8 @@ export class MorrisEngine {
     this.frameAndLineMat?.dispose();
     this.lightPieceMat?.dispose();
     this.darkPieceMat?.dispose();
+    this.rankShadowTex?.dispose();
+    this.rankShadowTex = null;
 
     if (this.millBeamsGroup) {
       while (this.millBeamsGroup.children.length > 0) {
@@ -4371,6 +4797,9 @@ export class MorrisEngine {
         (child.material as THREE.Material).dispose();
       }
     }
+
+    for (const tex of this.rankBadgeTexCache.values()) tex.dispose();
+    this.rankBadgeTexCache.clear();
 
     this.clearPendingSpokenActions(false);
     this.characterDirector?.dispose();

@@ -79,7 +79,11 @@ export class FairyTaleForestDirector {
   private chimneyOrigin = new THREE.Vector3(-8.4, 3.85, -11.4);
   private swayingBoughs: Array<{ obj: THREE.Object3D; baseRotZ: number; baseRotX: number; phase: number; amp: number }> = [];
   private introTimeProvider: (() => number | null) | null = null;
-  private currentGust = 0;
+  private currentGust = 0.22;
+  private readonly windUniforms = {
+    uWindTime: { value: 0 },
+    uWindGust: { value: 0.22 },
+  };
   private readonly _syncP0 = new THREE.Vector3();
   private readonly _syncP1 = new THREE.Vector3();
   private readonly _syncP2 = new THREE.Vector3();
@@ -142,6 +146,24 @@ export class FairyTaleForestDirector {
   private thatchTexPair!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
   private plasterBump!: THREE.CanvasTexture;
 
+  private dewMaterials: Array<{
+    mat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
+    baseRoughness: number;
+    baseSheen: number;
+    baseClearcoat: number;
+  }> = [];
+  private dewAnchorPts: number[] = [];
+  private dewLayers: Array<{
+    points: THREE.Points;
+    mat: THREE.PointsMaterial;
+    baseSize: number;
+    phase: number;
+    speed: number;
+  }> = [];
+  private dewStrength = 0;
+  private dewAppliedStrength = -1;
+  private nextDewClockCheckAt = 0;
+
   constructor(scene: THREE.Scene, isMobile: boolean, enableShadows: boolean) {
     this.isMobile = isMobile;
     this.enableShadows = enableShadows;
@@ -175,10 +197,81 @@ export class FairyTaleForestDirector {
     this.buildInstancedWoodland();
     this.buildFramingTrees();
     this.buildFireflies();
+    this.buildMorningDew();
     this.buildChimneySmoke();
     this.buildWoodlandCritters();
 
     scene.add(this.group);
+  }
+
+  private trackDewMat<T extends THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>(m: T): T {
+    const isPhys = m instanceof THREE.MeshPhysicalMaterial;
+    this.dewMaterials.push({
+      mat: m,
+      baseRoughness: m.roughness,
+      baseSheen: isPhys ? m.sheen : 0,
+      baseClearcoat: isPhys ? m.clearcoat : 0,
+    });
+    return m;
+  }
+
+  /**
+   * Injects coherent world-space wind sway into a PBR material via onBeforeCompile.
+   * Uses height above GROUND_Y so roots and fallen pine cones stay firmly grounded
+   * while trunks, branches, crowns, sprays, cones, and blossoms sway together as one.
+   */
+  private applyWindSway<T extends THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>(
+    m: T,
+    amp: number,
+    heightScale: number,
+    freq = 1.0
+  ): T {
+    const uniforms = this.windUniforms;
+    const cacheKey = `forest_wind_${amp.toFixed(4)}_${heightScale.toFixed(4)}_${freq.toFixed(3)}`;
+    m.customProgramCacheKey = () => cacheKey;
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = uniforms.uWindTime;
+      shader.uniforms.uWindGust = uniforms.uWindGust;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWindTime;
+uniform float uWindGust;`
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  mat4 _wm = modelMatrix * instanceMatrix;
+  mat3 _im = mat3(instanceMatrix);
+#else
+  mat4 _wm = modelMatrix;
+  mat3 _im = mat3(1.0);
+#endif
+vec3 _wp = (_wm * vec4(transformed, 1.0)).xyz;
+float _wh = clamp((_wp.y - (${GROUND_Y.toFixed(3)})) * ${heightScale.toFixed(4)}, 0.0, 2.0);
+float _wf = _wh * _wh * ${amp.toFixed(4)};
+float _wphase = _wp.x * 0.24 + _wp.z * 0.19;
+float _wbreeze = sin(uWindTime * ${(0.85 * freq).toFixed(3)} + _wphase) * 0.65
+               + sin(uWindTime * ${(1.95 * freq).toFixed(3)} + _wphase * 2.1 + _wp.y * 0.45) * 0.35;
+float _wg = 0.28 + uWindGust * 1.15;
+float _wx = (_wbreeze * _wg + uWindGust * 0.44) * _wf;
+float _wz = (cos(uWindTime * ${(0.68 * freq).toFixed(3)} + _wphase * 1.3) * 0.55 * _wg + uWindGust * 0.15) * _wf;
+vec3 _wd = vec3(_wx, 0.0, _wz);
+transformed += vec3(
+  dot(_im[0], _wd) / max(0.0001, dot(_im[0], _im[0])),
+  dot(_im[1], _wd) / max(0.0001, dot(_im[1], _im[1])),
+  dot(_im[2], _wd) / max(0.0001, dot(_im[2], _im[2]))
+);`
+      );
+    };
+    return m;
+  }
+
+  private pushDewAnchor(x: number, y: number, z: number): void {
+    const maxPts = this.isMobile ? 220 : 520;
+    if (this.dewAnchorPts.length >= maxPts * 3) return;
+    this.dewAnchorPts.push(x, y, z);
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -2054,25 +2147,29 @@ export class FairyTaleForestDirector {
     groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     groundGeo.computeVertexNormals();
 
-    const groundMat = this.mat(0xffffff, 0.94, {
-      map: this.meadowTexPair.map,
-      normalMap: this.meadowTexPair.normalMap,
-      normalScale: new THREE.Vector2(this.isMobile ? 1.85 : 2.2, this.isMobile ? 1.85 : 2.2),
-      roughnessMap: this.meadowTexPair.roughnessMap,
-      vertexColors: true,
-    });
+    const groundMat = this.trackDewMat(
+      this.mat(0xffffff, 0.94, {
+        map: this.meadowTexPair.map,
+        normalMap: this.meadowTexPair.normalMap,
+        normalScale: new THREE.Vector2(this.isMobile ? 1.85 : 2.2, this.isMobile ? 1.85 : 2.2),
+        roughnessMap: this.meadowTexPair.roughnessMap,
+        vertexColors: true,
+      })
+    );
     const ground = this.shadowObj(new THREE.Mesh(groundGeo, groundMat), false, true);
     ground.position.y = GROUND_Y;
     this.group.add(ground);
 
     // Gentle storybook mossy rolling hills framing the back and flanks
-    const hillMat = this.mat(0xffffff, 0.96, {
-      map: this.hillTexPair.map,
-      bumpMap: this.hillTexPair.bumpMap,
-      bumpScale: 0.24,
-      sheen: 0.14,
-      sheenColor: 0x5c7d48,
-    });
+    const hillMat = this.trackDewMat(
+      this.mat(0xffffff, 0.96, {
+        map: this.hillTexPair.map,
+        bumpMap: this.hillTexPair.bumpMap,
+        bumpScale: 0.24,
+        sheen: 0.14,
+        sheenColor: 0x5c7d48,
+      })
+    );
     const hillSpecs: Array<[number, number, number, number, number]> = [
       [-15.5, -18.5, 9.5, 3.1, 7.5],
       [-4.2, -22.5, 11.5, 3.9, 8.2],
@@ -2633,50 +2730,85 @@ export class FairyTaleForestDirector {
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();
 
-    const trunkMat = this.mat(0xffffff, 0.94, {
-      map: this.barkTexPair.map,
-      bumpMap: this.barkTexPair.bumpMap,
-      bumpScale: 0.26,
-    });
-    const pineMat = this.mat(0xffffff, 0.9, {
-      map: this.pineNeedleTexPair.map,
-      bumpMap: this.pineNeedleTexPair.bumpMap,
-      bumpScale: 0.28,
-      vertexColors: true,
-      sheen: 0.14,
-      sheenColor: 0x6e915c,
-    });
-    const pineSprayMat = this.mat(0xffffff, 0.88, {
-      map: this.pineSprayTex,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-    });
-    const oakLeafMat = this.mat(0xffffff, 0.9, {
-      map: this.oakLeafTexPair.map,
-      bumpMap: this.oakLeafTexPair.bumpMap,
-      bumpScale: 0.3,
-      vertexColors: true,
-      sheen: 0.18,
-      sheenColor: 0x99b368,
-    });
-    const birchLeafMat = this.mat(0xffffff, 0.88, {
-      map: this.birchLeafTexPair.map,
-      bumpMap: this.birchLeafTexPair.bumpMap,
-      bumpScale: 0.26,
-      vertexColors: true,
-      sheen: 0.2,
-      sheenColor: 0xb0c86d,
-    });
-    const oakSprayMat = this.mat(0xffffff, 0.88, {
-      map: this.oakSprayTex,
-      alphaTest: 0.46,
-      side: THREE.DoubleSide,
-    });
-    const birchSprayMat = this.mat(0xffffff, 0.88, {
-      map: this.birchSprayTex,
-      alphaTest: 0.46,
-      side: THREE.DoubleSide,
-    });
+    const trunkMat = this.applyWindSway(
+      this.mat(0xffffff, 0.94, {
+        map: this.barkTexPair.map,
+        bumpMap: this.barkTexPair.bumpMap,
+        bumpScale: 0.26,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
+    const pineMat = this.applyWindSway(
+      this.mat(0xffffff, 0.9, {
+        map: this.pineNeedleTexPair.map,
+        bumpMap: this.pineNeedleTexPair.bumpMap,
+        bumpScale: 0.28,
+        vertexColors: true,
+        sheen: 0.14,
+        sheenColor: 0x6e915c,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
+    const pineSprayMat = this.applyWindSway(
+      this.mat(0xffffff, 0.88, {
+        map: this.pineSprayTex,
+        alphaTest: 0.45,
+        side: THREE.DoubleSide,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
+    const oakLeafMat = this.applyWindSway(
+      this.mat(0xffffff, 0.9, {
+        map: this.oakLeafTexPair.map,
+        bumpMap: this.oakLeafTexPair.bumpMap,
+        bumpScale: 0.3,
+        vertexColors: true,
+        sheen: 0.18,
+        sheenColor: 0x99b368,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
+    const birchLeafMat = this.applyWindSway(
+      this.mat(0xffffff, 0.88, {
+        map: this.birchLeafTexPair.map,
+        bumpMap: this.birchLeafTexPair.bumpMap,
+        bumpScale: 0.26,
+        vertexColors: true,
+        sheen: 0.2,
+        sheenColor: 0xb0c86d,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
+    const oakSprayMat = this.applyWindSway(
+      this.mat(0xffffff, 0.88, {
+        map: this.oakSprayTex,
+        alphaTest: 0.46,
+        side: THREE.DoubleSide,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
+    const birchSprayMat = this.applyWindSway(
+      this.mat(0xffffff, 0.88, {
+        map: this.birchSprayTex,
+        alphaTest: 0.46,
+        side: THREE.DoubleSide,
+      }),
+      0.075,
+      0.26,
+      1.0
+    );
     const rockMat = this.mat(0xffffff, 0.95, {
       map: this.rockTexPair.map,
       bumpMap: this.rockTexPair.bumpMap,
@@ -2686,18 +2818,28 @@ export class FairyTaleForestDirector {
     const stalkMat = this.mat(0xefe6d0, 0.9, { bumpMap: this.plasterBump, bumpScale: 0.06 });
     const capMat = this.mat(0xffffff, 0.72, { bumpMap: this.plasterBump, bumpScale: 0.05 });
     const spotMat = this.mat(0xfbf6eb, 0.85);
-    const grassMat = this.mat(0xffffff, 0.9, {
-      map: this.foliageTexPair.map,
-      bumpMap: this.foliageTexPair.bumpMap,
-      bumpScale: 0.14,
-      side: THREE.DoubleSide,
-    });
-    const fernMat = this.mat(0xffffff, 0.88, {
-      map: this.foliageTexPair.map,
-      bumpMap: this.foliageTexPair.bumpMap,
-      bumpScale: 0.16,
-      side: THREE.DoubleSide,
-    });
+    const grassMat = this.applyWindSway(
+      this.mat(0xffffff, 0.9, {
+        map: this.foliageTexPair.map,
+        bumpMap: this.foliageTexPair.bumpMap,
+        bumpScale: 0.14,
+        side: THREE.DoubleSide,
+      }),
+      0.036,
+      1.65,
+      1.75
+    );
+    const fernMat = this.applyWindSway(
+      this.mat(0xffffff, 0.88, {
+        map: this.foliageTexPair.map,
+        bumpMap: this.foliageTexPair.bumpMap,
+        bumpScale: 0.16,
+        side: THREE.DoubleSide,
+      }),
+      0.036,
+      1.4,
+      1.55
+    );
 
     // 1. Place Pine Trees (horseshoe amphitheater behind & flanking the clearing)
     const pineTransforms: Array<{ x: number; z: number; s: number; ry: number; c: number }> = [];
@@ -2740,6 +2882,24 @@ export class FairyTaleForestDirector {
         c: palette[Math.floor(rand() * palette.length)],
         birch,
       });
+    }
+
+    // Seed morning dewdrop glint anchors on pine & oak/birch canopies
+    for (let i = 0; i < pineTransforms.length; i += 2) {
+      const p = pineTransforms[i];
+      this.pushDewAnchor(
+        p.x + (rand() - 0.5) * 1.15 * p.s,
+        GROUND_Y + (1.7 + rand() * 1.65) * p.s,
+        p.z + (rand() - 0.5) * 1.15 * p.s
+      );
+    }
+    for (let i = 0; i < oakTransforms.length; i++) {
+      const o = oakTransforms[i];
+      this.pushDewAnchor(
+        o.x + (rand() - 0.5) * 1.65 * o.s,
+        GROUND_Y + (2.4 + rand() * 1.35) * o.s,
+        o.z + (rand() - 0.5) * 1.65 * o.s
+      );
     }
 
     // Instantiate Pine Trees (tapered trunk + exposed crooked branches + 3 scalloped drooping tiers + needle sprays)
@@ -2785,11 +2945,16 @@ export class FairyTaleForestDirector {
 
       // Hanging & fallen woody pine cones anchored beneath scalloped bough whorls
       const pConeGeo = this.createPineConeGeometry();
-      const pConeMat = this.mat(0xffffff, 0.88, {
-        map: this.pineConeTexPair.map,
-        bumpMap: this.pineConeTexPair.bumpMap,
-        bumpScale: 0.22,
-      });
+      const pConeMat = this.applyWindSway(
+        this.mat(0xffffff, 0.88, {
+          map: this.pineConeTexPair.map,
+          bumpMap: this.pineConeTexPair.bumpMap,
+          bumpScale: 0.22,
+        }),
+        0.075,
+        0.26,
+        1.0
+      );
       const conesT1 = this.isMobile ? 2 : 4;
       const conesT2 = this.isMobile ? 1 : 3;
       const conesT3 = this.isMobile ? 0 : 2;
@@ -2931,8 +3096,13 @@ export class FairyTaleForestDirector {
 
       // Shared blossom geometries & materials for blossoming woodland trees
       const { petalGeo: dBlossomPetalGeo, centerGeo: dBlossomCenterGeo } = this.createBlossomClusterGeometries();
-      const dBlossomPetalMat = this.mat(0xffffff, 0.72, { sheen: 0.25, sheenColor: 0xffeef4 });
-      const dBlossomCenterMat = this.mat(0xf2ba38, 0.65);
+      const dBlossomPetalMat = this.applyWindSway(
+        this.mat(0xffffff, 0.72, { sheen: 0.25, sheenColor: 0xffeef4 }),
+        0.075,
+        0.26,
+        1.0
+      );
+      const dBlossomCenterMat = this.applyWindSway(this.mat(0xf2ba38, 0.65), 0.075, 0.26, 1.0);
       const treeBlossomPalette = [0xf7b2c4, 0xfff5e6, 0xfad4df, 0xfbcc9c, 0xe8c4f0];
 
       const buildDeciduousBatch = (
@@ -3731,36 +3901,56 @@ export class FairyTaleForestDirector {
       const bushSprayGeo = this.createLeafSprayCardGeometry(0.92, 0.86);
 
       const bushMats = [
-        this.mat(0xffffff, 0.9, {
-          map: this.bushLeafTexPair.map,
-          bumpMap: this.bushLeafTexPair.bumpMap,
-          bumpScale: 0.3,
-          vertexColors: true,
-          sheen: 0.18,
-          sheenColor: 0x8db264,
-        }),
-        this.mat(0xffffff, 0.9, {
-          map: this.oakLeafTexPair.map,
-          bumpMap: this.oakLeafTexPair.bumpMap,
-          bumpScale: 0.28,
-          vertexColors: true,
-          sheen: 0.16,
-          sheenColor: 0x99b368,
-        }),
-        this.mat(0xffffff, 0.88, {
-          map: this.birchLeafTexPair.map,
-          bumpMap: this.birchLeafTexPair.bumpMap,
-          bumpScale: 0.26,
-          vertexColors: true,
-          sheen: 0.2,
-          sheenColor: 0xb0c86d,
-        }),
+        this.applyWindSway(
+          this.trackDewMat(this.mat(0xffffff, 0.9, {
+            map: this.bushLeafTexPair.map,
+            bumpMap: this.bushLeafTexPair.bumpMap,
+            bumpScale: 0.3,
+            vertexColors: true,
+            sheen: 0.18,
+            sheenColor: 0x8db264,
+          })),
+          0.052,
+          0.58,
+          1.35
+        ),
+        this.applyWindSway(
+          this.trackDewMat(this.mat(0xffffff, 0.9, {
+            map: this.oakLeafTexPair.map,
+            bumpMap: this.oakLeafTexPair.bumpMap,
+            bumpScale: 0.28,
+            vertexColors: true,
+            sheen: 0.16,
+            sheenColor: 0x99b368,
+          })),
+          0.052,
+          0.58,
+          1.35
+        ),
+        this.applyWindSway(
+          this.trackDewMat(this.mat(0xffffff, 0.88, {
+            map: this.birchLeafTexPair.map,
+            bumpMap: this.birchLeafTexPair.bumpMap,
+            bumpScale: 0.26,
+            vertexColors: true,
+            sheen: 0.2,
+            sheenColor: 0xb0c86d,
+          })),
+          0.052,
+          0.58,
+          1.35
+        ),
       ];
-      const bushSprayMat = this.mat(0xffffff, 0.88, {
-        map: this.bushSprayTex,
-        alphaTest: 0.45,
-        side: THREE.DoubleSide,
-      });
+      const bushSprayMat = this.applyWindSway(
+        this.trackDewMat(this.mat(0xffffff, 0.88, {
+          map: this.bushSprayTex,
+          alphaTest: 0.45,
+          side: THREE.DoubleSide,
+        })),
+        0.052,
+        0.58,
+        1.35
+      );
 
       const bushTwigs = new THREE.InstancedMesh(bushTwigGeo, trunkMat, bushCoords.length);
       const sprayCount = bushCoords.length * (this.isMobile ? 2 : 3);
@@ -3768,13 +3958,18 @@ export class FairyTaleForestDirector {
       const berryCount = Math.floor(bushCoords.length * 0.68) * 4;
       const berries = new THREE.InstancedMesh(
         this.trackGeo(new THREE.SphereGeometry(0.052, 6, 5)),
-        this.mat(0xffffff, 0.42),
+        this.applyWindSway(this.mat(0xffffff, 0.42), 0.052, 0.58, 1.35),
         berryCount
       );
 
       const { petalGeo: bushBlossomPetalGeo, centerGeo: bushBlossomCenterGeo } = this.createBlossomClusterGeometries();
-      const bushBlossomPetalMat = this.mat(0xffffff, 0.72, { sheen: 0.25, sheenColor: 0xffeef4 });
-      const bushBlossomCenterMat = this.mat(0xf2ba38, 0.65);
+      const bushBlossomPetalMat = this.applyWindSway(
+        this.mat(0xffffff, 0.72, { sheen: 0.25, sheenColor: 0xffeef4 }),
+        0.052,
+        0.58,
+        1.35
+      );
+      const bushBlossomCenterMat = this.applyWindSway(this.mat(0xf2ba38, 0.65), 0.052, 0.58, 1.35);
       const bushMaxBlooms = bushCoords.length * (this.isMobile ? 4 : 6);
       const bushBlossomPetals = new THREE.InstancedMesh(bushBlossomPetalGeo, bushBlossomPetalMat, bushMaxBlooms);
       const bushBlossomCenters = new THREE.InstancedMesh(bushBlossomCenterGeo, bushBlossomCenterMat, bushMaxBlooms);
@@ -3784,6 +3979,11 @@ export class FairyTaleForestDirector {
       // Group bushes into 3 buckets by botanical leaf texture
       const buckets: Array<Array<[number, number, number, number]>> = [[], [], []];
       bushCoords.forEach(([x, z, s], i) => {
+        this.pushDewAnchor(
+          x + (rand() - 0.5) * 0.9 * s,
+          GROUND_Y + (0.45 + rand() * 0.38) * s,
+          z + (rand() - 0.5) * 0.9 * s
+        );
         buckets[i % 3].push([x, z, s, i]);
       });
 
@@ -3997,6 +4197,9 @@ export class FairyTaleForestDirector {
         tufts.setMatrixAt(i, dummy.matrix);
         tint.setHex(grassColors[i % grassColors.length]).multiplyScalar(0.84 + rand() * 0.32);
         tufts.setColorAt(i, tint);
+        if (i % (this.isMobile ? 4 : 2) === 0) {
+          this.pushDewAnchor(x, GROUND_Y + 0.14 + rand() * 0.18 * s, z);
+        }
       });
       tufts.instanceMatrix.needsUpdate = true;
       if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
@@ -4043,6 +4246,13 @@ export class FairyTaleForestDirector {
         ferns.setMatrixAt(i, dummy.matrix);
         tint.setHex(fernColors[i % fernColors.length]).multiplyScalar(0.86 + rand() * 0.28);
         ferns.setColorAt(i, tint);
+        if (i % (this.isMobile ? 2 : 1) === 0) {
+          this.pushDewAnchor(
+            x + (rand() - 0.5) * 0.45 * s,
+            GROUND_Y + 0.18 + rand() * 0.24 * s,
+            z + (rand() - 0.5) * 0.45 * s
+          );
+        }
       });
       ferns.instanceMatrix.needsUpdate = true;
       if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true;
@@ -4189,21 +4399,21 @@ export class FairyTaleForestDirector {
     const leafColors = [0x3d6630, 0x4f7836, 0x678f3e, 0x35592b, 0x7b9844];
     const leafMats = leafColors.map((hex, i) => {
       const texPair = i % 2 === 0 ? this.oakLeafTexPair : this.birchLeafTexPair;
-      return this.mat(hex, 0.9, {
+      return this.trackDewMat(this.mat(hex, 0.9, {
         map: texPair.map,
         bumpMap: texPair.bumpMap,
         bumpScale: 0.3,
         vertexColors: true,
         sheen: 0.18,
         sheenColor: i % 2 === 0 ? 0x99b368 : 0xb0c86d,
-      });
+      }));
     });
     const sprayMats = leafColors.map((hex, i) =>
-      this.mat(hex, 0.88, {
+      this.trackDewMat(this.mat(hex, 0.88, {
         map: i % 2 === 0 ? this.oakSprayTex : this.birchSprayTex,
         alphaTest: 0.46,
         side: THREE.DoubleSide,
-      })
+      }))
     );
     const clusterGeoA = this.createOrganicCrownGeometry(31.7, this.isMobile ? 2 : 3, true);
     const clusterGeoB = this.createOrganicCrownGeometry(58.9, 2, true);
@@ -4554,6 +4764,7 @@ export class FairyTaleForestDirector {
           leafMesh.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
           leafMesh.scale.set(fs * 1.2, fs * 0.68, fs * 1.06);
           pivot.add(leafMesh);
+          this.pushDewAnchor(fx + (rand() - 0.5) * 0.85 * fs, fy + 0.32 * fs, fz + (rand() - 0.5) * 0.85 * fs);
 
           // Add feathery leaf-spray fringe cards around every canopy puff silhouette
           const sprayMat = sprayMats[matIdx];
@@ -4841,6 +5052,130 @@ export class FairyTaleForestDirector {
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false;
     this.group.add(pts);
+  }
+
+  private computeMorningDewFactor(date: Date = new Date()): number {
+    const h = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+    const smooth = (u: number) => {
+      const c = Math.max(0, Math.min(1, u));
+      return c * c * (3 - 2 * c);
+    };
+    // Morning dew forms before dawn (04:00->05:30), glistens fully (05:30->09:00),
+    // and evaporates softly in late morning (09:00->11:30).
+    if (h < 4.0 || h >= 11.5) return 0;
+    if (h < 5.5) return smooth((h - 4.0) / 1.5);
+    if (h <= 9.0) return 1.0;
+    return 1.0 - smooth((h - 9.0) / 2.5);
+  }
+
+  private buildMorningDew(): void {
+    // Guarantee sparkling dew across visible clearing grass even if anchor cap filled early
+    const rand = mulberry32(9187);
+    const targetMin = this.isMobile ? 120 : 280;
+    for (let attempt = 0; attempt < 260 && this.dewAnchorPts.length < targetMin * 3; attempt++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = 5.4 + rand() * 8.2;
+      const x = Math.cos(ang) * dist * 1.1;
+      const z = Math.sin(ang) * dist;
+      if (this.isBlockedForGroundCover(x, z)) continue;
+      this.dewAnchorPts.push(x, GROUND_Y + 0.08 + rand() * 0.14, z);
+    }
+
+    const totalPts = Math.floor(this.dewAnchorPts.length / 3);
+    if (totalPts === 0) return;
+
+    // Single cached crisp diamond sun-glint CanvasTexture shared across all dew layers
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size * 0.5;
+      const halo = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx * 0.72);
+      halo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+      halo.addColorStop(0.22, 'rgba(232, 248, 255, 0.85)');
+      halo.addColorStop(0.55, 'rgba(198, 232, 255, 0.22)');
+      halo.addColorStop(1.0, 'rgba(190, 226, 255, 0.0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, size, size);
+
+      // Crisp 4-point morning sun sparkle rays
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cx - cx * 0.86);
+      ctx.lineTo(cx + 2.4, cx - 2.4);
+      ctx.lineTo(cx + cx * 0.86, cx);
+      ctx.lineTo(cx + 2.4, cx + 2.4);
+      ctx.lineTo(cx, cx + cx * 0.86);
+      ctx.lineTo(cx - 2.4, cx + 2.4);
+      ctx.lineTo(cx - cx * 0.86, cx);
+      ctx.lineTo(cx - 2.4, cx - 2.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const dewTex = new THREE.CanvasTexture(canvas);
+    dewTex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(dewTex);
+
+    const LAYER_COUNT = 4;
+    const buckets: number[][] = Array.from({ length: LAYER_COUNT }, () => []);
+    for (let i = 0; i < totalPts; i++) {
+      const b = buckets[i % LAYER_COUNT];
+      b.push(this.dewAnchorPts[i * 3], this.dewAnchorPts[i * 3 + 1], this.dewAnchorPts[i * 3 + 2]);
+    }
+
+    for (let l = 0; l < LAYER_COUNT; l++) {
+      const coords = buckets[l];
+      if (coords.length === 0) continue;
+      const geo = this.trackGeo(new THREE.BufferGeometry());
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
+      const baseSize = this.isMobile ? 0.14 + (l % 2) * 0.04 : 0.18 + (l % 2) * 0.05;
+      const mat = new THREE.PointsMaterial({
+        size: baseSize,
+        sizeAttenuation: true,
+        map: dewTex,
+        color: l % 2 === 0 ? 0xeef8ff : 0xfff8e6,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.materials.push(mat);
+      const points = new THREE.Points(geo, mat);
+      points.frustumCulled = false;
+      points.visible = false;
+      this.group.add(points);
+      this.dewLayers.push({
+        points,
+        mat,
+        baseSize,
+        phase: l * 1.63 + 0.4,
+        speed: 1.85 + l * 0.42,
+      });
+    }
+
+    // Apply immediately from the user's current local system clock
+    this.dewStrength = this.computeMorningDewFactor();
+    this.applyDewMaterials(this.dewStrength);
+  }
+
+  private applyDewMaterials(strength: number): void {
+    const s = Math.max(0, Math.min(1, strength));
+    if (Math.abs(s - this.dewAppliedStrength) < 0.005) return;
+    this.dewAppliedStrength = s;
+
+    for (let i = 0; i < this.dewMaterials.length; i++) {
+      const entry = this.dewMaterials[i];
+      // Wet morning dew drops foliage roughness toward ~0.46 so sunlight catches leaves crisply
+      const wetRoughness = Math.max(0.42, entry.baseRoughness - 0.44 * s);
+      entry.mat.roughness = wetRoughness;
+      if (entry.mat instanceof THREE.MeshPhysicalMaterial) {
+        entry.mat.sheen = entry.baseSheen + 0.28 * s;
+        entry.mat.clearcoat = entry.baseClearcoat + 0.36 * s;
+        entry.mat.clearcoatRoughness = 0.24;
+      }
+    }
   }
 
   private buildChimneySmoke(): void {
@@ -5303,11 +5638,15 @@ export class FairyTaleForestDirector {
     if (!this.visible || this.disposed) return;
 
     const introSec = this.introTimeProvider ? this.introTimeProvider() : null;
+    const breezeBase = 0.22 + 0.16 * Math.sin(t * 0.29) + 0.1 * Math.sin(t * 0.71 + 1.4);
+    const gustWave = Math.pow(0.5 + 0.5 * Math.sin(t * 0.17 - 0.8), 3.0) * 0.48;
     const targetGust =
       introSec !== null
-        ? sampleWindGust(introSec)
-        : 0.12 + 0.07 * Math.sin(t * 0.35);
-    this.currentGust = THREE.MathUtils.damp(this.currentGust, targetGust, 2.5, dt);
+        ? Math.max(0.14, sampleWindGust(introSec))
+        : Math.max(0.14, breezeBase + gustWave);
+    this.currentGust = THREE.MathUtils.damp(this.currentGust, targetGust, 2.4, dt);
+    this.windUniforms.uWindTime.value = t;
+    this.windUniforms.uWindGust.value = this.currentGust;
 
     // Smoothly swing cottage front door open/closed and brighten cozy hearth light spilling out
     this.cottageDoorCurrent = THREE.MathUtils.damp(this.cottageDoorCurrent, this.cottageDoorTarget, 6.2, dt);
@@ -5345,21 +5684,42 @@ export class FairyTaleForestDirector {
       (this.fireflyGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
 
+    // Morning dew synchronized with the user's local system clock (checked every 30s)
+    if (t >= this.nextDewClockCheckAt) {
+      this.nextDewClockCheckAt = t + 30;
+      const targetDew = this.computeMorningDewFactor();
+      this.dewStrength = THREE.MathUtils.lerp(this.dewStrength, targetDew, this.nextDewClockCheckAt <= 30.1 ? 1 : 0.35);
+      this.applyDewMaterials(this.dewStrength);
+    }
+    if (this.dewStrength > 0.01) {
+      for (let i = 0; i < this.dewLayers.length; i++) {
+        const dl = this.dewLayers[i];
+        dl.points.visible = true;
+        const twinkle = Math.pow(0.5 + 0.5 * Math.sin(t * dl.speed + dl.phase), 4.0);
+        dl.mat.opacity = this.dewStrength * (0.24 + 0.76 * twinkle);
+        dl.mat.size = dl.baseSize * (0.82 + 0.42 * twinkle);
+      }
+    } else {
+      for (let i = 0; i < this.dewLayers.length; i++) {
+        this.dewLayers[i].points.visible = false;
+      }
+    }
+
     // Wind-synchronized framing boughs: breathe softly at calm, lean & rustle during gusts
     const g = this.currentGust;
     for (let i = 0; i < this.swayingBoughs.length; i++) {
       const sb = this.swayingBoughs[i];
-      const rustleZ = Math.sin(t * 2.7 + sb.phase * 1.9) * g * 0.028;
-      const rustleX = Math.cos(t * 2.1 + sb.phase * 1.4) * g * 0.018;
+      const rustleZ = Math.sin(t * 2.7 + sb.phase * 1.9) * g * 0.036;
+      const rustleX = Math.cos(t * 2.1 + sb.phase * 1.4) * g * 0.024;
       sb.obj.rotation.z =
         sb.baseRotZ +
         Math.sin(t * 0.68 + sb.phase) * sb.amp +
-        g * (0.048 + sb.amp * 1.35) +
+        g * (0.068 + sb.amp * 1.55) +
         rustleZ;
       sb.obj.rotation.x =
         sb.baseRotX +
-        Math.cos(t * 0.52 + sb.phase * 1.2) * sb.amp * 0.6 +
-        g * 0.024 +
+        Math.cos(t * 0.52 + sb.phase * 1.2) * sb.amp * 0.65 +
+        g * 0.034 +
         rustleX;
     }
 
@@ -5427,5 +5787,8 @@ export class FairyTaleForestDirector {
     this.swayingBoughs.length = 0;
     this.critters.length = 0;
     this.nestBirds.length = 0;
+    this.dewMaterials.length = 0;
+    this.dewAnchorPts.length = 0;
+    this.dewLayers.length = 0;
   }
 }

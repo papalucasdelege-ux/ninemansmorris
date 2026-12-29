@@ -171,6 +171,62 @@ export interface AiTraceSummary {
   timelineBins: AiTimelineBin[];
 }
 
+export type RankReasonKey =
+  | 'win-now'
+  | 'only-capture'
+  | 'capture'
+  | 'double-mill'
+  | 'mill'
+  | 'block-mill'
+  | 'fork-threat'
+  | 'hub'
+  | 'trap'
+  | 'mobility'
+  | 'safe-move';
+
+export interface MoveEvalBreakdown {
+  material: number;
+  closedMills: number;
+  twoPiece: number;
+  forkThreat: number;
+  doubleMills: number;
+  mobility: number;
+  blocked: number;
+  position: number;
+  pendingCapture: number;
+  total: number;
+}
+
+export interface RankedMove {
+  rank: number; // 1 = best
+  move: GameMove;
+  notation: string;
+  score: number;
+  deltaFromBest: number; // score - bestScore (<= 0)
+  norm: number; // 0..1 normalized score (1 = red best, 0 = violet worst)
+  colorHex: string;
+  reasonKey: RankReasonKey;
+  materialDelta: number;
+  millsFormed: number;
+  blockedOppMill: boolean;
+  twoPieceThreats: number;
+  hubWeight: number;
+  mobilityDelta: number;
+  pvLine: string[]; // predicted best line starting with this move
+  breakdown: MoveEvalBreakdown; // exact leaf score term contributions
+}
+
+export interface MoveRankSummary {
+  player: Player;
+  isSnowWhiteTeam: boolean;
+  difficulty: Difficulty;
+  depthSearched: number;
+  moveCount: number;
+  minScore: number;
+  maxScore: number;
+  moves: RankedMove[]; // sorted best -> worst
+}
+
 export type DwarfId =
   | 'doc'
   | 'grumpy'
@@ -264,6 +320,8 @@ export interface HudSnapshot {
   showCoordinates: boolean;
   showValidTargets: boolean;
   showCalcLines: boolean;
+  showMoveRank: boolean;
+  moveRankSummary: MoveRankSummary | null;
   showCharacters: boolean;
   showForest: boolean;
   showBoardAnimations: boolean;
@@ -294,4 +352,8 @@ export interface HudSnapshot {
   statusLine: string;
   halfMoveClock: number;
   positionRepeatMax: number;
+  /** Elapsed playing time (ms) for Light/White — display chronometer only, never triggers a timeout. */
+  elapsedLightMs: number;
+  /** Elapsed playing time (ms) for Dark/Black — display chronometer only, never triggers a timeout. */
+  elapsedDarkMs: number;
 }

@@ -1,4 +1,4 @@
-import type { Difficulty, GameVariant, Language, Player } from './types.ts';
+import type { Difficulty, GameVariant, Language, Player, RankReasonKey } from './types.ts';
 
 export interface Translations {
   title: string;
@@ -147,6 +147,38 @@ export interface Translations {
   calcStepLabel: (current: number, total: number) => string;
   calcPrevStep: string;
   calcNextStep: string;
+  // Rainbow normalized move ranking visualizer
+  rankToggle: string;
+  rankTitle: string;
+  rankOn: string;
+  rankOff: string;
+  rankBestRed: string;
+  rankWorstViolet: string;
+  rankTeamYou: string;
+  rankTeamSnowWhite: string;
+  rankTeamWhite: string;
+  rankTeamBlack: string;
+  rankExplainBtn: string;
+  rankHideExplainBtn: string;
+  rankExplainScoring: string;
+  rankExplainNorm: string;
+  rankExplainSides: string;
+  rankPvLabel: string;
+  rankDeltaLabel: string;
+  rankInspectHint: string;
+  rankTotalLabel: string;
+  rankFactorLabels: {
+    material: string;
+    closedMills: string;
+    twoPiece: string;
+    forkThreat: string;
+    doubleMills: string;
+    mobility: string;
+    blocked: string;
+    position: string;
+    pendingCapture: string;
+  };
+  rankReasons: Record<RankReasonKey, string>;
   forestLabel: string;
   forestTitle: string;
   dwarfsLabel: string;
@@ -338,6 +370,52 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     calcStepLabel: (cur, tot) => `Step ${cur}/${tot}`,
     calcPrevStep: 'Previous step',
     calcNextStep: 'Next step',
+    rankToggle: 'Rank',
+    rankTitle: 'Toggle rainbow move ranking (Red = best → Violet = worst) on/off',
+    rankOn: 'ON',
+    rankOff: 'OFF',
+    rankBestRed: 'Best (Red)',
+    rankWorstViolet: 'Worst (Violet)',
+    rankTeamYou: 'Your turn',
+    rankTeamSnowWhite: "Snow White's team",
+    rankTeamWhite: 'White',
+    rankTeamBlack: 'Black',
+    rankExplainBtn: 'Explain',
+    rankHideExplainBtn: 'Hide',
+    rankExplainScoring:
+      'Scoring: material count (±260/piece) weighs most, plus closed mills (+75–85), open 2-piece & fork threats (+38–140), double mills (+90), blocking enemy mills, mobility, and 4-way hub control.',
+    rankExplainNorm:
+      'Normalized color: Red = highest legal move score, Violet = lowest legal move score. Big score gaps push weaker moves quickly toward green, blue, or violet.',
+    rankExplainSides:
+      "Works for both sides — updates automatically on your turn and on Snow White's turn after every move, capture, undo, or redo.",
+    rankPvLabel: 'Predicted line',
+    rankDeltaLabel: 'vs #1',
+    rankInspectHint: 'Click any ranked move below to see its exact score breakdown:',
+    rankTotalLabel: 'Total',
+    rankFactorLabels: {
+      material: 'Pieces',
+      closedMills: 'Closed mills',
+      twoPiece: '2-piece threats',
+      forkThreat: 'Fork threats',
+      doubleMills: 'Double mills',
+      mobility: 'Mobility',
+      blocked: 'Blocked enemy',
+      position: 'Hub position',
+      pendingCapture: 'Capture bonus',
+    },
+    rankReasons: {
+      'win-now': 'Winning move',
+      'only-capture': 'Only capture',
+      capture: 'Removes opponent piece',
+      'double-mill': 'Double mill',
+      mill: 'Closes a mill',
+      'block-mill': "Blocks opponent's mill",
+      'fork-threat': 'Creates threat / fork',
+      hub: 'Strong hub position',
+      trap: 'Restricts opponent',
+      mobility: 'Improves mobility',
+      'safe-move': 'Solid positional move',
+    },
     forestLabel: 'Woods',
     forestTitle: 'Toggle fairy-tale forest environment on/off',
     dwarfsLabel: 'Dwarfs',
@@ -533,6 +611,52 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     calcStepLabel: (cur, tot) => `Schritt ${cur}/${tot}`,
     calcPrevStep: 'Vorheriger Schritt',
     calcNextStep: 'Nächster Schritt',
+    rankToggle: 'Rang',
+    rankTitle: 'Regenbogen-Zugbewertung (Rot = bester → Violett = schlechtester) ein-/ausschalten',
+    rankOn: 'AN',
+    rankOff: 'AUS',
+    rankBestRed: 'Bester (Rot)',
+    rankWorstViolet: 'Schlechtester (Violett)',
+    rankTeamYou: 'Dein Zug',
+    rankTeamSnowWhite: 'Schneewittchens Team',
+    rankTeamWhite: 'Weiß',
+    rankTeamBlack: 'Schwarz',
+    rankExplainBtn: 'Erklären',
+    rankHideExplainBtn: 'Ausblenden',
+    rankExplainScoring:
+      'Wertung: Steinanzahl (±260/Stein) zählt am stärksten, dazu geschlossene Mühlen (+75–85), offene 2er- & Gabeldrohungen (+38–140), Zwickmühlen (+90), gegnerische Mühlen blockieren, Beweglichkeit und Kreuzungspunkte.',
+    rankExplainNorm:
+      'Normierte Farbe: Rot = stärkster legaler Zug, Violett = schwächster. Große Bewertungsabstände schieben schwächere Züge sofort Richtung Grün, Blau oder Violett.',
+    rankExplainSides:
+      'Gilt für beide Seiten — wechselt automatisch zwischen deinem Zug und Schneewittchens Team nach jedem Zug, Schlag, Rückgängig oder Wiederholen.',
+    rankPvLabel: 'Erwartete Zugfolge',
+    rankDeltaLabel: 'zu #1',
+    rankInspectHint: 'Klicke auf einen Zug unten für seine genaue Punkte-Aufschlüsselung:',
+    rankTotalLabel: 'Gesamt',
+    rankFactorLabels: {
+      material: 'Steine',
+      closedMills: 'Mühlen',
+      twoPiece: '2er-Drohungen',
+      forkThreat: 'Gabeldrohungen',
+      doubleMills: 'Zwickmühlen',
+      mobility: 'Beweglichkeit',
+      blocked: 'Blockierter Gegner',
+      position: 'Kreuzungen',
+      pendingCapture: 'Schlagbonus',
+    },
+    rankReasons: {
+      'win-now': 'Gewinnzug',
+      'only-capture': 'Einziger Schlagzug',
+      capture: 'Schlägt gegnerischen Stein',
+      'double-mill': 'Zwickmühle / Doppelmühle',
+      mill: 'Schließt eine Mühle',
+      'block-mill': 'Blockiert gegn. Mühle',
+      'fork-threat': 'Erzeugt Drohung / Gabel',
+      hub: 'Starker Kreuzungspunkt',
+      trap: 'Engt Gegner ein',
+      mobility: 'Mehr Beweglichkeit',
+      'safe-move': 'Solider Positionszug',
+    },
     forestLabel: 'Wald',
     forestTitle: 'Waldumgebung um das Brett ein-/ausschalten',
     dwarfsLabel: 'Zwerge',
@@ -728,6 +852,52 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     calcStepLabel: (cur, tot) => `Étape ${cur}/${tot}`,
     calcPrevStep: 'Étape précédente',
     calcNextStep: 'Étape suivante',
+    rankToggle: 'Rang',
+    rankTitle: 'Activer/désactiver le classement arc-en-ciel des coups (Rouge = meilleur → Violet = pire)',
+    rankOn: 'ON',
+    rankOff: 'OFF',
+    rankBestRed: 'Meilleur (Rouge)',
+    rankWorstViolet: 'Pire (Violet)',
+    rankTeamYou: 'Votre tour',
+    rankTeamSnowWhite: 'Équipe Blanche-Neige',
+    rankTeamWhite: 'Blanc',
+    rankTeamBlack: 'Noir',
+    rankExplainBtn: 'Expliquer',
+    rankHideExplainBtn: 'Masquer',
+    rankExplainScoring:
+      'Score : le matériel (±260/pion) pèse le plus, puis moulins fermés (+75–85), menaces à 2 pions / fourchettes (+38–140), doubles moulins (+90), blocage adverse, mobilité et carrefours centraux.',
+    rankExplainNorm:
+      "Couleur normalisée : Rouge = meilleur coup légal, Violet = moins bon. Un grand écart de score fait vite passer les autres coups vers le vert, bleu ou violet.",
+    rankExplainSides:
+      "Actif pour les deux camps — se met à jour automatiquement à votre tour comme à celui de Blanche-Neige après chaque coup, prise, annulation ou rétablissement.",
+    rankPvLabel: 'Ligne prévue',
+    rankDeltaLabel: 'vs #1',
+    rankInspectHint: 'Cliquez sur un coup ci-dessous pour voir le détail exact de son score :',
+    rankTotalLabel: 'Total',
+    rankFactorLabels: {
+      material: 'Pions',
+      closedMills: 'Moulins fermés',
+      twoPiece: 'Menaces (2 pions)',
+      forkThreat: 'Fourchettes',
+      doubleMills: 'Doubles moulins',
+      mobility: 'Mobilité',
+      blocked: 'Adversaire bloqué',
+      position: 'Carrefours',
+      pendingCapture: 'Bonus de prise',
+    },
+    rankReasons: {
+      'win-now': 'Coup gagnant',
+      'only-capture': 'Seule prise possible',
+      capture: 'Retire un pion adverse',
+      'double-mill': 'Double moulin',
+      mill: 'Ferme un moulin',
+      'block-mill': 'Bloque un moulin adverse',
+      'fork-threat': 'Crée une menace / fourchette',
+      hub: 'Carrefour stratégique',
+      trap: 'Bloque l’adversaire',
+      mobility: 'Améliore la mobilité',
+      'safe-move': 'Coup positionnel solide',
+    },
     forestLabel: 'Forêt',
     forestTitle: 'Activer/désactiver la forêt autour du plateau',
     dwarfsLabel: 'Nains',

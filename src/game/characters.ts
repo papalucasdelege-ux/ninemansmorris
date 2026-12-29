@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BOARD_HALF_SIZE, BOARD_OUTER_HALF_SIZE, BOARD_SURFACE_Y, GROUND_Y, NODE_WORLD_POS } from './constants.ts';
 import { woodAudio } from './audio.ts';
+import { SNOW_WHITE_WALTZ_DURATION_SEC, themeSongs } from './themeSongs.ts';
 import { WoodlandForageDirector } from './woodlandForage.ts';
 import type { DwarfId, Player, SnowWhiteMood } from './types.ts';
 
@@ -449,7 +450,11 @@ export class CharacterDirector {
   private snowWhiteNextDanceAt = 6.5;
   private boardDanceActive = false;
   private boardDanceStart = 0;
-  private readonly boardDanceDuration = 10.0;
+  private readonly boardDanceMatchDuration = 10.0;
+  private boardDanceDuration = 10.0;
+  private boardDanceFullSong = false;
+  private boardDanceSongOffsetSec = 0;
+  private boardDanceHeadYTarget: number | null = null;
   private nextBoardDanceAt = 32 + Math.random() * 18;
   private desperate = false;
   private socialScene: SocialScene | null = null;
@@ -4146,6 +4151,10 @@ export class CharacterDirector {
         d.roamSector = -1;
       }
     } else {
+      // Starting a match smoothly fades out any full-song idle waltz dance
+      if (this.boardDanceActive && this.boardDanceFullSong) {
+        this.stopBoardDance(this.lastAnimTime, 0.75);
+      }
       // Cancel any in-progress resting-piece hopping cleanly
       this.pieceHopDwarfId = null;
       this.pieceHopPhase = 'idle';
@@ -6015,29 +6024,39 @@ export class CharacterDirector {
     let headX = 0.02;
     let bodyX = 0;
 
+    this.boardDanceHeadYTarget = null;
     if (this.boardDanceActive) {
       const e = t - this.boardDanceStart;
-      if (e >= this.boardDanceDuration) {
-        this.stopBoardDance(t);
+      const liveSongT = themeSongs.getDanceWaltzTime();
+      const songT = liveSongT !== null ? liveSongT : this.boardDanceSongOffsetSec + e;
+      const songEnded = this.boardDanceFullSong && songT >= SNOW_WHITE_WALTZ_DURATION_SEC - 0.15;
+      const clipEnded = !this.boardDanceFullSong && e >= this.boardDanceDuration;
+      const waltzTimedOut = this.boardDanceFullSong && e >= this.boardDanceDuration + 6.0;
+      if (songEnded || clipEnded || waltzTimedOut) {
+        this.stopBoardDance(t, 0.9);
       } else {
-        const edge = Math.min(1, e / 1.15, (this.boardDanceDuration - e) / 1.15);
+        const enterWindow = this.boardDanceFullSong ? 2.4 : 1.05;
+        const exitWindow = this.boardDanceFullSong ? 2.6 : 1.1;
+        const remaining = this.boardDanceFullSong
+          ? Math.max(0, SNOW_WHITE_WALTZ_DURATION_SEC - songT)
+          : Math.max(0, this.boardDanceDuration - e);
+        const edge = Math.min(1, e / enterWindow, remaining / exitWindow);
         const s = edge * edge * (3 - 2 * edge);
-        const hopArc = e < 1.15 || e > this.boardDanceDuration - 1.15 ? Math.sin(edge * Math.PI) * 0.34 : 0;
-        const danceSwayX = Math.sin(e * 1.9) * 0.44 * s;
-        const danceSwayZ = Math.sin(e * 3.8) * 0.24 * s;
-        posX = THREE.MathUtils.lerp(sw.homePos.x, danceSwayX, s);
-        posZ = THREE.MathUtils.lerp(sw.homePos.z, danceSwayZ, s);
-        posY =
-          THREE.MathUtils.lerp(sw.homePos.y, BOARD_SURFACE_Y + 0.08, s) +
-          hopArc +
-          Math.abs(Math.sin(e * 5.2)) * 0.22 * s;
-        bodyY = e * Math.PI * 1.15 * s;
-        bodyZ = Math.sin(e * 5.2) * 0.12 * s;
-        lArmX = THREE.MathUtils.lerp(-0.4, -1.65 + Math.sin(e * 4.6) * 0.42, s);
-        rArmX = THREE.MathUtils.lerp(-0.4, -1.45 - Math.sin(e * 4.6) * 0.42, s);
-        lArmZ = THREE.MathUtils.lerp(-0.2, -0.72 + Math.sin(e * 3.2) * 0.18, s);
-        rArmZ = THREE.MathUtils.lerp(0.2, 0.72 - Math.sin(e * 3.2) * 0.18, s);
-        headX = -0.08 + Math.sin(e * 5.2) * 0.07 * s;
+        const hopArc = e < enterWindow || remaining < exitWindow ? Math.sin(edge * Math.PI) * 0.30 : 0;
+
+        const waltz = this.evaluateSnowWhiteWaltz(songT, s);
+        posX = THREE.MathUtils.lerp(sw.homePos.x, waltz.posX, s);
+        posZ = THREE.MathUtils.lerp(sw.homePos.z, waltz.posZ, s);
+        posY = THREE.MathUtils.lerp(sw.homePos.y, BOARD_SURFACE_Y + 0.08, s) + hopArc + waltz.posYOff;
+        bodyX = waltz.bodyX;
+        bodyY = waltz.bodyY;
+        bodyZ = waltz.bodyZ;
+        lArmX = waltz.lArmX;
+        lArmZ = waltz.lArmZ;
+        rArmX = waltz.rArmX;
+        rArmZ = waltz.rArmZ;
+        headX = waltz.headX;
+        this.boardDanceHeadYTarget = waltz.headY;
       }
     } else if (this.snowWhiteDancing) {
       const dtDance = t - this.snowWhiteDanceStart;
@@ -6223,11 +6242,13 @@ export class CharacterDirector {
 
     const dx = this.lookTarget.x - sw.root.position.x;
     const dz = this.lookTarget.z - sw.root.position.z;
-    const desiredHeadY = this.snowWhiteDancing || this.boardDanceActive
-      ? Math.sin(t * 2.4) * 0.28
-      : mood === 'desperate'
-        ? Math.sin(t * 4.4) * 0.18
-        : THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.58, 0.58);
+    const desiredHeadY = this.boardDanceActive && this.boardDanceHeadYTarget !== null
+      ? this.boardDanceHeadYTarget
+      : this.snowWhiteDancing || this.boardDanceActive
+        ? Math.sin(t * 2.4) * 0.28
+        : mood === 'desperate'
+          ? Math.sin(t * 4.4) * 0.18
+          : THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.58, 0.58);
 
     sw.root.position.x = THREE.MathUtils.damp(sw.root.position.x, posX, swDampSpeed, dt);
     sw.root.position.y = THREE.MathUtils.damp(sw.root.position.y, posY, 8.5, dt);
@@ -6646,8 +6667,9 @@ export class CharacterDirector {
     }
 
     const keepRoamAnchor =
-      (this.waitingForFirstMove && this.gameEndState === 'none') ||
-      (d.postMatchActive && this.gameEndState !== 'none');
+      !this.boardDanceActive &&
+      ((this.waitingForFirstMove && this.gameEndState === 'none') ||
+        (d.postMatchActive && this.gameEndState !== 'none'));
     let posX = keepRoamAnchor ? d.roamX : d.homePos.x;
     let posZ = keepRoamAnchor ? d.roamZ : d.homePos.z;
     let rootRotY = keepRoamAnchor ? d.roamFaceYaw : d.homeRotY;
@@ -6670,41 +6692,50 @@ export class CharacterDirector {
       bodyZ = Math.sin(p * 7.5) * 0.14;
       rootRotY += Math.sin(p * 4.5) * 0.08;
     } else if (d.reactionKind === 'applaud') {
-      const clapElapsed = Math.max(0, t - this.applauseStartTime);
-      const isWhistling = this.boardDanceActive
-        ? this.isDwarfWhistlingInParty(d.id, t - this.boardDanceStart)
-        : this.gameEndState === 'lose' &&
+      if (this.boardDanceActive) {
+        // Keep dwarfs engaged throughout the entire waltz song (even if audio buffers slightly)
+        d.reactionTimer = Math.max(d.reactionTimer, 0.6);
+        const e = Math.max(0, t - this.boardDanceStart);
+        const liveSongT = themeSongs.getDanceWaltzTime();
+        const songT = liveSongT !== null ? liveSongT : this.boardDanceSongOffsetSec + e;
+        const dw = this.evaluateDwarfWaltz(d, songT, t);
+        posX = d.homePos.x + dw.xOff;
+        posZ = d.homePos.z + dw.zOff;
+        rootRotY = dw.rotY;
+        bodyX = dw.bodyX;
+        bodyZ = dw.bodyZ;
+        yOff = dw.yOff;
+        lArmX = dw.lArmX;
+        lArmZ = dw.lArmZ;
+        rArmX = dw.rArmX;
+        rArmZ = dw.rArmZ;
+        headX = dw.headX;
+      } else {
+        const clapElapsed = Math.max(0, t - this.applauseStartTime);
+        const isWhistling =
+          this.gameEndState === 'lose' &&
           d.id === 'happy' &&
           ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
             (clapElapsed >= 3.7 && clapElapsed <= 4.72));
-      if (this.boardDanceActive) {
-        const danceBeat = t * 7.8 + d.index * 0.65;
-        const swayPhase = t * 4.2 + d.index * 0.8;
-        posX = d.homePos.x + Math.sin(swayPhase) * 0.18;
-        rootRotY = Math.atan2(-d.homePos.x, -d.homePos.z) + Math.sin(t * 3.8 + d.index * 0.7) * 0.32;
-        bodyZ = Math.sin(swayPhase) * 0.15;
-        yOff = 0.03 + Math.abs(Math.sin(danceBeat)) * 0.15;
-      }
-      if (isWhistling) {
-        yOff = Math.max(yOff, 0.08 + Math.abs(Math.sin(t * 9.0)) * 0.11);
-        headX = -0.34 + Math.sin(t * 14.0) * 0.03;
-        bodyX = -0.08;
-        lArmX = -2.25 + Math.sin(t * 10.0) * 0.14;
-        lArmZ = -0.36;
-        rArmX = -1.75;
-        rArmZ = 0.18;
-      } else {
-        const clapFreq = 19.5 + (d.index % 3) * 2.2;
-        const clapPhase = d.index * 0.91;
-        const clapClose = Math.pow(0.5 + 0.5 * Math.sin(t * clapFreq + clapPhase), 0.72);
-        yOff = this.boardDanceActive
-          ? yOff + clapClose * 0.02
-          : Math.abs(Math.sin(p * 4.5)) * 0.055 + clapClose * 0.018;
-        lArmX = -1.18;
-        rArmX = -1.18;
-        lArmZ = 0.28 + clapClose * 0.18;
-        rArmZ = -0.28 - clapClose * 0.18;
-        headX = 0.08 + Math.sin(p * 5.2) * 0.05;
+        if (isWhistling) {
+          yOff = Math.max(yOff, 0.08 + Math.abs(Math.sin(t * 9.0)) * 0.11);
+          headX = -0.34 + Math.sin(t * 14.0) * 0.03;
+          bodyX = -0.08;
+          lArmX = -2.25 + Math.sin(t * 10.0) * 0.14;
+          lArmZ = -0.36;
+          rArmX = -1.75;
+          rArmZ = 0.18;
+        } else {
+          const clapFreq = 19.5 + (d.index % 3) * 2.2;
+          const clapPhase = d.index * 0.91;
+          const clapClose = Math.pow(0.5 + 0.5 * Math.sin(t * clapFreq + clapPhase), 0.72);
+          yOff = Math.abs(Math.sin(p * 4.5)) * 0.055 + clapClose * 0.018;
+          lArmX = -1.18;
+          rArmX = -1.18;
+          lArmZ = 0.28 + clapClose * 0.18;
+          rArmZ = -0.28 - clapClose * 0.18;
+          headX = 0.08 + Math.sin(p * 5.2) * 0.05;
+        }
       }
     } else if (d.reactionKind === 'surprised') {
       yOff = Math.abs(Math.sin(p * 9.0)) * 0.16;
@@ -9348,14 +9379,13 @@ export class CharacterDirector {
     }
 
     // World-space clapping IK so both hands physically touch on every clap beat (plus Happy's whistling pose!)
-    if (d.reactionKind === 'applaud') {
+    if (d.reactionKind === 'applaud' && !this.boardDanceActive) {
       const clapElapsed = Math.max(0, t - this.applauseStartTime);
-      const isWhistling = this.boardDanceActive
-        ? this.isDwarfWhistlingInParty(d.id, t - this.boardDanceStart)
-        : this.gameEndState === 'lose' &&
-          d.id === 'happy' &&
-          ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
-            (clapElapsed >= 3.7 && clapElapsed <= 4.72));
+      const isWhistling =
+        this.gameEndState === 'lose' &&
+        d.id === 'happy' &&
+        ((clapElapsed >= 1.0 && clapElapsed <= 2.02) ||
+          (clapElapsed >= 3.7 && clapElapsed <= 4.72));
       d.root.updateMatrixWorld(true);
       _dRightHandLocalFallback.set(-d.leftHandLocal.x, d.leftHandLocal.y, d.leftHandLocal.z);
       if (isWhistling) {
@@ -9549,28 +9579,449 @@ export class CharacterDirector {
     }
   }
 
-  private isDwarfWhistlingInParty(id: DwarfId, e: number): boolean {
-    if (id === 'happy') {
-      return (e >= 1.0 && e <= 2.05) || (e >= 6.3 && e <= 7.35);
+  /**
+   * Computes Snow White's lyric-synced 3/4 Forest Waltz choreography from the
+   * exact timestamp inside Snow_White_Forest_Waltz_2f67d1d6.mp3 (~245.94s).
+   */
+  private evaluateSnowWhiteWaltz(
+    songT: number,
+    s: number
+  ): {
+    posX: number;
+    posZ: number;
+    posYOff: number;
+    bodyX: number;
+    bodyY: number;
+    bodyZ: number;
+    headX: number;
+    headY: number;
+    lArmX: number;
+    lArmZ: number;
+    rArmX: number;
+    rArmZ: number;
+  } {
+    // 3/4 waltz pulse (~1.72 rad/s per measure feel)
+    const beat = songT * 3.15;
+    const sway = Math.sin(beat * 0.5);
+    const pulse = Math.abs(Math.sin(beat));
+    let posX = sway * 0.36;
+    let posZ = Math.sin(beat) * 0.18;
+    let posYOff = pulse * 0.10 * s;
+    let bodyX = 0;
+    let bodyY = sway * 0.42;
+    let bodyZ = sway * 0.09 * s;
+    let headX = -0.05 + Math.sin(beat * 0.5) * 0.04;
+    let headY = Math.sin(beat * 0.45) * 0.22;
+    let lArmX = -1.25 + Math.sin(beat * 0.5) * 0.22;
+    let rArmX = -1.25 - Math.sin(beat * 0.5) * 0.22;
+    let lArmZ = -0.58;
+    let rArmZ = 0.58;
+
+    const smoothWindow = (a: number, b: number, edge = 0.65) => {
+      if (songT <= a || songT >= b) return 0;
+      const uIn = Math.min(1, (songT - a) / edge);
+      const uOut = Math.min(1, (b - songT) / edge);
+      const u = Math.min(uIn, uOut);
+      return u * u * (3 - 2 * u);
+    };
+
+    // Helper for the signature Chorus blocks (Chorus 1: 65.4-91.5s, Chorus 2: 171.9-200.0s)
+    const applyChorus = (cStart: number, cEnd: number) => {
+      const c = songT - cStart;
+      if (songT < cStart || songT > cEnd) return false;
+      if (c < 6.6) {
+        // "Spin in the clearing, spin in the light / One for the morning and two for the night"
+        const u = c / 6.6;
+        posX = Math.sin(u * Math.PI * 2) * 0.34;
+        posZ = Math.cos(u * Math.PI * 2) * 0.22 - 0.06;
+        posYOff = (0.04 + pulse * 0.17) * s;
+        bodyY = u * Math.PI * 4.0 * s;
+        bodyZ = Math.sin(beat) * 0.12 * s;
+        lArmX = -1.55 + Math.sin(beat) * 0.25;
+        rArmX = -1.55 - Math.sin(beat) * 0.25;
+        lArmZ = -0.78 + Math.sin(beat * 0.5) * 0.14;
+        rArmZ = 0.78 - Math.sin(beat * 0.5) * 0.14;
+        headX = -0.10;
+        headY = Math.sin(u * Math.PI * 2) * 0.24;
+      } else if (c < 13.1) {
+        // "Step to the left, now a turn to the right / Dance in the clearing, dance in the light"
+        const phase = c - 6.6;
+        if (phase < 3.1) {
+          // Unmistakable graceful step to the left (-X)
+          const u = phase / 3.1;
+          const ease = Math.sin(u * Math.PI);
+          posX = -0.78 * ease;
+          posZ = 0.12 * ease;
+          posYOff = (0.03 + pulse * 0.12) * s;
+          bodyY = -0.45 * ease * s;
+          bodyZ = -0.14 * ease * s;
+          lArmX = -1.18;
+          lArmZ = -0.82 * ease - 0.35 * (1 - ease);
+          rArmX = -1.38;
+          rArmZ = 0.48;
+          headY = -0.28 * ease;
+        } else {
+          // Now a graceful turn to the right (+X spin)
+          const u = (phase - 3.1) / 3.4;
+          const ease = Math.sin(u * Math.PI);
+          posX = 0.72 * ease;
+          posZ = -0.06 * ease;
+          posYOff = (0.04 + pulse * 0.16) * s;
+          bodyY = u * Math.PI * 2.0 * s;
+          bodyZ = 0.13 * ease * s;
+          lArmX = -1.48;
+          lArmZ = -0.68;
+          rArmX = -1.62;
+          rArmZ = 0.84;
+          headY = 0.30 * ease;
+        }
+      } else if (c < 19.8) {
+        // "Spin in the clearing, spin in the light / Seven little partners, a beautiful sight"
+        const u = (c - 13.1) / 6.7;
+        posX = Math.sin(u * Math.PI * 2) * 0.46;
+        posZ = Math.sin(u * Math.PI * 4) * 0.18;
+        posYOff = (0.05 + pulse * 0.19) * s;
+        bodyY = -u * Math.PI * 4.0 * s;
+        bodyZ = Math.sin(beat) * 0.14 * s;
+        lArmX = -1.72 + Math.sin(beat) * 0.32;
+        rArmX = -1.72 - Math.sin(beat) * 0.32;
+        lArmZ = -0.82;
+        rArmZ = 0.82;
+        headX = -0.11;
+        headY = Math.sin(beat * 0.7) * 0.34;
+      } else {
+        // "Step to the left, now a turn to the right / Dance in the clearing"
+        const phase = c - 19.8;
+        const dur = Math.max(1, cEnd - (cStart + 19.8));
+        const u = phase / dur;
+        if (u < 0.45) {
+          const e = Math.sin((u / 0.45) * Math.PI);
+          posX = -0.68 * e;
+          bodyY = -0.5 * e * s;
+          bodyZ = -0.12 * e * s;
+          lArmX = -1.35;
+          rArmX = -1.15;
+          lArmZ = -0.78;
+          rArmZ = 0.56;
+        } else {
+          const e = (u - 0.45) / 0.55;
+          posX = 0.55 * Math.sin(e * Math.PI);
+          bodyY = e * Math.PI * 2.0 * s;
+          bodyZ = 0.10 * Math.sin(e * Math.PI) * s;
+          lArmX = -1.62;
+          rArmX = -1.62;
+          lArmZ = -0.76;
+          rArmZ = 0.76;
+        }
+        posYOff = (0.04 + pulse * 0.15) * s;
+      }
+      return true;
+    };
+
+    if (applyChorus(65.4, 91.5) || applyChorus(171.9, 200.0)) {
+      // Chorus choreography applied directly above
+    } else if (songT < 25.0) {
+      // Acoustic guitar & flute intro: gentle graceful sway inviting everyone in
+      const introProgress = songT / 25.0;
+      posX = Math.sin(songT * 0.9) * 0.32 * introProgress;
+      posZ = Math.cos(songT * 0.6) * 0.16 * introProgress;
+      posYOff = pulse * 0.06 * s;
+      bodyY = Math.sin(songT * 0.95) * 0.48 * s;
+      bodyZ = Math.sin(songT * 1.45) * 0.06 * s;
+      lArmX = -0.82 - introProgress * 0.42;
+      rArmX = -0.82 - introProgress * 0.42;
+      lArmZ = -0.42 - Math.sin(songT * 1.1) * 0.16;
+      rArmZ = 0.42 + Math.sin(songT * 1.1) * 0.16;
+      headX = -0.04;
+    } else if (songT < 51.5) {
+      // Verse 1: "Steps light as a feather... canopy hides us... seven small shadows"
+      posX = Math.sin(songT * 1.15) * 0.48;
+      posZ = Math.sin(songT * 2.3) * 0.22;
+      posYOff = pulse * 0.11 * s;
+      bodyY = Math.sin(songT * 1.15) * 0.65 * s;
+      bodyZ = Math.sin(songT * 2.3) * 0.08 * s;
+      // Look gently upward at the green canopy (39-45s)
+      const canopyW = smoothWindow(38.5, 45.2, 0.8);
+      headX = -0.04 - 0.22 * canopyW;
+      lArmX = -1.18 - 0.45 * canopyW + Math.sin(beat) * 0.18;
+      rArmX = -1.18 - 0.45 * canopyW - Math.sin(beat) * 0.18;
+      lArmZ = -0.58;
+      rArmZ = 0.58;
+    } else if (songT < 58.5) {
+      // Pre-Chorus 1a: "I'll curtsy to giants who stand three feet tall"
+      const curtsyW = smoothWindow(51.8, 58.1, 1.1);
+      posX = Math.sin(songT * 0.8) * 0.16 * (1 - curtsyW);
+      posZ = 0.18 * curtsyW;
+      posYOff = -0.22 * curtsyW * s; // Graceful low dip!
+      bodyX = 0.34 * curtsyW * s;
+      bodyY = Math.sin((songT - 51.8) * 0.6) * 0.32 * curtsyW;
+      bodyZ = 0;
+      headX = 0.16 * curtsyW;
+      // Arms gently holding dress skirt out to the sides
+      lArmX = THREE.MathUtils.lerp(-1.1, -0.42, curtsyW);
+      rArmX = THREE.MathUtils.lerp(-1.1, -0.42, curtsyW);
+      lArmZ = THREE.MathUtils.lerp(-0.55, -0.88, curtsyW);
+      rArmZ = THREE.MathUtils.lerp(0.55, 0.88, curtsyW);
+    } else if (songT < 65.4) {
+      // Pre-Chorus 1b: "The smallest of kingdoms, the best one of all" — joyful rise
+      const riseU = (songT - 58.5) / 6.9;
+      posX = Math.sin(riseU * Math.PI) * 0.28;
+      posZ = -0.10 * riseU;
+      posYOff = pulse * (0.08 + riseU * 0.08) * s;
+      bodyY = Math.sin(riseU * Math.PI * 2) * 0.72 * s;
+      lArmX = -0.95 - riseU * 0.65;
+      rArmX = -0.95 - riseU * 0.65;
+      lArmZ = -0.68;
+      rArmZ = 0.68;
+      headX = -0.08 - riseU * 0.06;
+    } else if (songT < 132.0) {
+      // Instrumental waltz interlude 1: graceful 3/4 clearing figure-eight
+      const solo = songT - 91.5;
+      posX = Math.sin(solo * 0.72) * 0.62;
+      posZ = Math.sin(solo * 1.44) * 0.34;
+      posYOff = pulse * 0.13 * s;
+      bodyY = solo * 0.95 * s;
+      bodyZ = Math.sin(solo * 1.44) * 0.10 * s;
+      lArmX = -1.32 + Math.sin(solo * 1.8) * 0.24;
+      rArmX = -1.32 - Math.sin(solo * 1.8) * 0.24;
+      lArmZ = -0.66;
+      rArmZ = 0.66;
+    } else if (songT < 144.8) {
+      // Verse 2a: "The lantern is swinging from branches above / A house full of laughter"
+      const lanternW = smoothWindow(132.2, 138.8, 0.9);
+      posX = Math.sin(songT * 1.1) * 0.36;
+      posZ = Math.cos(songT * 1.1) * 0.16;
+      posYOff = pulse * 0.09 * s;
+      headX = -0.04 - 0.24 * lanternW;
+      bodyY = Math.sin(songT * 0.95) * 0.45 * s;
+      lArmX = -1.12 - 0.35 * lanternW;
+      rArmX = -1.28 + Math.sin(beat) * 0.2;
+      lArmZ = -0.56;
+      rArmZ = 0.62;
+    } else if (songT < 151.4) {
+      // Verse 2b: "Old Grumpy is humming a tune in his chest" — turns warmly toward Grumpy
+      const grumpyW = smoothWindow(144.8, 151.4, 0.7);
+      const grumpy = this.dwarfs.find((dw) => dw.id === 'grumpy');
+      const gx = grumpy ? grumpy.homePos.x : -2.6;
+      const gz = grumpy ? grumpy.homePos.z : -5.0;
+      const yawToGrumpy = Math.atan2(gx, gz);
+      posX = THREE.MathUtils.lerp(0, -0.35, grumpyW) + Math.sin(beat * 0.5) * 0.12;
+      posZ = -0.18 * grumpyW;
+      posYOff = pulse * 0.09 * s;
+      bodyY = yawToGrumpy * grumpyW * 0.85 * s;
+      headY = yawToGrumpy * grumpyW * 0.32;
+      // Gentle playful clap in time
+      const clap = Math.pow(0.5 + 0.5 * Math.sin(beat * 2.0), 0.7);
+      lArmX = -1.15;
+      rArmX = -1.15;
+      lArmZ = -0.18 + clap * 0.36;
+      rArmZ = 0.18 - clap * 0.36;
+    } else if (songT < 158.5) {
+      // Verse 2c: "While Dopey is trying his clumsy best" — playful delighted bounce toward Dopey
+      const dopeyW = smoothWindow(151.4, 158.5, 0.7);
+      const dopey = this.dwarfs.find((dw) => dw.id === 'dopey');
+      const dx = dopey ? dopey.homePos.x : 3.2;
+      const dz = dopey ? dopey.homePos.z : -5.0;
+      const yawToDopey = Math.atan2(dx, dz);
+      posX = THREE.MathUtils.lerp(0, 0.38, dopeyW) + Math.sin(beat * 0.7) * 0.14;
+      posZ = -0.16 * dopeyW;
+      posYOff = pulse * 0.14 * s;
+      bodyY = yawToDopey * dopeyW * 0.85 * s;
+      headY = yawToDopey * dopeyW * 0.30;
+      bodyZ = Math.sin(beat * 1.1) * 0.11 * dopeyW;
+      lArmX = -1.55 + Math.sin(beat * 2.0) * 0.28;
+      rArmX = -1.55 - Math.sin(beat * 2.0) * 0.28;
+      lArmZ = -0.62;
+      rArmZ = 0.62;
+    } else if (songT < 171.9) {
+      // Pre-Chorus 2: "Forget all the apples... magic and music and dust in the air"
+      const u = (songT - 158.5) / 13.4;
+      posX = Math.sin(u * Math.PI * 2) * 0.44;
+      posZ = Math.cos(u * Math.PI * 2) * 0.18;
+      posYOff = pulse * (0.10 + u * 0.06) * s;
+      bodyY = u * Math.PI * 2.0 * s;
+      lArmX = -1.25 - u * 0.55;
+      rArmX = -1.25 - u * 0.55;
+      lArmZ = -0.72;
+      rArmZ = 0.72;
+      headX = -0.12;
+    } else if (songT < 222.0) {
+      // Instrumental waltz solo 2: soaring clearing glide
+      const solo = songT - 200.0;
+      posX = Math.sin(solo * 0.68) * 0.56;
+      posZ = Math.cos(solo * 1.36) * 0.28;
+      posYOff = pulse * 0.12 * s;
+      bodyY = -solo * 0.88 * s;
+      bodyZ = Math.sin(solo * 1.36) * 0.10 * s;
+      lArmX = -1.42 + Math.sin(solo * 1.6) * 0.22;
+      rArmX = -1.42 - Math.sin(solo * 1.6) * 0.22;
+      lArmZ = -0.70;
+      rArmZ = 0.70;
+    } else if (songT < 236.0) {
+      // Outro vocals: "Dance in the light / Spin in the light / Just one more turn before the night"
+      const u = (songT - 222.0) / 14.0;
+      const slowDown = 1 - u * 0.55;
+      posX = Math.sin(u * Math.PI * 2) * 0.34 * slowDown;
+      posZ = Math.cos(u * Math.PI * 2) * 0.18 * slowDown;
+      posYOff = pulse * 0.09 * slowDown * s;
+      // One slow luminous final turn
+      bodyY = (u * u * (3 - 2 * u)) * Math.PI * 2.0 * s;
+      bodyZ = Math.sin(u * Math.PI * 2) * 0.06 * slowDown * s;
+      lArmX = THREE.MathUtils.lerp(-1.55, -0.82, u);
+      rArmX = THREE.MathUtils.lerp(-1.55, -0.82, u);
+      lArmZ = -0.68;
+      rArmZ = 0.68;
+      headX = -0.09 + u * 0.08;
+    } else {
+      // Final gentle guitar chords & fade out (236.0-245.94s): deep graceful closing curtsy
+      const curtsyW = smoothWindow(236.2, 243.5, 1.8);
+      posX = 0;
+      posZ = 0.16 * curtsyW;
+      posYOff = -0.24 * curtsyW * s;
+      bodyX = 0.36 * curtsyW * s;
+      bodyY = 0;
+      bodyZ = 0;
+      headX = 0.18 * curtsyW;
+      lArmX = -0.40;
+      rArmX = -0.40;
+      lArmZ = -0.86 * curtsyW - 0.18 * (1 - curtsyW);
+      rArmZ = 0.86 * curtsyW + 0.18 * (1 - curtsyW);
     }
-    if (id === 'sneezy') {
-      return e >= 3.4 && e <= 4.45;
+
+    return {
+      posX,
+      posZ,
+      posYOff,
+      bodyX,
+      bodyY,
+      bodyZ,
+      headX,
+      headY,
+      lArmX,
+      lArmZ,
+      rArmX,
+      rArmZ,
+    };
+  }
+
+  /**
+   * Computes each dwarf's waltz partner dance synced to the lyrics:
+   * proud nod on "curtsy to giants", lively partner bobbing on "seven little
+   * partners", Grumpy humming warmly on 144.8-151.4s, Dopey's clumsy hop-spin
+   * on 151.4-158.5s, and a gentle closing bow on the final chords.
+   */
+  private evaluateDwarfWaltz(
+    d: DwarfEntity,
+    songT: number,
+    t: number
+  ): {
+    xOff: number;
+    zOff: number;
+    rotY: number;
+    bodyX: number;
+    bodyZ: number;
+    yOff: number;
+    lArmX: number;
+    lArmZ: number;
+    rArmX: number;
+    rArmZ: number;
+    headX: number;
+  } {
+    const faceCenter = Math.atan2(-d.homePos.x, -d.homePos.z);
+    const beat = songT * 3.15 + d.index * 0.48;
+    const isChorus =
+      (songT >= 65.4 && songT <= 91.5) || (songT >= 171.9 && songT <= 200.0);
+    const isSevenPartners =
+      (songT >= 78.5 && songT <= 85.4) || (songT >= 185.0 && songT <= 192.0);
+    const isGiantCurtsy = songT >= 51.5 && songT <= 58.5;
+    const isOutroBow = songT >= 236.2;
+
+    let xOff = Math.sin(beat * 0.5) * (isChorus ? 0.20 : 0.11);
+    let zOff = Math.cos(beat * 0.5) * (isChorus ? 0.10 : 0.05);
+    let rotY = faceCenter + Math.sin(beat * 0.5) * (isChorus ? 0.28 : 0.14);
+    let bodyX = 0;
+    let bodyZ = Math.sin(beat * 0.5) * (isChorus ? 0.13 : 0.07);
+    let yOff = 0.02 + Math.abs(Math.sin(beat)) * (isChorus ? 0.14 : 0.06);
+    let lArmX = -0.82 + Math.sin(beat) * 0.16;
+    let lArmZ = -0.28;
+    let rArmX = -0.82 - Math.sin(beat) * 0.16;
+    let rArmZ = 0.28;
+    let headX = 0.04 + Math.sin(beat) * 0.04;
+
+    if (isSevenPartners) {
+      // "Seven little partners, a beautiful sight" — bright synchronized waltz hop & raised hands
+      yOff = 0.05 + Math.abs(Math.sin(beat)) * 0.19;
+      lArmX = -1.68 + Math.sin(beat) * 0.28;
+      rArmX = -1.68 - Math.sin(beat) * 0.28;
+      lArmZ = -0.45;
+      rArmZ = 0.45;
+      xOff = Math.sin(beat * 0.6) * 0.26;
+    } else if (isChorus) {
+      // Gentle alternating chorus clap/sway that keeps rhythm with the acoustic guitar
+      const clap = Math.pow(0.5 + 0.5 * Math.sin(beat * 2.0), 0.8);
+      lArmX = -1.08;
+      rArmX = -1.08;
+      lArmZ = -0.14 + clap * 0.34;
+      rArmZ = 0.14 - clap * 0.34;
+    } else if (isGiantCurtsy) {
+      // Proud warm bow back when Snow White curtsies to "giants who stand three feet tall"
+      bodyX = 0.24;
+      headX = 0.16;
+      yOff = 0;
+      lArmX = -0.55;
+      rArmX = -0.55;
+    } else if (isOutroBow) {
+      bodyX = 0.28;
+      headX = 0.20;
+      yOff = 0;
+      xOff = 0;
+      zOff = 0;
+      lArmX = -0.45;
+      rArmX = -0.45;
     }
-    if (id === 'dopey') {
-      return e >= 7.7 && e <= 8.75;
+
+    // Verse 2 feature: "Old Grumpy is humming a tune in his chest" (144.8-151.4s)
+    if (d.id === 'grumpy' && songT >= 144.5 && songT <= 151.8) {
+      yOff = 0.04 + Math.abs(Math.sin(beat * 1.1)) * 0.12;
+      bodyZ = Math.sin(beat * 0.7) * 0.15;
+      headX = 0.06 + Math.sin(beat * 2.0) * 0.12;
+      lArmX = -1.15;
+      lArmZ = 0.26;
+      rArmX = -1.18;
+      rArmZ = -0.22;
+      rotY = faceCenter + Math.sin(t * 2.6) * 0.22;
     }
-    return false;
+
+    // Verse 2 feature: "While Dopey is trying his clumsy best" (151.4-158.5s)
+    if (d.id === 'dopey' && songT >= 151.2 && songT <= 158.8) {
+      const u = (songT - 151.2) / 7.6;
+      yOff = 0.06 + Math.abs(Math.sin(beat * 1.5)) * 0.26;
+      bodyZ = Math.sin(beat * 1.6) * 0.26;
+      bodyX = Math.sin(beat * 0.9) * 0.12;
+      rotY = faceCenter + u * Math.PI * 4.0;
+      lArmX = -1.85 + Math.sin(beat * 2.4) * 0.45;
+      rArmX = -1.85 - Math.sin(beat * 2.4) * 0.45;
+      lArmZ = -0.58;
+      rArmZ = 0.58;
+      xOff = Math.sin(beat * 1.1) * 0.34;
+    }
+
+    return { xOff, zOff, rotY, bodyX, bodyZ, yOff, lArmX, lArmZ, rArmX, rArmZ, headX };
   }
 
   private tryStartBoardDance(t: number): void {
+    const isIdleNoMatch =
+      (this.waitingForFirstMove && this.gameEndState === 'none') ||
+      (this.gameEndState !== 'none' && this.postMatchDispersed);
     if (
       this.desperate ||
       this.boardDanceActive ||
-      this.gameEndState !== 'none' ||
+      (!isIdleNoMatch && this.gameEndState !== 'none') ||
       this.bootDangerTimer > 0 ||
       this.socialScene ||
       !this.snowWhite ||
       !this.snowWhite.root.visible ||
+      this.swCottagePhase !== 'idle' ||
       t < this.nextBoardDanceAt
     ) {
       return;
@@ -9584,9 +10035,22 @@ export class CharacterDirector {
     this.hideReadingBook();
     this.resetSneezyBroomOffset();
     this.snowWhiteDancing = false;
+    this.boardDanceFullSong = isIdleNoMatch;
+    this.boardDanceDuration = isIdleNoMatch
+      ? SNOW_WHITE_WALTZ_DURATION_SEC
+      : this.boardDanceMatchDuration;
     this.boardDanceActive = true;
     this.boardDanceStart = t;
     this.applauseStartTime = t;
+
+    const startOffset = themeSongs.startDanceWaltz({
+      fullSong: isIdleNoMatch,
+      durationSec: this.boardDanceDuration,
+      fadeInSec: isIdleNoMatch ? 1.0 : 0.8,
+      fadeOutSec: isIdleNoMatch ? 1.6 : 1.05,
+    });
+    this.boardDanceSongOffsetSec = startOffset;
+
     for (const d of this.dwarfs) {
       d.teaCup.visible = false;
       this.resetDwarfHat(d);
@@ -9596,17 +10060,19 @@ export class CharacterDirector {
       d.idleAct = 'signature';
       d.stillUntil = 0;
       d.reactionKind = 'applaud';
-      d.reactionTimer = this.boardDanceDuration + 0.4;
+      d.reactionTimer = this.boardDanceDuration + 1.0;
     }
-    woodAudio.playCenterDanceParty(this.boardDanceDuration);
   }
 
-  private stopBoardDance(t: number): void {
+  private stopBoardDance(t: number, fadeOutSec = 0.75): void {
     if (!this.boardDanceActive) return;
+    const wasFullSong = this.boardDanceFullSong;
     this.boardDanceActive = false;
-    this.nextBoardDanceAt = t + 55 + Math.random() * 30;
-    woodAudio.stopCenterDanceParty();
-    if (this.gameEndState === 'none') {
+    this.boardDanceFullSong = false;
+    this.boardDanceHeadYTarget = null;
+    this.nextBoardDanceAt = t + (wasFullSong ? 68 + Math.random() * 28 : 55 + Math.random() * 30);
+    themeSongs.stopDanceWaltz(fadeOutSec);
+    if (this.gameEndState === 'none' || this.postMatchDispersed) {
       for (const d of this.dwarfs) {
         if (d.reactionKind === 'applaud') {
           d.reactionKind = 'none';

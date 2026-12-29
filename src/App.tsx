@@ -1,22 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   Camera,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
+  Clock,
   Crown,
   Disc3,
   Download,
-  Gauge,
+  HelpCircle,
   Leaf,
   Lightbulb,
   Maximize2,
   Minimize2,
   Music,
-  Pause,
   Play,
+  Rainbow,
   Redo2,
   RotateCcw,
   Sparkles,
@@ -32,13 +30,13 @@ import {
   SnowWhiteMessagesModal,
   SnowWhitePortrait,
 } from './components/SnowWhiteAvatar.tsx';
-import { AI_EVENT_HEX, AI_EVENT_ORDER } from './game/calcColors.ts';
+import { RAINBOW_GRADIENT_CSS } from './game/calcColors.ts';
 import { woodAudio } from './game/audio.ts';
 import { themeSongs } from './game/themeSongs.ts';
 import { princessVoice } from './game/princessVoice.ts';
 import { aoedePlayer } from './game/aoedePlayer.ts';
 import { MorrisEngine } from './game/engine.ts';
-import { TRANSLATIONS, getPlayerName, type Translations } from './game/i18n.ts';
+import { TRANSLATIONS, type Translations } from './game/i18n.ts';
 import {
   DWARF_NAMES,
   DWARF_PROFILES,
@@ -51,26 +49,37 @@ import type {
   HintSuggestion,
   HudSnapshot,
   Language,
+  MoveEvalBreakdown,
   SnowWhiteMessage,
 } from './game/types.ts';
 
+function formatChrono(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(secs).padStart(2, '0');
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+const RANK_FACTOR_KEYS: Array<Exclude<keyof MoveEvalBreakdown, 'total'>> = [
+  'material',
+  'closedMills',
+  'twoPiece',
+  'forkThreat',
+  'doubleMills',
+  'mobility',
+  'blocked',
+  'position',
+  'pendingCapture',
+];
+
+function formatSignedScore(n: number): string {
+  return n > 0 ? `+${n}` : `${n}`;
+}
+
 const LANGUAGES: Language[] = ['en', 'de', 'fr'];
-const CALC_SPEED_MIN = 0.05;
-const CALC_SPEED_MAX = 2.0;
-
-function speedToSlider(speed: number): number {
-  const clamped = Math.max(CALC_SPEED_MIN, Math.min(CALC_SPEED_MAX, speed));
-  return Math.log(clamped / CALC_SPEED_MIN) / Math.log(CALC_SPEED_MAX / CALC_SPEED_MIN);
-}
-
-function sliderToSpeed(u: number): number {
-  const clamped = Math.max(0, Math.min(1, u));
-  return CALC_SPEED_MIN * Math.pow(CALC_SPEED_MAX / CALC_SPEED_MIN, clamped);
-}
-
-function formatCalcSpeed(speed: number): string {
-  return speed < 1 ? `${speed.toFixed(2)}×` : `${speed.toFixed(1)}×`;
-}
 
 function formatHintReason(hint: HintSuggestion, t: Translations): string {
   const from = hint.fromLabel ?? '';
@@ -117,6 +126,8 @@ export default function App() {
   const [dwarfHover, setDwarfHover] = useState<{ id: DwarfId; x: number; y: number } | null>(null);
   const [mouseMenuVisible, setMouseMenuVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [rankExplainOpen, setRankExplainOpen] = useState(false);
+  const [selectedRankIdx, setSelectedRankIdx] = useState(0);
   const [canDownloadBundle, setCanDownloadBundle] = useState(false);
   const lastVersionTapRef = useRef(0);
   const mouseIdleTimerRef = useRef<number | null>(null);
@@ -190,6 +201,10 @@ export default function App() {
     document.title = t.title;
     document.documentElement.lang = activeLang;
   }, [activeLang, t.title]);
+
+  useEffect(() => {
+    setSelectedRankIdx(0);
+  }, [snapshot?.moveRankSummary]);
 
   const swMessages = snapshot?.snowWhiteMessages;
   const latestSwMsg =
@@ -617,19 +632,59 @@ export default function App() {
             <span>{t.subtitle[snapshot.rules.variant]}</span>
             <span aria-hidden="true">·</span>
             <span
-              className={`font-mono-tabular whitespace-nowrap ${
+              className={`font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap ${
                 lightActive ? 'font-semibold text-[#f7d794]' : ''
               }`}
             >
-              {t.white} {snapshot.onBoardLight + snapshot.unplacedLight} ({t.handShort(snapshot.unplacedLight)})
+              <span>
+                {snapshot.humanSide === 'dark' ? `${t.white} · ${SNOW_WHITE_NAME[activeLang]}` : t.white}{' '}
+                {snapshot.onBoardLight + snapshot.unplacedLight} ({t.handShort(snapshot.unplacedLight)})
+              </span>
+              <span
+                title={
+                  activeLang === 'de'
+                    ? 'Spielzeit (nur Anzeige, kein Zeitlimit)'
+                    : activeLang === 'fr'
+                      ? 'Temps de jeu (affichage seul, sans limite)'
+                      : 'Playing time (display only, no timeout)'
+                }
+                className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] tabular-nums ${
+                  lightActive
+                    ? 'bg-[#f7d794]/18 text-[#ffe6a8]'
+                    : 'bg-black/25 text-[#d8c4a4]/85'
+                }`}
+              >
+                <Clock className="h-3 w-3 shrink-0 opacity-85" aria-hidden="true" />
+                {formatChrono(snapshot.elapsedLightMs)}
+              </span>
             </span>
             <span aria-hidden="true">·</span>
             <span
-              className={`font-mono-tabular whitespace-nowrap ${
+              className={`font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap ${
                 darkActive ? 'font-semibold text-[#f7d794]' : ''
               }`}
             >
-              {t.black} · {SNOW_WHITE_NAME[activeLang]} {snapshot.onBoardDark + snapshot.unplacedDark} ({t.handShort(snapshot.unplacedDark)})
+              <span>
+                {snapshot.humanSide === 'dark' ? t.black : `${t.black} · ${SNOW_WHITE_NAME[activeLang]}`}{' '}
+                {snapshot.onBoardDark + snapshot.unplacedDark} ({t.handShort(snapshot.unplacedDark)})
+              </span>
+              <span
+                title={
+                  activeLang === 'de'
+                    ? 'Spielzeit (nur Anzeige, kein Zeitlimit)'
+                    : activeLang === 'fr'
+                      ? 'Temps de jeu (affichage seul, sans limite)'
+                      : 'Playing time (display only, no timeout)'
+                }
+                className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] tabular-nums ${
+                  darkActive
+                    ? 'bg-[#f7d794]/18 text-[#ffe6a8]'
+                    : 'bg-black/25 text-[#d8c4a4]/85'
+                }`}
+              >
+                <Clock className="h-3 w-3 shrink-0 opacity-85" aria-hidden="true" />
+                {formatChrono(snapshot.elapsedDarkMs)}
+              </span>
             </span>
           </div>
 
@@ -744,7 +799,9 @@ export default function App() {
       {snapshot && (
         <div
           className={`fixed bottom-0 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center transition-transform duration-300 ease-out ${
-            snapshot.showCalcLines ? 'w-[min(96vw,780px)]' : 'w-fit max-w-[96vw]'
+            snapshot.showMoveRank
+              ? 'w-[min(96vw,780px)]'
+              : 'w-fit max-w-[96vw]'
           } ${
             dockOpen ? 'translate-y-0 pb-1.5 sm:pb-2.5' : 'translate-y-[calc(100%-24px)] pb-0'
           }`}
@@ -815,338 +872,259 @@ export default function App() {
               </p>
             )}
 
-            {/* Simplified Step-by-Step AI Calculation Bar (with optional All lines view) */}
-            {snapshot.showCalcLines && snapshot.calcTrace && (
-              <div className="mt-1.5 border-t border-[#dab986]/15 pt-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] text-[#cbb593]">
-                  <div className="flex items-center gap-1.5">
-                    {snapshot.calcTraceCount > 1 && (
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            engineRef.current?.selectCalcTrace(snapshot.calcTraceIndex - 1)
-                          }
-                          disabled={snapshot.calcTraceIndex <= 0}
-                          title={t.calcPrev}
-                          aria-label={t.calcPrev}
-                          className="flex h-5 w-5 items-center justify-center rounded text-[#d6c2a2] transition-colors hover:bg-white/10 disabled:opacity-30"
-                        >
-                          <ChevronLeft className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            engineRef.current?.selectCalcTrace(snapshot.calcTraceIndex + 1)
-                          }
-                          disabled={snapshot.calcTraceIndex >= snapshot.calcTraceCount - 1}
-                          title={t.calcNext}
-                          aria-label={t.calcNext}
-                          className="flex h-5 w-5 items-center justify-center rounded text-[#d6c2a2] transition-colors hover:bg-white/10 disabled:opacity-30"
-                        >
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-                    <span className="font-medium text-[#efe0c4]">
-                      {t.calcMoveLabel(
-                        snapshot.calcTrace.moveNumber,
-                        getPlayerName(snapshot.calcTrace.player, activeLang)
-                      )}
-                    </span>
-                    {snapshot.calcViewMode === 'step' && snapshot.calcStepCount > 0 ? (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-tabular text-[#ffd56a]">
-                          {t.calcStepLabel(snapshot.calcStepIndex + 1, snapshot.calcStepCount)}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-tabular">
-                          {t.calcNodes(snapshot.calcTrace.totalNodes)}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-tabular">
-                          {t.calcDepth(snapshot.calcTrace.maxDepthReached)}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {snapshot.calcCurrentBestNotation && (
-                      <span className="font-mono-tabular text-[#ffd56a]">
-                        {t.calcBestSoFar}: {snapshot.calcCurrentBestNotation}
-                      </span>
-                    )}
-                    <div className="flex overflow-hidden rounded-md border border-[#dab986]/25 bg-black/40 text-[10px]">
-                      <button
-                        type="button"
-                        onClick={() => engineRef.current?.setCalcViewMode('step')}
-                        className={`px-2 py-0.5 transition-colors ${
-                          snapshot.calcViewMode === 'step'
-                            ? 'bg-[#d9b166]/25 font-medium text-[#ffd873]'
-                            : 'text-[#bfa988] hover:bg-white/5 hover:text-[#f2e6d0]'
-                        }`}
-                      >
-                        {t.calcModeStep}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => engineRef.current?.setCalcViewMode('all')}
-                        className={`border-l border-[#dab986]/20 px-2 py-0.5 transition-colors ${
-                          snapshot.calcViewMode === 'all'
-                            ? 'bg-[#d9b166]/25 font-medium text-[#ffd873]'
-                            : 'text-[#bfa988] hover:bg-white/5 hover:text-[#f2e6d0]'
-                        }`}
-                      >
-                        {t.calcModeAll}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {snapshot.calcViewMode === 'step' && snapshot.calcStepCount > 0 ? (
-                  <div className="mt-1 flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.stepCalc(-1)}
-                      disabled={snapshot.calcStepIndex <= 0}
-                      title={t.calcPrevStep}
-                      aria-label={t.calcPrevStep}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#dab986]/25 bg-black/40 text-[#efe0c4] transition-colors hover:bg-white/10 disabled:opacity-30"
-                    >
-                      <ChevronLeft className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.toggleCalcReplay()}
-                      title={snapshot.calcPlaying ? t.calcPause : t.calcReplay}
-                      aria-label={snapshot.calcPlaying ? t.calcPause : t.calcReplay}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#dab986]/25 bg-black/40 text-[#ffd56a] transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#d9b166]"
-                    >
-                      {snapshot.calcPlaying ? (
-                        <Pause className="h-3 w-3" />
-                      ) : (
-                        <Play className="h-3 w-3 translate-x-[0.5px]" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.stepCalc(1)}
-                      disabled={snapshot.calcStepIndex >= snapshot.calcStepCount - 1}
-                      title={t.calcNextStep}
-                      aria-label={t.calcNextStep}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#dab986]/25 bg-black/40 text-[#efe0c4] transition-colors hover:bg-white/10 disabled:opacity-30"
-                    >
-                      <ChevronRight className="h-3 w-3" />
-                    </button>
-
-                    {/* Clickable sequential step track */}
-                    <div className="flex h-6 flex-1 items-center gap-1 rounded border border-[#dab986]/25 bg-black/45 px-1.5">
-                      {snapshot.calcStepKinds.map((kind, idx) => {
-                        const isCurrent = idx === snapshot.calcStepIndex;
-                        const isPast = idx < snapshot.calcStepIndex;
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => engineRef.current?.setCalcStepIndex(idx)}
-                            title={`${t.calcStepLabel(idx + 1, snapshot.calcStepCount)} · ${t.calcLegend[kind]}`}
-                            aria-label={`${t.calcStepLabel(idx + 1, snapshot.calcStepCount)} · ${t.calcLegend[kind]}`}
-                            className="flex h-5 flex-1 items-center"
-                          >
-                            <span
-                              className="block w-full rounded-sm transition-all duration-150"
-                              style={{
-                                height: isCurrent ? '12px' : isPast ? '6px' : '4px',
-                                backgroundColor: AI_EVENT_HEX[kind],
-                                opacity: isCurrent ? 1 : isPast ? 0.6 : 0.2,
-                                boxShadow: isCurrent ? `0 0 8px ${AI_EVENT_HEX[kind]}` : 'none',
-                              }}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {snapshot.calcActiveStep && (
-                      <div className="hidden items-center gap-1.5 whitespace-nowrap text-[11px] sm:flex">
-                        <span
-                          aria-hidden="true"
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ backgroundColor: AI_EVENT_HEX[snapshot.calcActiveStep.kind] }}
-                        />
-                        <span className="text-[#e7d6b9]">
-                          {t.calcLegend[snapshot.calcActiveStep.kind]}
-                        </span>
-                        <span className="font-mono-tabular font-medium text-[#fff4de]">
-                          {snapshot.calcActiveStep.notation}
-                        </span>
-                        <span className="font-mono-tabular text-[#b9a384]">
-                          ({snapshot.calcActiveStep.score >= 0 ? '+' : ''}
-                          {snapshot.calcActiveStep.score})
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  /* Full Millisecond Histogram Scrubber (All lines mode) */
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.toggleCalcReplay()}
-                      title={snapshot.calcPlaying ? t.calcPause : t.calcReplay}
-                      aria-label={snapshot.calcPlaying ? t.calcPause : t.calcReplay}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#dab986]/25 bg-black/40 text-[#ffd56a] transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#d9b166]"
-                    >
-                      {snapshot.calcPlaying ? (
-                        <Pause className="h-3 w-3" />
-                      ) : (
-                        <Play className="h-3 w-3 translate-x-[0.5px]" />
-                      )}
-                    </button>
-
-                    {(() => {
-                      const totalMs = Math.max(0.1, snapshot.calcTrace.totalMs);
-                      const cursorPct = Math.max(0, Math.min(100, (snapshot.calcCursorMs / totalMs) * 100));
-                      return (
-                        <div className="relative h-6 flex-1 select-none">
-                          <div className="pointer-events-none absolute inset-0 overflow-hidden rounded border border-[#dab986]/25 bg-black/55">
-                            <div
-                              className="absolute inset-0 flex items-end gap-[1px] px-0.5 py-[1px]"
-                              aria-hidden="true"
-                            >
-                              {snapshot.calcTrace.timelineBins.map((bin, idx) => {
-                                const binMs =
-                                  ((idx + 0.5) / snapshot.calcTrace!.timelineBins.length) *
-                                  snapshot.calcTrace!.totalMs;
-                                const active = binMs <= snapshot.calcCursorMs;
-                                return (
-                                  <span
-                                    key={idx}
-                                    className="flex-1 rounded-t-[1px]"
-                                    style={{
-                                      height: `${Math.max(12, Math.round(bin.density * 100))}%`,
-                                      backgroundColor: AI_EVENT_HEX[bin.dominantKind],
-                                      opacity: bin.density === 0 ? 0.05 : active ? 0.84 : 0.18,
-                                    }}
-                                  />
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute -top-1.5 bottom-0 z-10 w-0 -translate-x-1/2"
-                            style={{ left: `${cursorPct}%` }}
-                          >
-                            <span className="absolute left-1/2 top-0 h-2.5 w-3.5 -translate-x-1/2 rounded-sm border border-[#2a1d11] bg-gradient-to-b from-[#ffe7a6] to-[#c9963f] shadow-[0_1px_5px_rgba(0,0,0,0.75),0_0_8px_rgba(255,213,106,0.6)]" />
-                            <span className="absolute bottom-0 left-1/2 top-2 w-[2px] -translate-x-1/2 rounded-full bg-[#ffd56a] shadow-[0_0_8px_rgba(255,213,106,0.9)]" />
-                          </div>
-
-                          <input
-                            type="range"
-                            min={0}
-                            max={totalMs}
-                            step={Math.max(0.01, totalMs / 1000)}
-                            value={snapshot.calcCursorMs}
-                            onChange={(e) =>
-                              engineRef.current?.setCalcCursorMs(Number(e.target.value))
-                            }
-                            aria-label={t.calcToggle}
-                            className="calc-range absolute inset-0 z-20 h-full w-full"
-                          />
-                        </div>
-                      );
-                    })()}
-
-                    <span className="font-mono-tabular hidden whitespace-nowrap text-[10px] text-[#b9a384] sm:inline">
-                      {t.calcLinesShown(snapshot.calcVisibleCount, snapshot.calcTrace.eventCount)}
-                    </span>
-                  </div>
-                )}
-
-                {/* Minimal unboxed color legend + slow-motion replay speed handle */}
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[#bba585]">
-                  {snapshot.calcViewMode === 'step' && snapshot.calcActiveStep ? (
-                    <div className="flex items-center gap-2 sm:hidden">
+            {/* Switchable Normalized Rainbow Move Ranking Strip (Red = best -> Violet = worst) */}
+            {snapshot.showMoveRank && snapshot.moveRankSummary && (() => {
+              const rs = snapshot.moveRankSummary;
+              const sideLabel = rs.player === 'light' ? t.rankTeamWhite : t.rankTeamBlack;
+              const teamLabel =
+                snapshot.mode === 'aivai'
+                  ? rs.isSnowWhiteTeam
+                    ? t.rankTeamSnowWhite
+                    : sideLabel
+                  : snapshot.mode === 'pvp'
+                  ? sideLabel
+                  : rs.isSnowWhiteTeam
+                  ? t.rankTeamSnowWhite
+                  : t.rankTeamYou;
+              const topMoves = rs.moves.slice(0, 4);
+              const worstMove = rs.moves.length > 4 ? rs.moves[rs.moves.length - 1] : null;
+              const activeRm = rs.moves[selectedRankIdx] ?? rs.moves[0];
+              const handleSelectRankMove = (rank: number) => {
+                setSelectedRankIdx(Math.max(0, Math.min(rs.moves.length - 1, rank - 1)));
+                setRankExplainOpen(true);
+              };
+              return (
+                <div className="mt-1.5 border-t border-[#dab986]/15 pt-1.5 text-[10px] text-[#cbb593]">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Rainbow className="h-3.5 w-3.5 text-[#ff8c00]" />
                       <span
-                        aria-hidden="true"
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ backgroundColor: AI_EVENT_HEX[snapshot.calcActiveStep.kind] }}
+                        className="inline-block h-2 w-2 rounded-full border border-[#e3c284]/60"
+                        style={{
+                          backgroundColor: rs.player === 'light' ? '#ebd4aa' : '#2e1d14',
+                        }}
                       />
-                      <span className="text-[#e7d6b9]">
-                        {t.calcLegend[snapshot.calcActiveStep.kind]}
+                      <span className="font-semibold text-[#f3e5cc]">
+                        {teamLabel} · {sideLabel}
                       </span>
-                      <span className="font-mono-tabular font-medium text-[#fff4de]">
-                        {snapshot.calcActiveStep.notation}
-                      </span>
+                      <span className="text-[#a89272]">·</span>
+                      <span>{t.calcDepth(rs.depthSearched)}</span>
+                      <span className="text-[#a89272]">·</span>
+                      <span>{rs.moveCount}</span>
                     </div>
-                  ) : null}
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                    {(snapshot.calcViewMode === 'step'
-                      ? (['root', 'mill', 'capture', 'best'] as const)
-                      : AI_EVENT_ORDER
-                    ).map((kind) => (
-                      <span key={kind} className="flex items-center gap-1 whitespace-nowrap">
-                        <span
-                          aria-hidden="true"
-                          className="inline-block h-[2px] w-2.5 rounded-full"
-                          style={{ backgroundColor: AI_EVENT_HEX[kind] }}
-                        />
-                        <span>{t.calcLegend[kind]}</span>
-                      </span>
-                    ))}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setRankExplainOpen((prev) => !prev)}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                          rankExplainOpen
+                            ? 'bg-[#e3c284]/20 text-[#fff3d2]'
+                            : 'text-[#d4bfa0] hover:bg-white/10 hover:text-[#fff3d2]'
+                        }`}
+                      >
+                        <HelpCircle className="h-3 w-3" />
+                        <span>{rankExplainOpen ? t.rankHideExplainBtn : t.rankExplainBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.setShowMoveRank(false)}
+                        className="cursor-pointer rounded border border-[#ff6b4a]/45 bg-[#ff4d36]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#ffd7cf] transition-colors hover:bg-[#ff4d36]/30"
+                      >
+                        {t.rankOn}
+                      </button>
+                    </div>
                   </div>
 
-                  {(() => {
-                    const sliderVal = speedToSlider(snapshot.calcSpeed);
-                    const fillPct = Math.max(0, Math.min(100, sliderVal * 100));
-                    return (
-                      <label
-                        className="flex shrink-0 items-center gap-1.5"
-                        title={t.calcSpeedTitle}
+                  {/* Normalized Red -> Violet spectrum bar */}
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <span className="shrink-0 font-medium text-[#ff7066]">
+                      {t.rankBestRed} ({formatSignedScore(rs.maxScore)})
+                    </span>
+                    <div
+                      className="h-2 flex-1 rounded-full border border-white/15"
+                      style={{ background: RAINBOW_GRADIENT_CSS }}
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 font-medium text-[#b58cff]">
+                      {t.rankWorstViolet} ({formatSignedScore(rs.minScore)})
+                    </span>
+                  </div>
+
+                  {/* Top candidate moves + worst candidate (clickable to inspect exact score breakdown) */}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {topMoves.map((rm) => {
+                      const isSelected = activeRm?.rank === rm.rank;
+                      return (
+                        <button
+                          key={`${rm.rank}-${rm.notation}`}
+                          type="button"
+                          onClick={() => handleSelectRankMove(rm.rank)}
+                          title={t.rankReasons[rm.reasonKey]}
+                          className={`inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono-tabular text-[10px] text-[#f2e6d0] transition-colors ${
+                            isSelected && rankExplainOpen
+                              ? 'bg-black/50 ring-1 ring-[#fff1d0]/80'
+                              : 'bg-black/25 hover:bg-black/45'
+                          }`}
+                          style={{ borderColor: `${rm.colorHex}88` }}
+                        >
+                          <span
+                            className="inline-block h-2 w-2 rounded-full"
+                            style={{ backgroundColor: rm.colorHex }}
+                          />
+                          <span className="font-semibold">#{rm.rank}</span>
+                          <span>{rm.notation}</span>
+                          <span className="text-[#c9b493]">
+                            {formatSignedScore(rm.score)}
+                          </span>
+                          {rm.rank === 1 && (
+                            <span className="font-sans text-[#f6ead3]/85">
+                              · {t.rankReasons[rm.reasonKey]}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {worstMove && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectRankMove(worstMove.rank)}
+                        title={t.rankReasons[worstMove.reasonKey]}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono-tabular text-[10px] text-[#d6c2e8] transition-colors ${
+                          activeRm?.rank === worstMove.rank && rankExplainOpen
+                            ? 'bg-black/50 ring-1 ring-[#fff1d0]/80'
+                            : 'bg-black/25 hover:bg-black/45'
+                        }`}
+                        style={{ borderColor: `${worstMove.colorHex}88` }}
                       >
-                        <Gauge className="h-3 w-3 shrink-0 text-[#d9b166]" aria-hidden="true" />
-                        <span className="whitespace-nowrap text-[#cbb593]">
-                          {t.calcSpeedLabel}
-                        </span>
-                        <span className="relative flex h-4 w-20 items-center sm:w-24">
+                        <span
+                          className="inline-block h-2 w-2 rounded-full"
+                          style={{ backgroundColor: worstMove.colorHex }}
+                        />
+                        <span className="font-semibold">#{worstMove.rank}</span>
+                        <span>{worstMove.notation}</span>
+                        <span>{formatSignedScore(worstMove.score)}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Collapsible interactive breakdown & plain-language explanation */}
+                  {rankExplainOpen && activeRm && (
+                    <div className="mt-1.5 space-y-1.5 rounded border border-[#dab986]/20 bg-black/35 px-2 py-1.5 text-[10px] leading-snug text-[#e2d2b5]">
+                      <div className="flex items-center justify-between gap-2 text-[9.5px] text-[#cbb593]">
+                        <span>{t.rankInspectHint}</span>
+                      </div>
+
+                      {/* Scrollable selector for all legal moves */}
+                      <div className="flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:thin]">
+                        {rs.moves.map((rm) => {
+                          const isSelected = activeRm.rank === rm.rank;
+                          return (
+                            <button
+                              key={`sel-${rm.rank}-${rm.notation}`}
+                              type="button"
+                              onClick={() => setSelectedRankIdx(rm.rank - 1)}
+                              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono-tabular text-[9.5px] transition-colors ${
+                                isSelected
+                                  ? 'bg-[#f4e4c4]/20 font-semibold text-[#fff7e6] ring-1 ring-[#fff1d0]/80'
+                                  : 'bg-black/25 text-[#d7c4a5] hover:bg-black/45'
+                              }`}
+                              style={{ borderColor: `${rm.colorHex}99` }}
+                            >
+                              <span
+                                className="inline-block h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: rm.colorHex }}
+                              />
+                              <span>#{rm.rank}</span>
+                              <span>{rm.notation}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Selected move header + predicted reply line + real score terms */}
+                      <div className="rounded border border-[#dab986]/20 bg-black/30 px-2 py-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-[#dab986]/15 pb-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="inline-block h-2.5 w-2.5 rounded-full"
+                              style={{ backgroundColor: activeRm.colorHex }}
+                            />
+                            <span className="font-mono-tabular font-semibold text-[#fff4dd]">
+                              #{activeRm.rank} {activeRm.notation}
+                            </span>
+                            <span className="text-[#d6c2a0]">
+                              · {t.rankReasons[activeRm.reasonKey]}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 font-mono-tabular">
+                            <span className="font-semibold text-[#fff4dd]">
+                              {formatSignedScore(activeRm.score)}
+                            </span>
+                            {activeRm.rank > 1 && (
+                              <span className="text-[#f0a58f]">
+                                ({formatSignedScore(activeRm.deltaFromBest)} {t.rankDeltaLabel})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {activeRm.pvLine.length > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1 text-[9.5px]">
+                            <span className="font-semibold text-[#d9c49e]">{t.rankPvLabel}:</span>
+                            <span className="font-mono-tabular text-[#89dce9]">
+                              {activeRm.pvLine.join(' → ')}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono-tabular text-[9.5px] sm:grid-cols-3">
+                          {RANK_FACTOR_KEYS.map((key) => {
+                            const val = activeRm.breakdown[key];
+                            const valClass =
+                              val > 0
+                                ? 'text-[#86e39d]'
+                                : val < 0
+                                ? 'text-[#f2957e]'
+                                : 'text-[#8c7b65]';
+                            return (
+                              <div key={key} className="flex items-center justify-between gap-2">
+                                <span className="truncate font-sans text-[#cbb593]">
+                                  {t.rankFactorLabels[key]}
+                                </span>
+                                <span className={valClass}>{formatSignedScore(val)}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="mt-1 flex items-center justify-between border-t border-[#dab986]/15 pt-1 font-mono-tabular text-[10px]">
+                          <span className="font-sans font-semibold text-[#f3e5cc]">
+                            {t.rankTotalLabel}
+                          </span>
                           <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-0 h-1 rounded-full bg-[#dab986]/20"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute left-0 h-1 rounded-full bg-[#d9b166]"
-                            style={{ width: `${fillPct}%` }}
-                          />
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.01}
-                            value={sliderVal}
-                            onChange={(e) =>
-                              engineRef.current?.setCalcSpeed(sliderToSpeed(Number(e.target.value)))
-                            }
-                            aria-label={t.calcSpeedTitle}
-                            className="calc-speed-range relative z-10 h-4 w-full"
-                          />
-                        </span>
-                        <span className="font-mono-tabular w-9 text-right text-[#f2e6d0]">
-                          {formatCalcSpeed(snapshot.calcSpeed)}
-                        </span>
-                      </label>
-                    );
-                  })()}
+                            className={`font-semibold ${
+                              activeRm.breakdown.total > 0
+                                ? 'text-[#86e39d]'
+                                : activeRm.breakdown.total < 0
+                                ? 'text-[#f2957e]'
+                                : 'text-[#f3e5cc]'
+                            }`}
+                          >
+                            {formatSignedScore(activeRm.breakdown.total)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5 text-[9.5px] text-[#d6c5a7]">
+                        <p>{t.rankExplainScoring}</p>
+                        <p>{t.rankExplainNorm}</p>
+                        <p className="text-[#bca684]">{t.rankExplainSides}</p>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Action buttons row */}
             <div className="mt-1.5 flex flex-nowrap items-center justify-between gap-1.5">
@@ -1179,13 +1157,14 @@ export default function App() {
                   <Camera className="h-3.5 w-3.5" />
                 </DockButton>
                 <DockButton
-                  label={t.calcToggle}
+                  label={`${t.rankToggle} ${snapshot.showMoveRank ? t.rankOn : t.rankOff}`}
+                  title={t.rankTitle}
                   onClick={() =>
-                    engineRef.current?.setShowCalcLines(!snapshot.showCalcLines)
+                    engineRef.current?.setShowMoveRank(!snapshot.showMoveRank)
                   }
-                  active={snapshot.showCalcLines}
+                  active={snapshot.showMoveRank}
                 >
-                  <Activity className="h-3.5 w-3.5" />
+                  <Rainbow className="h-3.5 w-3.5" />
                 </DockButton>
                 <span
                   aria-hidden="true"

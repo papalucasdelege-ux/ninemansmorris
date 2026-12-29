@@ -26,7 +26,7 @@ function extractCoord(notation?: string): string | null {
   return null;
 }
 
-const EVENT_VARIANT_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
+const BAKED_CLIP_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
   mill: 8,
   doubleMill: 8,
   capture: 8,
@@ -35,19 +35,53 @@ const EVENT_VARIANT_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
   grumpyAnger: 8,
   desperation: 8,
   flyingStart: 8,
-  takingLead: 4,
-  millBlocked: 4,
-  nearlyTrapped: 4,
+  takingLead: 6,
+  millBlocked: 6,
+  nearlyTrapped: 6,
+  welcome: 6,
+  thinking: 6,
+  place: 6,
+  move: 6,
+  throw: 6,
+  win: 6,
+  lose: 6,
+  draw: 6,
+};
+
+const TEXT_VARIANT_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
+  mill: 8,
+  doubleMill: 8,
+  capture: 8,
+  playerMill: 8,
+  playerCapture: 8,
+  grumpyAnger: 8,
+  desperation: 8,
+  flyingStart: 8,
+  takingLead: 6,
+  millBlocked: 6,
+  nearlyTrapped: 6,
+  welcome: 6,
+  thinking: 6,
+  place: 6,
+  move: 6,
+  throw: 6,
+  win: 6,
+  lose: 6,
+  draw: 6,
 };
 
 /**
  * Builds the ordered list of locally baked Aoede MP3 clip keys for any
- * Snow White message. No artificial stitched fillers are inserted, and
- * natural micro-overlaps keep multi-part lines sounding fluid and connected.
+ * Snow White message. Every event across EN/DE/FR plays 100% offline.
  */
-export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): ClipPart[] {
-  const count = EVENT_VARIANT_COUNTS[msg.key] ?? 3;
-  const seq = (((msg.variantIndex ?? msg.id) % count) + count) % count;
+export function buildAoedeSequence(msg: SnowWhiteMessage, lang: Language): ClipPart[] {
+  const bakedCount = BAKED_CLIP_COUNTS[msg.key] ?? 6;
+  const textCount = TEXT_VARIANT_COUNTS[msg.key] ?? bakedCount;
+  const rawIdx = msg.variantIndex ?? msg.id;
+  const seq = ((rawIdx % textCount) + textCount) % textCount;
+  if (seq >= bakedCount) {
+    return [];
+  }
   const dwarf: DwarfId = msg.dwarfId ?? 'doc';
   const dwarfKey = `dwarf_${dwarf}`;
   const coord = extractCoord(msg.notation);
@@ -64,6 +98,10 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
       if (seq === 0) {
         push(dwarfKey, 0.014);
         push('thinking_0_suf', 0);
+      } else if (seq === 4) {
+        push('thinking_4_pre', 0.012);
+        push(dwarfKey, 0.014);
+        push('thinking_4_suf', 0);
       } else {
         push(`thinking_${seq}`, 0);
       }
@@ -78,11 +116,60 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
         push(dwarfKey, 0.012);
         push('place_1_mid', -0.012);
         if (coordKey) push(coordKey, 0);
-      } else {
+      } else if (seq === 2) {
         push('place_2_pre', 0.012);
         push(dwarfKey, 0.012);
         push('place_2_mid', -0.012);
         if (coordKey) push(coordKey, 0);
+      } else if (seq === 3) {
+        if (lang === 'en') {
+          push('place_3_pre', 0.012);
+          push(dwarfKey, 0.012);
+          push('place_3_mid', -0.012);
+          if (coordKey) push(coordKey, 0);
+        } else if (lang === 'de') {
+          push('place_3_pre', 0.012);
+          push(dwarfKey, 0.012);
+          push('place_3_mid', -0.010);
+          if (coordKey) push(coordKey, 0.010);
+          push('place_3_suf', 0);
+        } else {
+          push('place_3_pre', -0.010);
+          if (coordKey) push(coordKey, 0.010);
+          push('place_3_mid', 0.012);
+          push(dwarfKey, 0.014);
+          push('place_3_suf', 0);
+        }
+      } else if (seq === 4) {
+        if (lang === 'en') {
+          push('place_4_pre', -0.010);
+          if (coordKey) push(coordKey, 0.014);
+          push('place_4_mid', 0.012);
+          push(dwarfKey, 0);
+        } else if (lang === 'de') {
+          push('place_4_pre', 0.012);
+          push(dwarfKey, 0.012);
+          push('place_4_mid', -0.012);
+          if (coordKey) push(coordKey, 0);
+        } else {
+          push('place_4_pre', -0.010);
+          if (coordKey) push(coordKey, 0.012);
+          push(dwarfKey, 0.014);
+          push('place_4_suf', 0);
+        }
+      } else {
+        if (lang === 'en') {
+          push('place_5_pre', -0.010);
+          if (coordKey) push(coordKey, 0.010);
+          push('place_5_mid', 0.010);
+          push(dwarfKey, 0.016);
+          push('place_5_suf', 0);
+        } else {
+          push('place_5_pre', -0.010);
+          if (coordKey) push(coordKey, 0.012);
+          push(dwarfKey, 0.016);
+          push('place_5_suf', 0);
+        }
       }
       break;
     case 'move':
@@ -95,11 +182,41 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
         push(dwarfKey, 0.012);
         push('move_1_mid', -0.012);
         if (coordKey) push(coordKey, 0);
-      } else {
+      } else if (seq === 2) {
         push('move_2_pre', 0.012);
         push(dwarfKey, 0.012);
         push('move_2_mid', -0.012);
         if (coordKey) push(coordKey, 0);
+      } else if (seq === 3) {
+        if (lang === 'fr') {
+          push('move_3_pre', -0.010);
+          if (coordKey) push(coordKey, 0.012);
+          push(dwarfKey, 0.014);
+          push('move_3_suf', 0);
+        } else {
+          push('move_3_pre', 0.012);
+          push(dwarfKey, 0.012);
+          push('move_3_mid', -0.012);
+          if (coordKey) push(coordKey, 0);
+        }
+      } else if (seq === 4) {
+        if (lang === 'en') {
+          push('move_4_pre', 0.012);
+          push(dwarfKey, 0.012);
+          push('move_4_mid', -0.010);
+          if (coordKey) push(coordKey, 0.010);
+          push('move_4_suf', 0);
+        } else {
+          push('move_4_pre', -0.010);
+          if (coordKey) push(coordKey, 0.012);
+          push(dwarfKey, 0.014);
+          push('move_4_suf', 0);
+        }
+      } else {
+        push('move_5_pre', -0.010);
+        if (coordKey) push(coordKey, 0.012);
+        push(dwarfKey, 0.014);
+        push('move_5_suf', 0);
       }
       break;
     case 'throw':
@@ -111,11 +228,32 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, _lang: Language): Clip
         push('throw_1_pre', -0.012);
         if (coordKey) push(coordKey, 0.014);
         push(dwarfKey, 0);
-      } else {
+      } else if (seq === 2) {
         push('throw_2_pre', 0.012);
         push(dwarfKey, 0.012);
         push('throw_2_mid', -0.012);
         if (coordKey) push(coordKey, 0);
+      } else if (seq === 3) {
+        push('throw_3_pre', -0.012);
+        if (coordKey) push(coordKey, 0.014);
+        push(dwarfKey, 0);
+      } else if (seq === 4) {
+        if (lang === 'en') {
+          push('throw_4_pre', -0.010);
+          if (coordKey) push(coordKey, 0.014);
+          push('throw_4_mid', 0.012);
+          push(dwarfKey, 0);
+        } else {
+          push('throw_4_pre', -0.010);
+          if (coordKey) push(coordKey, 0.012);
+          push(dwarfKey, 0.016);
+          push('throw_4_suf', 0);
+        }
+      } else {
+        push('throw_5_pre', -0.010);
+        if (coordKey) push(coordKey, 0.012);
+        push(dwarfKey, 0.014);
+        push('throw_5_suf', 0);
       }
       break;
     case 'mill':

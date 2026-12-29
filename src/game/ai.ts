@@ -9,6 +9,7 @@ import {
   getMillsFormedAt,
   isNodeInMill,
 } from './rules.ts';
+import { rainbowNormToHex } from './calcColors.ts';
 import type {
   AiCalcEvent,
   AiEventKind,
@@ -20,7 +21,11 @@ import type {
   GameState,
   HintReasonKey,
   HintSuggestion,
+  MoveEvalBreakdown,
+  MoveRankSummary,
   Player,
+  RankedMove,
+  RankReasonKey,
 } from './types.ts';
 
 const INF = 1_000_000;
@@ -34,7 +39,21 @@ const INTERSECTION_WEIGHT = [
 
 interface EvalBreakdown {
   score: number;
+  terms: MoveEvalBreakdown;
 }
+
+const ZERO_TERMS: MoveEvalBreakdown = {
+  material: 0,
+  closedMills: 0,
+  twoPiece: 0,
+  forkThreat: 0,
+  doubleMills: 0,
+  mobility: 0,
+  blocked: 0,
+  position: 0,
+  pendingCapture: 0,
+  total: 0,
+};
 
 function countMillStructures(
   board: CellValue[],
@@ -122,11 +141,15 @@ function countMillStructures(
 }
 
 function evaluateState(state: GameState, perspective: Player): EvalBreakdown {
-  if (state.winner === perspective) return { score: 100_000 - state.moveHistory.length * 10 };
-  if (state.winner === OPPONENT[perspective]) {
-    return { score: -100_000 + state.moveHistory.length * 10 };
+  if (state.winner === perspective) {
+    const total = 100_000 - state.moveHistory.length * 10;
+    return { score: total, terms: { ...ZERO_TERMS, material: total, total } };
   }
-  if (state.drawReason !== null) return { score: 0 };
+  if (state.winner === OPPONENT[perspective]) {
+    const total = -100_000 + state.moveHistory.length * 10;
+    return { score: total, terms: { ...ZERO_TERMS, material: total, total } };
+  }
+  if (state.drawReason !== null) return { score: 0, terms: { ...ZERO_TERMS } };
 
   const opp = OPPONENT[perspective];
   const myTotal = state.unplaced[perspective] + state.onBoard[perspective];
@@ -143,35 +166,64 @@ function evaluateState(state: GameState, perspective: Player): EvalBreakdown {
     else if (state.board[i] === opp) posScore -= INTERSECTION_WEIGHT[i];
   }
 
-  let score = 0;
   // Material dominance is paramount
-  score += (myTotal - oppTotal) * 260;
+  const material = (myTotal - oppTotal) * 260;
+  let closedMills = 0;
+  let twoPiece = 0;
+  let forkThreat = 0;
+  let doubleMills = 0;
+  let mobility = 0;
+  let blocked = 0;
+  let position = 0;
 
   if (isPlacing) {
-    score += (myStats.closedMills - oppStats.closedMills) * 75;
-    score += (myStats.twoPieceConfigs - oppStats.twoPieceConfigs) * 42;
-    score += (myStats.threePieceThreat - oppStats.threePieceThreat) * 95;
-    score += (myStats.mobility - oppStats.mobility) * 4.5;
-    score += posScore * 9;
+    closedMills = (myStats.closedMills - oppStats.closedMills) * 75;
+    twoPiece = (myStats.twoPieceConfigs - oppStats.twoPieceConfigs) * 42;
+    forkThreat = (myStats.threePieceThreat - oppStats.threePieceThreat) * 95;
+    mobility = (myStats.mobility - oppStats.mobility) * 4.5;
+    position = posScore * 9;
   } else if (isEndgame) {
-    score += (myStats.twoPieceConfigs - oppStats.twoPieceConfigs) * 58;
-    score += (myStats.threePieceThreat - oppStats.threePieceThreat) * 140;
-    score += (myStats.closedMills - oppStats.closedMills) * 60;
-    score += (oppStats.blockedPieces - myStats.blockedPieces) * 25;
+    twoPiece = (myStats.twoPieceConfigs - oppStats.twoPieceConfigs) * 58;
+    forkThreat = (myStats.threePieceThreat - oppStats.threePieceThreat) * 140;
+    closedMills = (myStats.closedMills - oppStats.closedMills) * 60;
+    blocked = (oppStats.blockedPieces - myStats.blockedPieces) * 25;
   } else {
-    score += (myStats.closedMills - oppStats.closedMills) * 85;
-    score += (myStats.twoPieceConfigs - oppStats.twoPieceConfigs) * 38;
-    score += (myStats.doubleMills - oppStats.doubleMills) * 90;
-    score += (myStats.mobility - oppStats.mobility) * 7.5;
-    score += (oppStats.blockedPieces - myStats.blockedPieces) * 38;
-    score += posScore * 5;
+    closedMills = (myStats.closedMills - oppStats.closedMills) * 85;
+    twoPiece = (myStats.twoPieceConfigs - oppStats.twoPieceConfigs) * 38;
+    doubleMills = (myStats.doubleMills - oppStats.doubleMills) * 90;
+    mobility = (myStats.mobility - oppStats.mobility) * 7.5;
+    blocked = (oppStats.blockedPieces - myStats.blockedPieces) * 38;
+    position = posScore * 5;
   }
 
-  if (state.pendingCapture) {
-    score += state.turn === perspective ? 185 : -185;
-  }
+  const pendingCapture = state.pendingCapture ? (state.turn === perspective ? 185 : -185) : 0;
 
-  return { score };
+  const score =
+    material +
+    closedMills +
+    twoPiece +
+    forkThreat +
+    doubleMills +
+    mobility +
+    blocked +
+    position +
+    pendingCapture;
+
+  return {
+    score,
+    terms: {
+      material: Math.round(material),
+      closedMills: Math.round(closedMills),
+      twoPiece: Math.round(twoPiece),
+      forkThreat: Math.round(forkThreat),
+      doubleMills: Math.round(doubleMills),
+      mobility: Math.round(mobility),
+      blocked: Math.round(blocked),
+      position: Math.round(position),
+      pendingCapture: Math.round(pendingCapture),
+      total: Math.round(score),
+    },
+  };
 }
 
 function scoreMoveOrdering(state: GameState, move: GameMove): number {
@@ -669,3 +721,272 @@ export function computeHint(state: GameState): { hint: HintSuggestion | null; tr
     trace,
   };
 }
+
+function classifyRankReason(
+  state: GameState,
+  move: GameMove,
+  child: GameState,
+  allMovesCount: number
+): {
+  reasonKey: RankReasonKey;
+  materialDelta: number;
+  millsFormed: number;
+  blockedOppMill: boolean;
+  twoPieceThreats: number;
+  hubWeight: number;
+  mobilityDelta: number;
+} {
+  const player = move.player;
+  const opp = OPPONENT[player];
+
+  const myBefore = state.unplaced[player] + state.onBoard[player];
+  const oppBefore = state.unplaced[opp] + state.onBoard[opp];
+  const myAfter = child.unplaced[player] + child.onBoard[player];
+  const oppAfter = child.unplaced[opp] + child.onBoard[opp];
+  const materialDelta = (myAfter - oppAfter) - (myBefore - oppBefore);
+
+  const beforeStats = countMillStructures(state.board, player, state);
+  const afterStats = countMillStructures(child.board, player, state);
+  const oppBeforeStats = countMillStructures(state.board, opp, state);
+  const oppAfterStats = countMillStructures(child.board, opp, state);
+
+  const millsFormed =
+    move.type === 'capture'
+      ? 0
+      : getMillsFormedAt(child.board, move.to, player, state.rules).length;
+
+  let blockedOppMill = false;
+  if (move.type !== 'capture') {
+    const testBoard = [...state.board];
+    testBoard[move.to] = opp;
+    blockedOppMill = getMillsFormedAt(testBoard, move.to, opp, state.rules).length > 0;
+  }
+
+  const twoPieceThreats = Math.max(0, afterStats.threePieceThreat - beforeStats.threePieceThreat);
+  const hubWeight = INTERSECTION_WEIGHT[move.to];
+  const mobilityDelta = afterStats.mobility - beforeStats.mobility;
+
+  let reasonKey: RankReasonKey = 'safe-move';
+  if (child.winner === player) {
+    reasonKey = 'win-now';
+  } else if (move.type === 'capture') {
+    reasonKey = allMovesCount === 1 ? 'only-capture' : 'capture';
+  } else if (millsFormed >= 2) {
+    reasonKey = 'double-mill';
+  } else if (millsFormed === 1 || child.pendingCapture) {
+    reasonKey = 'mill';
+  } else if (blockedOppMill) {
+    reasonKey = 'block-mill';
+  } else if (afterStats.threePieceThreat > beforeStats.threePieceThreat || afterStats.doubleMills > beforeStats.doubleMills) {
+    reasonKey = 'fork-threat';
+  } else if (oppAfterStats.blockedPieces > oppBeforeStats.blockedPieces) {
+    reasonKey = 'trap';
+  } else if (hubWeight >= 2.0) {
+    reasonKey = 'hub';
+  } else if (mobilityDelta > 0) {
+    reasonKey = 'mobility';
+  }
+
+  return {
+    reasonKey,
+    materialDelta,
+    millsFormed,
+    blockedOppMill,
+    twoPieceThreats,
+    hubWeight,
+    mobilityDelta,
+  };
+}
+
+/**
+ * Evaluates EVERY legal root move with a full alpha-beta window (-INF, +INF)
+ * at a consistent depth so normalized Red->Violet colors accurately reflect
+ * true strength gaps between all candidates for the active player.
+ */
+export function evaluateRootMoveRankings(
+  state: GameState,
+  difficulty: Difficulty,
+  isSnowWhiteTeam: boolean
+): MoveRankSummary | null {
+  if (state.winner !== null || state.drawReason !== null) return null;
+  const moves = getLegalMoves(state);
+  if (moves.length === 0) return null;
+
+  const negamaxPv = (
+    node: GameState,
+    depth: number,
+    alpha: number,
+    beta: number,
+    rootPerspective: Player,
+    ctx: SearchContext
+  ): { score: number; pv: string[]; terms: MoveEvalBreakdown } => {
+    ctx.nodes++;
+    if ((ctx.nodes & 511) === 0 && performance.now() > ctx.deadline) {
+      ctx.aborted = true;
+      return { score: 0, pv: [], terms: { ...ZERO_TERMS } };
+    }
+    if (node.winner !== null || node.drawReason !== null || depth <= 0) {
+      const ev = evaluateState(node, rootPerspective);
+      const sign = node.turn === rootPerspective ? 1 : -1;
+      return { score: ev.score * sign, pv: [], terms: ev.terms };
+    }
+    const legal = getLegalMoves(node);
+    if (legal.length === 0) {
+      const sign = node.turn === rootPerspective ? -1 : 1;
+      const total = sign * 100_000;
+      return { score: -100_000, pv: [], terms: { ...ZERO_TERMS, material: total, total } };
+    }
+    legal.sort((a, b) => scoreMoveOrdering(node, b) - scoreMoveOrdering(node, a));
+    const maxWidth = legal.length > 22 && depth >= 3 ? 16 : legal.length;
+
+    let bestScore = -INF;
+    let bestPv: string[] = [];
+    let bestTerms: MoveEvalBreakdown = { ...ZERO_TERMS };
+
+    for (let i = 0; i < maxWidth; i++) {
+      const m = legal[i];
+      const child = applyMove(node, m);
+      const sameTurn = child.turn === node.turn;
+      const res = sameTurn
+        ? negamaxPv(child, depth, alpha, beta, rootPerspective, ctx)
+        : negamaxPv(child, depth - 1, -beta, -alpha, rootPerspective, ctx);
+      if (ctx.aborted) return { score: 0, pv: [], terms: { ...ZERO_TERMS } };
+
+      const val = sameTurn ? res.score : -res.score;
+      if (val > bestScore) {
+        bestScore = val;
+        bestPv = [formatMoveShort(m), ...res.pv];
+        bestTerms = res.terms;
+      }
+      if (val > alpha) alpha = val;
+      if (alpha >= beta) break;
+    }
+    return { score: bestScore, pv: bestPv, terms: bestTerms };
+  };
+
+  interface EvalResultItem {
+    score: number;
+    pv: string[];
+    terms: MoveEvalBreakdown;
+  }
+
+  const evalAtDepth = (targetDepth: number, budgetMs: number): { results: EvalResultItem[]; completed: boolean } => {
+    const start = performance.now();
+    const ctx: SearchContext = {
+      nodes: 0,
+      deadline: start + budgetMs,
+      aborted: false,
+      startTime: start,
+      traceEvents: [],
+      exploreSampleCounter: 0,
+      maxDepthReached: targetDepth,
+      recordTrace: false,
+    };
+
+    const results: EvalResultItem[] = [];
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
+      const child = applyMove(state, m);
+      const rootNotation = formatMoveShort(m);
+      if (targetDepth <= 1 && child.turn !== state.turn) {
+        const ev = evaluateState(child, state.turn);
+        results.push({ score: ev.score, pv: [rootNotation], terms: ev.terms });
+      } else if (child.turn === state.turn) {
+        // Pending capture: keep depth so mill + capture are valued together
+        const res = negamaxPv(child, Math.max(1, targetDepth), -INF, INF, state.turn, ctx);
+        if (ctx.aborted) return { results: [], completed: false };
+        results.push({ score: res.score, pv: [rootNotation, ...res.pv], terms: res.terms });
+      } else {
+        const res = negamaxPv(child, targetDepth - 1, -INF, INF, state.turn, ctx);
+        if (ctx.aborted) return { results: [], completed: false };
+        results.push({ score: -res.score, pv: [rootNotation, ...res.pv], terms: res.terms });
+      }
+    }
+    return { results, completed: true };
+  };
+
+  let depthSearched = 1;
+  let results: EvalResultItem[] = [];
+
+  const fallbackEval = (): EvalResultItem[] =>
+    moves.map((m) => {
+      const ev = evaluateState(applyMove(state, m), state.turn);
+      return { score: ev.score, pv: [formatMoveShort(m)], terms: ev.terms };
+    });
+
+  if (difficulty === 'novice') {
+    const r = evalAtDepth(1, 80);
+    results = r.completed ? r.results : fallbackEval();
+    depthSearched = 1;
+  } else if (difficulty === 'master' && moves.length <= 14) {
+    const r3 = evalAtDepth(3, 260);
+    if (r3.completed) {
+      results = r3.results;
+      depthSearched = 3;
+    } else {
+      const r2 = evalAtDepth(2, 180);
+      results = r2.completed ? r2.results : fallbackEval();
+      depthSearched = r2.completed ? 2 : 1;
+    }
+  } else {
+    const r2 = evalAtDepth(2, 180);
+    if (r2.completed) {
+      results = r2.results;
+      depthSearched = 2;
+    } else {
+      const r1 = evalAtDepth(1, 100);
+      results = r1.completed ? r1.results : fallbackEval();
+      depthSearched = r1.completed ? 1 : 1;
+    }
+  }
+
+  let minScore = Infinity;
+  let maxScore = -Infinity;
+  for (const r of results) {
+    if (r.score < minScore) minScore = r.score;
+    if (r.score > maxScore) maxScore = r.score;
+  }
+  if (!Number.isFinite(minScore)) minScore = 0;
+  if (!Number.isFinite(maxScore)) maxScore = 0;
+
+  const span = maxScore - minScore;
+
+  const entries: RankedMove[] = moves.map((move, i) => {
+    const child = applyMove(state, move);
+    const res = results[i] ?? { score: 0, pv: [formatMoveShort(move)], terms: { ...ZERO_TERMS } };
+    const norm = span < 0.5 ? 1 : (res.score - minScore) / span;
+    const reason = classifyRankReason(state, move, child, moves.length);
+    return {
+      rank: 0,
+      move,
+      notation: formatMoveShort(move),
+      score: Math.round(res.score),
+      deltaFromBest: Math.round(res.score - maxScore),
+      norm,
+      colorHex: rainbowNormToHex(norm),
+      pvLine: res.pv,
+      breakdown: res.terms,
+      ...reason,
+    };
+  });
+
+  entries.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.hubWeight - a.hubWeight;
+  });
+  entries.forEach((entry, idx) => {
+    entry.rank = idx + 1;
+  });
+
+  return {
+    player: state.turn,
+    isSnowWhiteTeam,
+    difficulty,
+    depthSearched,
+    moveCount: entries.length,
+    minScore: Math.round(minScore),
+    maxScore: Math.round(maxScore),
+    moves: entries,
+  };
+}
+

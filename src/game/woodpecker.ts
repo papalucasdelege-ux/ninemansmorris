@@ -63,7 +63,7 @@ export class WoodpeckerDirector {
   private phase: WoodpeckerPhase = 'hidden';
   private phaseStart = 0;
   private phaseDur = 0;
-  private nextVisitAt = 1.0;
+  private nextVisitAt = 16.0 + Math.random() * 10.0;
 
   private trunkU = 0.3;
   private hitchStartU = 0.3;
@@ -436,13 +436,13 @@ export class WoodpeckerDirector {
   }
 
   private startBout(t: number): void {
-    this.isDrumBout = Math.random() < 0.72;
+    this.isDrumBout = Math.random() < 0.55;
     this.phase = 'drum';
     this.phaseStart = t;
     this.pecksRemaining = this.isDrumBout
-      ? 8 + Math.floor(Math.random() * 5) // unmistakable rapid classic drumming roll!
-      : 4 + Math.floor(Math.random() * 3); // deliberate foraging chiseling
-    this.nextPeckAt = t + 0.06;
+      ? 5 + Math.floor(Math.random() * 3) // brief natural drumming roll
+      : 3 + Math.floor(Math.random() * 2); // gentle foraging chiseling
+    this.nextPeckAt = t + 0.12;
     this.headLookTarget = 0;
   }
 
@@ -513,7 +513,7 @@ export class WoodpeckerDirector {
         this.trunkRStart = chosen.rBase;
         this.trunkREnd = chosen.rBase * 0.36;
         this.trunkU = chosen.testU - 0.04 + Math.random() * 0.08;
-        this.boutsRemaining = 3;
+        this.boutsRemaining = Math.random() < 0.45 ? 2 : 1;
         this.computeTrunkAnchor(this.trunkU, this._perchPos, this._perchQuat);
         // Bounding approach across the open clearing right onto the close visible oak trunk
         this._arriveStart.set(
@@ -559,7 +559,7 @@ export class WoodpeckerDirector {
         this.resetWingsCling(0);
         this.phase = 'pause';
         this.phaseStart = t;
-        this.phaseDur = 0.65 + Math.random() * 0.5;
+        this.phaseDur = 1.4 + Math.random() * 1.1;
         this.nextLookAt = t + 0.25;
       }
       return;
@@ -595,8 +595,8 @@ export class WoodpeckerDirector {
         this.pecksRemaining--;
         this.peckRecoil = 1.0;
         const interval = this.isDrumBout
-          ? 0.066 + Math.random() * 0.012 // crisp ~13-15 strikes/sec territorial roll
-          : 0.18 + Math.random() * 0.07; // deliberate foraging chiseling
+          ? 0.095 + Math.random() * 0.02 // calmer drumming cadence
+          : 0.28 + Math.random() * 0.11; // unhurried foraging taps
         this.nextPeckAt = t + interval;
 
         // Compute bark impact right at the beak tip for crisp woodchip particles
@@ -653,7 +653,7 @@ export class WoodpeckerDirector {
       if (u >= 1) {
         this.phase = 'pause';
         this.phaseStart = t;
-        this.phaseDur = 0.55 + Math.random() * 0.45;
+        this.phaseDur = 1.6 + Math.random() * 1.4;
         this.nextLookAt = t + 0.2;
       }
       return;
@@ -680,7 +680,7 @@ export class WoodpeckerDirector {
     if (u >= 1) {
       this.birdGroup.visible = false;
       this.phase = 'hidden';
-      this.nextVisitAt = t + 5.5 + Math.random() * 3.5;
+      this.nextVisitAt = t + 32.0 + Math.random() * 24.0;
     }
   }
 
