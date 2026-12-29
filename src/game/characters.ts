@@ -3,6 +3,7 @@ import { BOARD_HALF_SIZE, BOARD_OUTER_HALF_SIZE, BOARD_SURFACE_Y, GROUND_Y, NODE
 import { woodAudio } from './audio.ts';
 import { SNOW_WHITE_WALTZ_DURATION_SEC, themeSongs } from './themeSongs.ts';
 import { WoodlandForageDirector } from './woodlandForage.ts';
+import { GardenToolsDirector } from './gardenTools.ts';
 import type { DwarfId, Player, SnowWhiteMood } from './types.ts';
 
 export interface CottageDoorController {
@@ -455,6 +456,11 @@ export class CharacterDirector {
   private boardDanceFullSong = false;
   private boardDanceSongOffsetSec = 0;
   private boardDanceHeadYTarget: number | null = null;
+  private boardDancePartners: DwarfId[] = [];
+  private boardDanceSwTargetX = 0;
+  private boardDanceSwTargetZ = 0;
+  private boardDanceEnv = 0;
+  private boardDanceHopArc = 0;
   private nextBoardDanceAt = 32 + Math.random() * 18;
   private desperate = false;
   private socialScene: SocialScene | null = null;
@@ -547,6 +553,7 @@ export class CharacterDirector {
   public onPickaxeStrike: (() => void) | null = null;
   public onPieceHopLand: ((player: Player, slotIndex: number) => void) | null = null;
   private forageDirector: WoodlandForageDirector;
+  private gardenToolsDirector: GardenToolsDirector;
   private waitingForFirstMove = true;
 
   // Non-match playful routine: one dwarf hops across all 9 resting side game pieces (0..8)
@@ -655,6 +662,12 @@ export class CharacterDirector {
     this.buildSteamPool();
     this.buildCrackResources();
     this.forageDirector = new WoodlandForageDirector(
+      this.group,
+      this.dwarfs,
+      isMobile,
+      enableShadows
+    );
+    this.gardenToolsDirector = new GardenToolsDirector(
       this.group,
       this.dwarfs,
       isMobile,
@@ -4010,6 +4023,7 @@ export class CharacterDirector {
     this.visible = show;
     this.group.visible = show;
     this.forageDirector.setVisible(show);
+    this.gardenToolsDirector.setVisible(show);
     if (!show) {
       this.stopBoardDance(this.lastAnimTime);
     }
@@ -4137,6 +4151,7 @@ export class CharacterDirector {
     const changed = this.waitingForFirstMove !== waiting;
     this.waitingForFirstMove = waiting;
     this.forageDirector.setContinuousMode(waiting);
+    this.gardenToolsDirector.setContinuousMode(waiting);
     if (!changed) return;
     if (waiting) {
       this.swNextCottageAt = this.lastAnimTime + 8.5 + Math.random() * 4.0;
@@ -4204,6 +4219,7 @@ export class CharacterDirector {
       this.pieceHopPhase = 'idle';
       for (const d of this.dwarfs) {
         this.forageDirector.cancelDwarf(d.id);
+        this.gardenToolsDirector.cancelDwarf(d.id);
         if (d.idleAct !== 'signature' && d.idleAct !== 'pickaxe-strike') {
           if (d.toolIsDown) this.resetDwarfTool(d);
           d.teaCup.visible = false;
@@ -4830,6 +4846,7 @@ export class CharacterDirector {
     this.resetDwarfArmScales(primary);
     if (primary.toolIsDown) this.resetDwarfTool(primary);
     this.forageDirector.cancelDwarf(primary.id);
+    this.gardenToolsDirector.cancelDwarf(primary.id);
     primary.taskQueue.length = 0;
     this.snowWhiteDancing = false;
 
@@ -5126,6 +5143,30 @@ export class CharacterDirector {
         !d.task &&
         d.idleAct === 'signature' &&
         d.reactionKind === 'none' &&
+        !this.gardenToolsDirector.isDwarfActive(id) &&
+        !this.isDwarfInSocialScene(d) &&
+        d.root.visible
+      );
+    });
+    this.gardenToolsDirector.update(t, dt, (id) => {
+      if (
+        !this.visible ||
+        this.gameEndState !== 'none' ||
+        this.boardDanceActive ||
+        this.bootDangerTimer > 0 ||
+        this.pieceHopDwarfId === id
+      ) {
+        return false;
+      }
+      if (id === 'doc' && (this.docRockingActive || this.docRockingSeated)) return false;
+      if (this.benchCompanionId === id && this.benchCompanionPhase !== 'none') return false;
+      if (this.forageDirector.isDwarfActive(id)) return false;
+      const d = this.dwarfs.find((dw) => dw.id === id);
+      if (!d) return false;
+      return (
+        !d.task &&
+        d.idleAct === 'signature' &&
+        d.reactionKind === 'none' &&
         !this.isDwarfInSocialScene(d) &&
         d.root.visible
       );
@@ -5179,6 +5220,7 @@ export class CharacterDirector {
       if (d.id === 'doc' && (this.docRockingSeated || this.docRockingActive)) continue;
       if (this.benchCompanionId === d.id && this.benchCompanionPhase !== 'none') continue;
       if (this.benchPhase === 'seated' || this.benchPhase === 'sw-walk-to') continue;
+      if (this.boardDanceActive && this.boardDancePartners.includes(d.id)) continue;
 
       const atHome =
         !roamMode &&
@@ -5376,6 +5418,7 @@ export class CharacterDirector {
           cand.idleAct === 'signature' &&
           cand.reactionKind === 'none' &&
           !this.forageDirector.isDwarfActive(cand.id) &&
+          !this.gardenToolsDirector.isDwarfActive(cand.id) &&
           !this.isDwarfInSocialScene(cand)
         ) {
           chosen = cand;
@@ -5408,6 +5451,9 @@ export class CharacterDirector {
       }
       if (this.forageDirector.isDwarfActive(chosen.id)) {
         this.forageDirector.cancelDwarf(chosen.id);
+      }
+      if (this.gardenToolsDirector.isDwarfActive(chosen.id)) {
+        this.gardenToolsDirector.cancelDwarf(chosen.id);
       }
       if (chosen.idleAct !== 'signature') {
         this.resetDwarfHat(chosen);
@@ -5660,6 +5706,7 @@ export class CharacterDirector {
               dw.idleAct === 'signature' &&
               dw.reactionKind === 'none' &&
               !this.forageDirector.isDwarfActive(dw.id) &&
+              !this.gardenToolsDirector.isDwarfActive(dw.id) &&
               !(dw.id === 'doc' && (this.docRockingActive || this.docRockingSeated)) &&
               this.pieceHopDwarfId !== dw.id
           );
@@ -6056,6 +6103,10 @@ export class CharacterDirector {
         rArmX = waltz.rArmX;
         rArmZ = waltz.rArmZ;
         headX = waltz.headX;
+        this.boardDanceSwTargetX = waltz.posX;
+        this.boardDanceSwTargetZ = waltz.posZ;
+        this.boardDanceEnv = s;
+        this.boardDanceHopArc = hopArc;
         this.boardDanceHeadYTarget = waltz.headY;
       }
     } else if (this.snowWhiteDancing) {
@@ -6482,6 +6533,20 @@ export class CharacterDirector {
       }
     }
 
+    if (this.gardenToolsDirector.isDwarfActive(d.id)) {
+      if (
+        d.reactionKind !== 'none' ||
+        this.bootDangerTimer > 0 ||
+        this.gameEndState !== 'none' ||
+        this.boardDanceActive ||
+        d.idleAct !== 'signature'
+      ) {
+        this.gardenToolsDirector.cancelDwarf(d.id);
+      } else {
+        return;
+      }
+    }
+
     if (this.isDwarfInSocialScene(d)) {
       if (d.reactionKind !== 'none') {
         this.cancelSocialScene();
@@ -6699,17 +6764,51 @@ export class CharacterDirector {
         const liveSongT = themeSongs.getDanceWaltzTime();
         const songT = liveSongT !== null ? liveSongT : this.boardDanceSongOffsetSec + e;
         const dw = this.evaluateDwarfWaltz(d, songT, t);
-        posX = d.homePos.x + dw.xOff;
-        posZ = d.homePos.z + dw.zOff;
-        rootRotY = dw.rotY;
-        bodyX = dw.bodyX;
-        bodyZ = dw.bodyZ;
-        yOff = dw.yOff;
-        lArmX = dw.lArmX;
-        lArmZ = dw.lArmZ;
-        rArmX = dw.rArmX;
-        rArmZ = dw.rArmZ;
-        headX = dw.headX;
+        const partnerIdx = this.boardDancePartners.indexOf(d.id);
+        if (partnerIdx >= 0) {
+          // Invited dwarf partner hops onto the middle of the board to waltz with Snow White!
+          const partnerCount = this.boardDancePartners.length;
+          const s = this.boardDanceEnv;
+          const hopArc = this.boardDanceHopArc;
+          const beat = songT * 3.15;
+          const orbitSpeed = partnerCount === 1 ? 1.15 : 0.92;
+          const orbitRadius = (partnerCount === 1 ? 1.04 : 1.14) + Math.sin(beat) * 0.10;
+          const baseAngle = songT * orbitSpeed + partnerIdx * Math.PI;
+          const swX = this.boardDanceSwTargetX;
+          const swZ = this.boardDanceSwTargetZ;
+          const partnerX = swX + Math.sin(baseAngle) * orbitRadius;
+          const partnerZ = swZ + Math.cos(baseAngle) * orbitRadius;
+          const faceSw = Math.atan2(swX - partnerX, swZ - partnerZ);
+
+          const isOutroBow = songT >= 236.2;
+          const isGiantCurtsy = songT >= 51.5 && songT <= 58.5;
+          const waltzBounce = 0.03 + Math.abs(Math.sin(beat + partnerIdx * 0.8)) * 0.13;
+
+          posX = THREE.MathUtils.lerp(d.homePos.x, partnerX, s);
+          posZ = THREE.MathUtils.lerp(d.homePos.z, partnerZ, s);
+          rootRotY = isOutroBow || isGiantCurtsy ? faceSw : faceSw + Math.sin(beat * 0.5) * 0.18;
+          yOff = (BOARD_SURFACE_Y + 0.04 - d.homePos.y) * s + hopArc + (isOutroBow || isGiantCurtsy ? 0 : waltzBounce * s);
+          bodyX = isOutroBow ? 0.28 : isGiantCurtsy ? 0.22 : 0.04 + Math.sin(beat) * 0.05;
+          bodyZ = Math.sin(beat * 0.5 + partnerIdx * Math.PI) * 0.14 * s;
+          headX = isOutroBow ? 0.20 : isGiantCurtsy ? 0.14 : -0.04 + Math.sin(beat) * 0.05;
+          // Reach arms warmly forward/outward like dancing partners holding hands
+          lArmX = isOutroBow ? -0.45 : -1.32 + Math.sin(beat * 0.5) * 0.20;
+          rArmX = isOutroBow ? -0.45 : -1.24 - Math.sin(beat * 0.5) * 0.20;
+          lArmZ = -0.34;
+          rArmZ = 0.34;
+        } else {
+          posX = d.homePos.x + dw.xOff;
+          posZ = d.homePos.z + dw.zOff;
+          rootRotY = dw.rotY;
+          bodyX = dw.bodyX;
+          bodyZ = dw.bodyZ;
+          yOff = dw.yOff;
+          lArmX = dw.lArmX;
+          lArmZ = dw.lArmZ;
+          rArmX = dw.rArmX;
+          rArmZ = dw.rArmZ;
+          headX = dw.headX;
+        }
       } else {
         const clapElapsed = Math.max(0, t - this.applauseStartTime);
         const isWhistling =
@@ -8314,9 +8413,9 @@ export class CharacterDirector {
     let roamDirectMove = false;
     const isForageControlled =
       !fleeSpot &&
-      this.waitingForFirstMove &&
       this.gameEndState === 'none' &&
-      this.forageDirector.isDwarfActive(d.id);
+      ((this.waitingForFirstMove && this.forageDirector.isDwarfActive(d.id)) ||
+        this.gardenToolsDirector.isDwarfActive(d.id));
 
     if (isForageControlled) {
       d.roamX = d.root.position.x;
@@ -9007,7 +9106,8 @@ export class CharacterDirector {
         !fleeSpot &&
         d.idleAct === 'signature' &&
         d.reactionKind === 'none' &&
-        !this.forageDirector.isDwarfActive('doc');
+        !this.forageDirector.isDwarfActive('doc') &&
+        !this.gardenToolsDirector.isDwarfActive('doc');
 
       if (canPreMatchChair) {
         if (!this.docRockingActive && t >= this.docPreMatchChairNextAt) {
@@ -10051,6 +10151,21 @@ export class CharacterDirector {
     });
     this.boardDanceSongOffsetSec = startOffset;
 
+    // Occasionally invite 1 or 2 dwarfs onto the middle of the board to dance with Snow White
+    const roll = Math.random();
+    const partnerCount = roll < 0.32 ? 0 : roll < 0.68 ? 1 : 2;
+    this.boardDancePartners = [];
+    if (partnerCount > 0 && this.dwarfs.length > 0) {
+      const pool = this.dwarfs.map((d) => d.id);
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = pool[i];
+        pool[i] = pool[j];
+        pool[j] = tmp;
+      }
+      this.boardDancePartners = pool.slice(0, Math.min(partnerCount, pool.length));
+    }
+
     for (const d of this.dwarfs) {
       d.teaCup.visible = false;
       this.resetDwarfHat(d);
@@ -10070,6 +10185,9 @@ export class CharacterDirector {
     this.boardDanceActive = false;
     this.boardDanceFullSong = false;
     this.boardDanceHeadYTarget = null;
+    this.boardDancePartners = [];
+    this.boardDanceEnv = 0;
+    this.boardDanceHopArc = 0;
     this.nextBoardDanceAt = t + (wasFullSong ? 68 + Math.random() * 28 : 55 + Math.random() * 30);
     themeSongs.stopDanceWaltz(fadeOutSec);
     if (this.gameEndState === 'none' || this.postMatchDispersed) {
@@ -10098,6 +10216,7 @@ export class CharacterDirector {
       d.idleAct === 'signature' &&
       d.reactionKind === 'none' &&
       !this.forageDirector.isDwarfActive(d.id) &&
+      !this.gardenToolsDirector.isDwarfActive(d.id) &&
       !(d.id === 'doc' && (this.docRockingSeated || this.docRockingActive)) &&
       d.root.visible;
 
@@ -11692,6 +11811,7 @@ export class CharacterDirector {
 
   public dispose(): void {
     this.forageDirector.dispose();
+    this.gardenToolsDirector.dispose();
     this.clearBoardCracks();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();

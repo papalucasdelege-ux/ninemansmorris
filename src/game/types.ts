@@ -267,6 +267,7 @@ export type SnowWhiteMessageKey =
   | 'takingLead'
   | 'millBlocked'
   | 'nearlyTrapped'
+  | 'giantSteps'
   | 'win'
   | 'lose'
   | 'draw';

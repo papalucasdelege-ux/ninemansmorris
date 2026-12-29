@@ -364,6 +364,7 @@ export class MorrisEngine {
   private rankArcGeos: THREE.BufferGeometry[] = [];
   private rankBadgeTexCache = new Map<number, THREE.CanvasTexture>();
   private rankTopNode = -1;
+  private rankBestMoveIndexAtNode: number[] = Array(NODE_COUNT).fill(-1);
 
   // Display-only playing time chronometers (count-up only, never trigger a timeout)
   private elapsedLightMs = 0;
@@ -386,6 +387,7 @@ export class MorrisEngine {
   private lastTakingLeadMoveNum = -99;
   private lastMillBlockedMoveNum = -99;
   private lastNearlyTrappedMoveNum = -99;
+  private lastGiantSpeechMs = -99999;
   private pendingDesperationSpeech = false;
 
   // Bound event listeners
@@ -397,6 +399,7 @@ export class MorrisEngine {
   private lastDwarfHoverX = -999;
   private lastDwarfHoverY = -999;
   private onDwarfHover: ((info: { id: DwarfId; x: number; y: number } | null) => void) | null = null;
+  private onRankClick: ((info: { node: number; moveIndex: number; x: number; y: number } | null) => void) | null = null;
   private boundContextLost: (e: Event) => void;
   private boundContextRestored: () => void;
 
@@ -621,6 +624,12 @@ export class MorrisEngine {
               target.onBoard ? 4.2 : 4.6,
               4.8
             );
+            const nowMs = performance.now();
+            if (this.showCharacters && nowMs - this.lastGiantSpeechMs >= 22000) {
+              this.lastGiantSpeechMs = nowMs;
+              this.pushSnowWhiteMessage('giantSteps', 'surprised');
+              this.emitSnapshot();
+            }
           },
           onStomp: (ev) => {
             woodAudio.playGiantFootstep(ev.onBoard, 1.0, 0);
@@ -2338,6 +2347,7 @@ export class MorrisEngine {
       this.extraMaterials.push(mat);
       const ring = new THREE.Mesh(ringGeo, mat);
       ring.position.set(wx, BOARD_SURFACE_Y + 0.14, wz);
+      ring.userData.nodeIndex = i;
       ring.visible = false;
       ring.renderOrder = 10;
       group.add(ring);
@@ -2362,6 +2372,7 @@ export class MorrisEngine {
       const badge = new THREE.Mesh(badgeGeo, sMat);
       badge.position.set(wx, BOARD_SURFACE_Y + 0.144, wz);
       badge.scale.set(0.56, 1, 0.56);
+      badge.userData.nodeIndex = i;
       badge.visible = false;
       badge.renderOrder = 14;
       group.add(badge);
@@ -2439,15 +2450,19 @@ export class MorrisEngine {
     if (!summary || summary.moves.length === 0) {
       this.rankGroup.visible = false;
       this.rankTopNode = -1;
+      this.rankBestMoveIndexAtNode.fill(-1);
       return;
     }
 
     // Track best move per destination node so badges never overlap illegibly
     const bestAtNode = new Map<number, (typeof summary.moves)[number]>();
-    for (const rm of summary.moves) {
+    this.rankBestMoveIndexAtNode.fill(-1);
+    for (let mIdx = 0; mIdx < summary.moves.length; mIdx++) {
+      const rm = summary.moves[mIdx];
       const dest = rm.move.to;
       if (!bestAtNode.has(dest)) {
         bestAtNode.set(dest, rm);
+        this.rankBestMoveIndexAtNode[dest] = mIdx;
       }
     }
 
@@ -2585,6 +2600,18 @@ export class MorrisEngine {
     this.onDwarfHover = cb;
   }
 
+  public setOnRankClick(
+    cb: ((info: { node: number; moveIndex: number; x: number; y: number } | null) => void) | null
+  ): void {
+    this.onRankClick = cb;
+  }
+
+  public playRankedMove(move: GameMove): void {
+    if (!this.isHumanTurn() || this.aiThinking) return;
+    if (this.gameState.winner !== null || this.gameState.drawReason !== null) return;
+    this.executeMove(move, true);
+  }
+
   private clearDwarfHover(): void {
     if (this.hoveredDwarf !== null) {
       this.hoveredDwarf = null;
@@ -2629,6 +2656,14 @@ export class MorrisEngine {
           const [wx, wz] = NODE_WORLD_POS[hitNode];
           this.hoverMarker.position.set(wx, this.activeSurfaceY + 0.018, wz);
           this.hoverMarker.visible = true;
+          this.renderer.domElement.style.cursor = 'pointer';
+        } else if (
+          this.showMoveRank &&
+          this.moveRankSummary &&
+          hitNode !== null &&
+          this.rankBestMoveIndexAtNode[hitNode] >= 0
+        ) {
+          this.hoverMarker.visible = false;
           this.renderer.domElement.style.cursor = 'pointer';
         } else {
           this.hoverMarker.visible = false;
@@ -2698,6 +2733,19 @@ export class MorrisEngine {
 
   private handlePointerUp(e: PointerEvent): void {
     if (this.isDraggingOrbit) return;
+    if (this.showMoveRank && this.moveRankSummary) {
+      const rankHit = this.raycastRankRing(e);
+      if (rankHit) {
+        woodAudio.playSelect();
+        this.onRankClick?.({
+          node: rankHit.node,
+          moveIndex: rankHit.moveIndex,
+          x: e.clientX,
+          y: e.clientY,
+        });
+        return;
+      }
+    }
     if (!this.isHumanTurn() || this.aiThinking) return;
     const node = this.raycastNode(e);
     if (node !== null) {
@@ -2707,6 +2755,40 @@ export class MorrisEngine {
       this.refreshVisualMarkers();
       this.emitSnapshot();
     }
+  }
+
+  private raycastRankRing(e: PointerEvent): { node: number; moveIndex: number } | null {
+    if (!this.renderer || !this.camera || !this.rankGroup?.visible) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const targets: THREE.Object3D[] = [];
+    for (let i = 0; i < NODE_COUNT; i++) {
+      if (this.rankBestMoveIndexAtNode[i] < 0) continue;
+      if (this.rankRings[i]?.visible) targets.push(this.rankRings[i]);
+      if (this.rankSprites[i]?.visible) targets.push(this.rankSprites[i]);
+    }
+    if (targets.length > 0) {
+      const hits = this.raycaster.intersectObjects(targets, false);
+      if (hits.length > 0) {
+        const node = hits[0].object.userData.nodeIndex;
+        if (typeof node === 'number' && this.rankBestMoveIndexAtNode[node] >= 0) {
+          return { node, moveIndex: this.rankBestMoveIndexAtNode[node] };
+        }
+      }
+    }
+    // Also accept clicks inside the hollow center of a visible rank ring
+    const nodeHits = this.raycaster.intersectObjects(this.hitTargets, false);
+    if (nodeHits.length > 0) {
+      const node = nodeHits[0].object.userData.nodeIndex;
+      if (typeof node === 'number' && this.rankBestMoveIndexAtNode[node] >= 0) {
+        return { node, moveIndex: this.rankBestMoveIndexAtNode[node] };
+      }
+    }
+    return null;
   }
 
   private raycastNode(e: PointerEvent): number | null {
@@ -4316,6 +4398,7 @@ export class MorrisEngine {
 
   public setShowMoveRank(show: boolean): void {
     this.showMoveRank = show;
+    if (!show) this.onRankClick?.(null);
     this.moveRankCacheKey = '';
     this.refreshRankOverlay();
     this.requestRender();

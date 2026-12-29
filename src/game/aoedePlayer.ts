@@ -38,6 +38,7 @@ const BAKED_CLIP_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
   takingLead: 6,
   millBlocked: 6,
   nearlyTrapped: 6,
+  giantSteps: 3,
   welcome: 6,
   thinking: 6,
   place: 6,
@@ -60,6 +61,7 @@ const TEXT_VARIANT_COUNTS: Partial<Record<SnowWhiteMessage['key'], number>> = {
   takingLead: 6,
   millBlocked: 6,
   nearlyTrapped: 6,
+  giantSteps: 3,
   welcome: 6,
   thinking: 6,
   place: 6,
@@ -341,6 +343,9 @@ export function buildAoedeSequence(msg: SnowWhiteMessage, lang: Language): ClipP
       break;
     case 'nearlyTrapped':
       push(`nearlyTrapped_${seq}`, 0);
+      break;
+    case 'giantSteps':
+      push(`giantSteps_${seq}`, 0);
       break;
     case 'win':
       push(`win_${seq}`, 0);

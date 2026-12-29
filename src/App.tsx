@@ -25,6 +25,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { BoardFallback2D } from './components/BoardFallback2D.tsx';
+import { RankMovePopup } from './components/RankMovePopup.tsx';
 import { SideDrawer, type DrawerTab } from './components/SideDrawer.tsx';
 import {
   SnowWhiteMessagesModal,
@@ -128,6 +129,10 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [rankExplainOpen, setRankExplainOpen] = useState(false);
   const [selectedRankIdx, setSelectedRankIdx] = useState(0);
+  const [rankPopup, setRankPopup] = useState<{
+    moveIndex: number;
+    anchor: { x: number; y: number } | null;
+  } | null>(null);
   const [canDownloadBundle, setCanDownloadBundle] = useState(false);
   const lastVersionTapRef = useRef(0);
   const mouseIdleTimerRef = useRef<number | null>(null);
@@ -177,6 +182,14 @@ export default function App() {
     });
     engine.setOnDwarfHover((info) => {
       setDwarfHover(info);
+    });
+    engine.setOnRankClick((info) => {
+      if (!info) {
+        setRankPopup(null);
+      } else {
+        setSelectedRankIdx(info.moveIndex);
+        setRankPopup({ moveIndex: info.moveIndex, anchor: { x: info.x, y: info.y } });
+      }
     });
     engineRef.current = engine;
 
@@ -890,8 +903,10 @@ export default function App() {
               const worstMove = rs.moves.length > 4 ? rs.moves[rs.moves.length - 1] : null;
               const activeRm = rs.moves[selectedRankIdx] ?? rs.moves[0];
               const handleSelectRankMove = (rank: number) => {
-                setSelectedRankIdx(Math.max(0, Math.min(rs.moves.length - 1, rank - 1)));
+                const idx = Math.max(0, Math.min(rs.moves.length - 1, rank - 1));
+                setSelectedRankIdx(idx);
                 setRankExplainOpen(true);
+                setRankPopup({ moveIndex: idx, anchor: null });
               };
               return (
                 <div className="mt-1.5 border-t border-[#dab986]/15 pt-1.5 text-[10px] text-[#cbb593]">
@@ -1426,6 +1441,38 @@ export default function App() {
           </p>
         </div>
       )}
+
+      {/* Move Explanation Popup (schematic + localized advantages/disadvantages) */}
+      {rankPopup &&
+        snapshot?.showMoveRank &&
+        snapshot.moveRankSummary &&
+        (() => {
+          const rm = snapshot.moveRankSummary.moves[rankPopup.moveIndex];
+          if (!rm) return null;
+          const canPlay =
+            !snapshot.aiThinking &&
+            snapshot.winner === null &&
+            snapshot.drawReason === null &&
+            (snapshot.mode === 'pvp' ||
+              (snapshot.mode === 'pvai' && snapshot.turn === snapshot.humanSide));
+          return (
+            <RankMovePopup
+              move={rm}
+              board={snapshot.board}
+              rules={snapshot.rules}
+              language={activeLang}
+              anchor={rankPopup.anchor}
+              canPlay={canPlay}
+              reasonLabel={t.rankReasons[rm.reasonKey]}
+              factorLabels={t.rankFactorLabels}
+              pvLabel={t.rankPvLabel}
+              deltaLabel={t.rankDeltaLabel}
+              totalLabel={t.rankTotalLabel}
+              onPlay={() => engineRef.current?.playRankedMove(rm.move)}
+              onClose={() => setRankPopup(null)}
+            />
+          );
+        })()}
 
     </div>
   );

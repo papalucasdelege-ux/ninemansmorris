@@ -97,6 +97,13 @@ export class WoodpeckerDirector {
   private readonly _flightQuat = new THREE.Quaternion();
   private readonly _beakImpactWorld = new THREE.Vector3();
 
+  private readonly _departDir = new THREE.Vector3(0.88, 0.45, 0.22).normalize();
+  private readonly _departWorldPos = new THREE.Vector3();
+  private readonly _departNextPos = new THREE.Vector3();
+  private departSpeed = 1.8;
+  private departElapsed = 0;
+  private departLastT = 0;
+
   private readonly _projVec = new THREE.Vector3();
 
   constructor(
@@ -628,12 +635,17 @@ export class WoodpeckerDirector {
         } else {
           this.phase = 'depart';
           this.phaseStart = t;
-          this.phaseDur = 1.1;
-          this._departEnd.set(
-            this._perchPos.x + 3.4,
-            this._perchPos.y + 3.2,
-            this._perchPos.z + 1.8
-          );
+          this.phaseDur = 12.0; // generous safety cap; real hide happens after exiting frame
+          this._departDir.set(
+            0.86 + Math.random() * 0.16,
+            0.40 + Math.random() * 0.18,
+            0.14 + (Math.random() - 0.5) * 0.24
+          ).normalize();
+          this._departWorldPos.copy(this._perchPos);
+          this._departEnd.copy(this._perchPos).addScaledVector(this._departDir, 24.0);
+          this.departSpeed = 1.8;
+          this.departElapsed = 0;
+          this.departLastT = t;
         }
       }
       return;
@@ -660,14 +672,26 @@ export class WoodpeckerDirector {
     }
 
     // Depart upright (head forward, back up, belly down) in undulating woodpecker bounding flight
-    const u = Math.min(1, (t - this.phaseStart) / this.phaseDur);
-    const ease = Math.pow(u, 1.38);
-    this._flightPos.lerpVectors(this._perchPos, this._departEnd, ease);
-    this._flightPos.y += Math.sin(u * Math.PI * 2.5) * 0.32;
+    // Keep flying smoothly until the entire bird clears the edge of the viewport image.
+    const stepDt = Math.min(0.1, Math.max(0, t - this.departLastT));
+    this.departLastT = t;
+    this.departElapsed += stepDt;
+
+    const accelT = Math.min(1, this.departElapsed / 0.65);
+    this.departSpeed = THREE.MathUtils.lerp(1.8, 7.6, accelT * accelT * (3 - 2 * accelT));
+    this._departWorldPos.addScaledVector(this._departDir, this.departSpeed * stepDt);
+
+    const waveAmp = Math.min(1, this.departElapsed / 0.35) * 0.28;
+    const waveY = Math.sin(this.departElapsed * 8.2) * waveAmp;
+    this._flightPos.copy(this._departWorldPos);
+    this._flightPos.y += waveY;
+
+    this._departNextPos.copy(this._flightPos).addScaledVector(this._departDir, 1.5);
+    this._departNextPos.y += Math.cos(this.departElapsed * 8.2) * waveAmp * 0.35;
 
     this.birdGroup.position.copy(this._flightPos);
-    this.computeFlightQuat(this._perchPos, this._departEnd, this._flightQuat);
-    const takeoff = THREE.MathUtils.smoothstep(u, 0.0, 0.32);
+    this.computeFlightQuat(this._flightPos, this._departNextPos, this._flightQuat);
+    const takeoff = THREE.MathUtils.smoothstep(this.departElapsed, 0.0, 0.34);
     this.birdGroup.quaternion.slerpQuaternions(this._perchQuat, this._flightQuat, takeoff);
 
     const wingSpread = THREE.MathUtils.lerp(0.18, 1.28, takeoff);
@@ -677,7 +701,21 @@ export class WoodpeckerDirector {
     this.headPivot.rotation.set(THREE.MathUtils.lerp(0.12, 1.32, takeoff), 0, 0);
     this.tailPivot.rotation.x = 0.0;
 
-    if (u >= 1) {
+    let leftFrame = false;
+    const cam = this.getCamera?.() ?? null;
+    if (cam && this.departElapsed >= 0.45) {
+      this._projVec.copy(this.birdGroup.position).project(cam);
+      // Generous NDC margin (1.16) so outstretched wings & tail clear the screen edge completely
+      leftFrame =
+        Math.abs(this._projVec.x) > 1.16 ||
+        Math.abs(this._projVec.y) > 1.16 ||
+        this._projVec.z > 1.0 ||
+        this._projVec.z < -1.0;
+    } else if (!cam && this.departElapsed >= 3.2) {
+      leftFrame = true;
+    }
+
+    if (leftFrame || this.departElapsed >= this.phaseDur) {
       this.birdGroup.visible = false;
       this.phase = 'hidden';
       this.nextVisitAt = t + 32.0 + Math.random() * 24.0;

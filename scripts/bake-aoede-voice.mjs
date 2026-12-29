@@ -263,6 +263,9 @@ const CATALOG = {
     { key: 'draw_3', text: 'Well met, evenly matched! The clearing couldn’t possibly ask for a fairer ending.' },
     { key: 'draw_4', text: 'A proper gentleman’s draw! Both sides defended like woodland guardians.' },
     { key: 'draw_5', text: 'Stalemate under the oaks — shall we play a decider to settle the score?' },
+    { key: 'giantSteps_0', text: 'Goodness me, do you feel the ground shaking? A giant must be passing through our woods!', kind: 'worried' },
+    { key: 'giantSteps_1', text: 'Hold onto your hats, dwarfs — those booming footsteps sound ten times taller than the oaks!', kind: 'worried' },
+    { key: 'giantSteps_2', text: 'Oh, heavens! Step aside everyone, before that giant’s boot squashes our little board!', kind: 'worried' },
   ],
   de: [
     // Coordinates
@@ -466,6 +469,9 @@ const CATALOG = {
     { key: 'draw_3', text: 'Ein echtes Bilderbuch-Remis! Beide Seiten haben wie echte Mühlenmeister gekämpft.' },
     { key: 'draw_4', text: 'Weder Weiß noch Schwarz gibt nach — was für ein herrlich faires Ende!' },
     { key: 'draw_5', text: 'Unentschieden unter den Eichen! Eine Entscheidungsrunde gefällig?' },
+    { key: 'giantSteps_0', text: 'Ach du meine Güte, bebt hier der ganze Boden? Da stapft ein Riese durch unseren Wald!', kind: 'worried' },
+    { key: 'giantSteps_1', text: 'Haltet eure Mützen fest, Zwerge — diese gewaltigen Schritte lassen selbst die Eichen zittern!', kind: 'worried' },
+    { key: 'giantSteps_2', text: 'Oh je, schnell zur Seite alle miteinander, ehe der Riesenstiefel noch unser Brett trifft!', kind: 'worried' },
   ],
   fr: [
     // Coordinates
@@ -669,6 +675,9 @@ const CATALOG = {
     { key: 'draw_3', text: 'Quelle parfaite harmonie ! Aucun camp n’a voulu céder le moindre pouce.' },
     { key: 'draw_4', text: 'Égalité royale sous les chênes ! Une belle partie d’une élégance rare.' },
     { key: 'draw_5', text: 'Match nul tout en douceur — une petite manche décisive vous tenterait-elle ?' },
+    { key: 'giantSteps_0', text: 'Bonté divine, vous sentez la terre trembler ? Un géant traverse notre forêt !', kind: 'worried' },
+    { key: 'giantSteps_1', text: 'Tenez vos bonnets, les nains — ces pas immenses font vibrer tous les vieux chênes !', kind: 'worried' },
+    { key: 'giantSteps_2', text: 'Oh ciel, écartez-vous vite avant que cette botte géante n’écrase notre joli plateau !', kind: 'worried' },
   ],
 };
 

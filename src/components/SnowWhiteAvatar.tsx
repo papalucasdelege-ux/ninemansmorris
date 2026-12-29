@@ -266,29 +266,32 @@ export function SnowWhitePortrait({
           <stop offset="60%" stopColor="#ffffff" stopOpacity="0" />
         </linearGradient>
 
-        {/* Luminous alabaster-peach porcelain skin with classical chiaroscuro modeling */}
-        <radialGradient id={ids.skin} cx="44%" cy="37%" r="60%">
-          <stop offset="0%" stopColor="#fffaf5" />
-          <stop offset="44%" stopColor="#fce8d8" />
-          <stop offset="76%" stopColor="#eecab2" />
-          <stop offset="100%" stopColor="#d3a086" />
+        {/* Luminous alabaster-peach porcelain skin with classical 3D chiaroscuro modeling */}
+        <radialGradient id={ids.skin} cx="41%" cy="35%" r="60%">
+          <stop offset="0%" stopColor="#fffbf6" />
+          <stop offset="36%" stopColor="#fae2cf" />
+          <stop offset="68%" stopColor="#e6b497" />
+          <stop offset="100%" stopColor="#bd8168" />
         </radialGradient>
-        <linearGradient id={ids.skinSideL} x1="0%" y1="0%" x2="100%" y2="20%">
-          <stop offset="0%" stopColor="#c78d77" stopOpacity="0.34" />
+        <linearGradient id={ids.skinSideL} x1="0%" y1="0%" x2="100%" y2="24%">
+          <stop offset="0%" stopColor="#b97861" stopOpacity="0.46" />
+          <stop offset="55%" stopColor="#c98e77" stopOpacity="0.16" />
           <stop offset="100%" stopColor="#c78d77" stopOpacity="0" />
         </linearGradient>
-        <linearGradient id={ids.skinSideR} x1="100%" y1="0%" x2="0%" y2="20%">
-          <stop offset="0%" stopColor="#be826e" stopOpacity="0.4" />
+        <linearGradient id={ids.skinSideR} x1="100%" y1="0%" x2="0%" y2="26%">
+          <stop offset="0%" stopColor="#a6624d" stopOpacity="0.62" />
+          <stop offset="48%" stopColor="#ba7762" stopOpacity="0.26" />
           <stop offset="100%" stopColor="#be826e" stopOpacity="0" />
         </linearGradient>
         <linearGradient id={ids.skinShade} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#bc7f69" stopOpacity="0.58" />
+          <stop offset="0%" stopColor="#9c5c47" stopOpacity="0.72" />
+          <stop offset="55%" stopColor="#b87862" stopOpacity="0.32" />
           <stop offset="100%" stopColor="#bc7f69" stopOpacity="0" />
         </linearGradient>
 
         <radialGradient id={ids.cheek} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#e87984" stopOpacity={talking ? '0.46' : '0.38'} />
-          <stop offset="65%" stopColor="#e88a90" stopOpacity="0.16" />
+          <stop offset="0%" stopColor="#e87380" stopOpacity={talking ? '0.52' : '0.44'} />
+          <stop offset="60%" stopColor="#e4848c" stopOpacity="0.20" />
           <stop offset="100%" stopColor="#e88a90" stopOpacity="0" />
         </radialGradient>
 
@@ -721,14 +724,41 @@ export function SnowWhitePortrait({
             fill={`url(#${ids.hairShade})`}
           />
 
-          {/* Soft-focus luminous forehead, cheekbone & chin porcelain highlights */}
+          {/* Sculpted 3D facial relief planes (temples, orbital sockets, under-cheekbones, jawline & chin cup) */}
           <g filter={`url(#${ids.softBlur})`}>
-            <ellipse cx="48.8" cy="34.2" rx="6.0" ry="2.7" fill="#fffcf8" opacity="0.34" />
-            <ellipse cx="50" cy="62.7" rx="2.7" ry="1.25" fill="#fff9f2" opacity="0.46" />
-            <ellipse cx="39.2" cy="51.8" rx="6.2" ry="3.7" fill={`url(#${ids.cheek})`} />
-            <ellipse cx="60.8" cy="51.8" rx="6.2" ry="3.7" fill={`url(#${ids.cheek})`} />
-            <ellipse cx="39.4" cy="49.9" rx="2.6" ry="1.1" fill="#fff8f2" opacity="0.34" />
-            <ellipse cx="60.6" cy="49.9" rx="2.6" ry="1.1" fill="#fff8f2" opacity="0.34" />
+            {/* Gentle eye-socket / brow-arch relief shadowing */}
+            <ellipse cx="42.4" cy="43.1" rx="5.2" ry="3.0" fill="#ba7d68" opacity="0.28" />
+            <ellipse cx="57.9" cy="43.2" rx="5.4" ry="3.2" fill="#ad6f5b" opacity="0.34" />
+            {/* Soft under-cheekbone contour ribbons lifting the rosy apples */}
+            <path
+              d="M 35.0 54.0 C 37.2 57.6, 40.6 60.4, 44.4 61.9 C 41.2 59.2, 38.4 56.8, 36.6 53.6 Z"
+              fill="#b5745f"
+              opacity="0.36"
+            />
+            <path
+              d="M 65.0 53.6 C 62.8 57.8, 59.2 60.8, 55.2 62.3 C 58.6 59.4, 61.5 56.8, 63.4 53.2 Z"
+              fill="#a3604b"
+              opacity="0.46"
+            />
+            {/* Soft temple shadow cupping both sides of the rounded forehead */}
+            <ellipse cx="36.2" cy="36.2" rx="3.2" ry="5.0" fill="#b87a64" opacity="0.22" />
+            <ellipse cx="63.8" cy="36.4" rx="3.5" ry="5.4" fill="#a86752" opacity="0.30" />
+            {/* Delicate lower-jaw wrap shadow framing the dainty chin */}
+            <path
+              d="M 42.8 62.6 C 46.2 65.2, 53.8 65.2, 57.4 62.5 C 54.0 64.2, 46.0 64.2, 42.8 62.6 Z"
+              fill="#9e5e48"
+              opacity="0.38"
+            />
+            {/* Luminous pearl-ivory forehead, cheekbone & chin highlights */}
+            <ellipse cx="47.2" cy="33.8" rx="5.8" ry="2.8" fill="#fffdf9" opacity="0.44" />
+            <ellipse cx="50" cy="62.5" rx="2.9" ry="1.35" fill="#fffaf3" opacity="0.54" />
+            <ellipse cx="39.2" cy="51.6" rx="6.0" ry="3.5" fill={`url(#${ids.cheek})`} />
+            <ellipse cx="60.6" cy="51.6" rx="5.9" ry="3.5" fill={`url(#${ids.cheek})`} />
+            <ellipse cx="39.3" cy="49.5" rx="2.8" ry="1.15" fill="#fffaf4" opacity="0.46" />
+            <ellipse cx="60.3" cy="49.6" rx="2.4" ry="1.05" fill="#fff8f2" opacity="0.36" />
+            {/* Soft under-eye tear-trough lightness for fresh youthful sparkle */}
+            <ellipse cx="42.1" cy="48.8" rx="3.2" ry="0.85" fill="#fff8f0" opacity="0.28" />
+            <ellipse cx="57.7" cy="48.8" rx="3.0" ry="0.82" fill="#fff8f0" opacity="0.22" />
           </g>
 
           {/* Sweeping parted ebony hair waves & silky framing temple curls */}
@@ -1057,35 +1087,42 @@ export function SnowWhitePortrait({
             </g>
           )}
 
-          {/* Painterly dainty nose: ultra-soft shading, sunlit bridge highlight & subtle tip warmth */}
-          <g filter={`url(#${ids.softBlur})`} opacity="0.55">
+          {/* Painterly dainty nose: sculpted bridge sides, soft cast shadow & luminous tip */}
+          <g filter={`url(#${ids.softBlur})`} opacity="0.72">
+            {/* Soft shading flanking both sides of the slender nose bridge */}
             <path
-              d="M 48.8 46.8 C 48.4 49.6, 48.0 51.8, 48.7 53.0 C 49.4 53.7, 50.6 53.7, 51.3 53.0 C 52.0 51.8, 51.6 49.6, 51.2 46.8 Z"
-              fill="#d29c86"
-              opacity="0.32"
+              d="M 48.7 45.6 C 48.2 48.8, 47.6 51.6, 48.5 53.0 L 49.4 52.8 C 49.0 50.6, 49.2 48.2, 49.4 45.6 Z"
+              fill="#be816c"
+              opacity="0.38"
             />
-            <ellipse cx="50.0" cy="53.1" rx="1.65" ry="0.65" fill="#c98276" opacity="0.36" />
+            <path
+              d="M 51.3 45.6 C 51.8 48.8, 52.4 51.6, 51.5 53.0 L 50.6 52.8 C 51.0 50.6, 50.8 48.2, 50.6 45.6 Z"
+              fill="#ad6b56"
+              opacity="0.52"
+            />
+            {/* Delicate soft cast shadow just beneath the nose tip */}
+            <ellipse cx="50.35" cy="53.55" rx="1.85" ry="0.72" fill="#a86452" opacity="0.46" />
           </g>
           <path
-            d="M 49.9 47.6 L 49.9 51.9"
+            d="M 49.75 46.8 L 49.75 51.8"
             fill="none"
-            stroke="#fff9f3"
-            strokeWidth="0.72"
+            stroke="#fffaf5"
+            strokeWidth="0.82"
             strokeLinecap="round"
-            opacity="0.52"
+            opacity="0.68"
           />
-          <ellipse cx="50.0" cy="52.3" rx="0.78" ry="0.52" fill="#fffaf5" opacity="0.72" />
+          <ellipse cx="49.85" cy="52.25" rx="0.88" ry="0.58" fill="#fffbf6" opacity="0.82" />
           {/* Soft delicate under-tip contour & tiny nostrils */}
           <path
-            d="M 48.6 53.0 Q 50.0 53.85 51.4 53.0"
+            d="M 48.5 53.0 Q 50.0 53.95 51.5 53.0"
             fill="none"
-            stroke="#b87c68"
-            strokeWidth="0.42"
+            stroke="#a86956"
+            strokeWidth="0.48"
             strokeLinecap="round"
-            opacity="0.42"
+            opacity="0.54"
           />
-          <circle cx="48.95" cy="53.05" r="0.28" fill="#9c6656" opacity="0.44" />
-          <circle cx="51.05" cy="53.05" r="0.28" fill="#9c6656" opacity="0.44" />
+          <circle cx="48.92" cy="53.06" r="0.30" fill="#8f5546" opacity="0.50" />
+          <circle cx="51.08" cy="53.06" r="0.30" fill="#8f5546" opacity="0.54" />
           {/* Whisper-soft philtrum */}
           <path
             d="M 49.4 54.4 Q 50.0 55.6 50.6 54.4"
@@ -1150,22 +1187,31 @@ export function SnowWhitePortrait({
                 fill="#fff5f6"
                 opacity="0.78"
               />
-              {/* Soft corner smile dimples & chin crease shadow */}
+              {/* Soft corner smile dimples & sculpted under-lip chin crease shadow */}
               <path
-                d="M 42.9 58.1 Q 43.4 58.5 43.8 58.3 M 57.1 58.1 Q 56.6 58.5 56.2 58.3"
+                d="M 42.9 58.1 Q 43.4 58.6 43.9 58.3 M 57.1 58.1 Q 56.6 58.6 56.1 58.3"
                 fill="none"
-                stroke="#ba8270"
-                strokeWidth="0.42"
-                strokeLinecap="round"
-                opacity="0.48"
-              />
-              <path
-                d="M 47.4 61.9 Q 50 62.6 52.6 61.9"
-                fill="none"
-                stroke="#c08673"
+                stroke="#a96d5a"
                 strokeWidth="0.48"
                 strokeLinecap="round"
-                opacity="0.36"
+                opacity="0.56"
+              />
+              <ellipse
+                cx="50.1"
+                cy="61.9"
+                rx="3.0"
+                ry="0.72"
+                fill="#ab6c58"
+                opacity="0.34"
+                filter={`url(#${ids.softBlur})`}
+              />
+              <path
+                d="M 47.4 61.9 Q 50 62.7 52.6 61.9"
+                fill="none"
+                stroke="#aa6a57"
+                strokeWidth="0.52"
+                strokeLinecap="round"
+                opacity="0.48"
               />
             </g>
           ) : (

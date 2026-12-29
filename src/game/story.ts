@@ -427,6 +427,11 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, MessageVar
       () => 'A proper gentleman’s draw! Both sides defended like woodland guardians.',
       () => 'Stalemate under the oaks — shall we play a decider to settle the score?',
     ],
+    giantSteps: [
+      () => 'Goodness me, do you feel the ground shaking? A giant must be passing through our woods!',
+      () => 'Hold onto your hats, dwarfs — those booming footsteps sound ten times taller than the oaks!',
+      () => 'Oh, heavens! Step aside everyone, before that giant’s boot squashes our little board!',
+    ],
   },
   de: {
     welcome: [
@@ -597,6 +602,11 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, MessageVar
       () => 'Weder Weiß noch Schwarz gibt nach — was für ein herrlich faires Ende!',
       () => 'Unentschieden unter den Eichen! Eine Entscheidungsrunde gefällig?',
     ],
+    giantSteps: [
+      () => 'Ach du meine Güte, bebt hier der ganze Boden? Da stapft ein Riese durch unseren Wald!',
+      () => 'Haltet eure Mützen fest, Zwerge — diese gewaltigen Schritte lassen selbst die Eichen zittern!',
+      () => 'Oh je, schnell zur Seite alle miteinander, ehe der Riesenstiefel noch unser Brett trifft!',
+    ],
   },
   fr: {
     welcome: [
@@ -766,6 +776,11 @@ const MESSAGE_TEMPLATES: Record<Language, Record<SnowWhiteMessageKey, MessageVar
       () => 'Quelle parfaite harmonie ! Aucun camp n’a voulu céder le moindre pouce.',
       () => 'Égalité royale sous les chênes ! Une belle partie d’une élégance rare.',
       () => 'Match nul tout en douceur — une petite manche décisive vous tenterait-elle ?',
+    ],
+    giantSteps: [
+      () => 'Bonté divine, vous sentez la terre trembler ? Un géant traverse notre forêt !',
+      () => 'Tenez vos bonnets, les nains — ces pas immenses font vibrer tous les vieux chênes !',
+      () => 'Oh ciel, écartez-vous vite avant que cette botte géante n’écrase notre joli plateau !',
     ],
   },
 };
